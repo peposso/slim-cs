@@ -5,7 +5,9 @@
         "UnityEngine.TestRunner",
         "Unity.PerformanceTesting",
         "YS.Runtime",
-        "XLua"
+        "XLua",
+        "com.tencent.puerts.core",
+        "com.tencent.puerts.quickjs"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
@@ -16,7 +18,8 @@
         "SlimCs.dll",
         "Lua.dll",
         "Jint.dll",
-        "Acornima.dll"
+        "Acornima.dll",
+        "DynamicExpresso.Core.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [

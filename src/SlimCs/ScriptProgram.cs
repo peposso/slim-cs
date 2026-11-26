@@ -1,30 +1,35 @@
 using System;
 using System.Runtime.CompilerServices;
-using System.Threading;
+using System.Runtime.InteropServices;
 
 namespace SlimCs
 {
-    internal sealed class Frame
+    /// <summary>Value slots live in unmanaged memory so the hot path needs no pinning.</summary>
+    internal sealed unsafe class Frame
     {
-        public readonly long[] Vals;
+        public readonly long* S;
         public readonly object?[] Refs;
         public Frame(int vals, int refs, long[] constInit)
         {
-            Vals = new long[vals];
+            S = (long*)Marshal.AllocHGlobal(vals * sizeof(long));
+            new Span<long>(S, vals).Clear();
+            constInit.AsSpan().CopyTo(new Span<long>(S, constInit.Length));
             Refs = new object?[refs];
-            Array.Copy(constInit, Vals, constInit.Length);
         }
+        ~Frame() => Marshal.FreeHGlobal((IntPtr)S);
     }
 
     /// <summary>Compiled script: bytecode + constants + frame layout.</summary>
     public sealed unsafe class ScriptProgram
     {
         readonly int[] _code;
+        readonly int* _codePtr; // unmanaged copy of _code (no pinning per call)
         readonly object?[] _pool;
         readonly int _valCount, _refCount;
         readonly int[] _params;
         readonly long[] _constInit;
-        Frame? _cached;
+        Frame? _frame;
+        bool _busy;
 
         internal int[] Code => _code;
         internal int ValCount => _valCount;
@@ -38,6 +43,8 @@ namespace SlimCs
         {
             _constInit = constInit;
             _code = code;
+            _codePtr = (int*)Marshal.AllocHGlobal(code.Length * sizeof(int));
+            code.AsSpan().CopyTo(new Span<int>(_codePtr, code.Length));
             _pool = pool;
             _valCount = valCount;
             _refCount = refCount;
@@ -45,17 +52,36 @@ namespace SlimCs
             _params = paramSlots;
         }
 
+        // One frame per program. Re-entrant calls (script -> C# -> same delegate) get a fresh frame.
+        // Not safe for concurrent calls from multiple threads (speed over safety; compile one delegate per thread).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        Frame Rent() => Interlocked.Exchange(ref _cached, null) ?? new Frame(_valCount, _refCount, _constInit);
+        Frame Rent()
+        {
+            if (_busy || _frame == null) return RentSlow();
+            _busy = true;
+            return _frame;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        Frame RentSlow()
+        {
+            if (_frame == null) { _frame = new Frame(_valCount, _refCount, _constInit); _busy = true; return _frame; }
+            return new Frame(_valCount, _refCount, _constInit);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void Return(Frame f) => _cached = f;
+        void Return(Frame f)
+        {
+            if (f == _frame) _busy = false;
+        }
 
+        ~ScriptProgram() => Marshal.FreeHGlobal((IntPtr)_codePtr);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void Exec(Frame f)
         {
-            fixed (int* code = _code)
-            fixed (long* s = f.Vals)
-                Vm.Exec(code, s, f.Refs, _pool);
+            try { Vm.Exec(_codePtr, f.S, f.Refs, _pool); }
+            catch { Return(f); throw; }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -64,8 +90,8 @@ namespace SlimCs
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) f.Refs[slot] = value;
             else
             {
-                f.Vals[slot] = 0; // sub-64-bit values are read as int
-                Unsafe.As<long, T>(ref f.Vals[slot]) = value;
+                if (Unsafe.SizeOf<T>() < sizeof(int)) f.S[slot] = 0; // bool/char are read as int
+                Unsafe.Write(f.S + slot, value);
             }
         }
 
@@ -73,7 +99,7 @@ namespace SlimCs
         static T Get<T>(Frame f)
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) return (T)f.Refs[0]!;
-            return Unsafe.As<long, T>(ref f.Vals[0]);
+            return Unsafe.Read<T>(f.S);
         }
 
         /// <summary>Runs the script and returns its (boxed) result, or null.</summary>
@@ -89,12 +115,12 @@ namespace SlimCs
         object? BoxResult(Frame f)
         {
             var t = ResultType;
-            if (t == typeof(int)) return (int)f.Vals[0];
-            if (t == typeof(long)) return f.Vals[0];
-            if (t == typeof(float)) return Unsafe.As<long, float>(ref f.Vals[0]);
-            if (t == typeof(double)) return Unsafe.As<long, double>(ref f.Vals[0]);
-            if (t == typeof(bool)) return (int)f.Vals[0] != 0;
-            if (t == typeof(char)) return (char)f.Vals[0];
+            if (t == typeof(int)) return (int)f.S[0];
+            if (t == typeof(long)) return f.S[0];
+            if (t == typeof(float)) return *(float*)f.S;
+            if (t == typeof(double)) return *(double*)f.S;
+            if (t == typeof(bool)) return (int)f.S[0] != 0;
+            if (t == typeof(char)) return (char)f.S[0];
             if (t == typeof(string)) return f.Refs[0];
             return null;
         }

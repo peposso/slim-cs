@@ -18,6 +18,7 @@ public static class PerfBuild
         PlayerSettings.SetIl2CppCodeGeneration(Target, Il2CppCodeGeneration.OptimizeSpeed);
         PlayerSettings.SetManagedStrippingLevel(Target, ManagedStrippingLevel.Minimal);
         PlayerSettings.SetApiCompatibilityLevel(Target, ApiCompatibilityLevel.NET_Standard);
+        PlayerSettings.SetScriptingDefineSymbols(Target, "");
         PlayerSettings.runInBackground = true;
         PlayerSettings.fullScreenMode = UnityEngine.FullScreenMode.Windowed;
         PlayerSettings.defaultScreenWidth = 640;
@@ -36,6 +37,10 @@ public static class PerfBuild
 
         // Scene comes from RuntimeUnitTestToolkit (lives in a test assembly, so call it via reflection).
         // We build ourselves: RUTT leaves BuildPlayerOptions.subtarget at 0, which Unity 6 treats as Dedicated Server.
+        // PuerTS IL2CPP backend: generate its C++ glue (Assets/Gen, "Generate il2cpp/Reflection Mode") before building
+        Type.GetType("Puerts.Editor.Generator.UnityMenu, com.tencent.puerts.core.Editor", throwOnError: true)
+            .GetMethod("GenV2WithoutWrapper").Invoke(null, null);
+
         const string scenePath = "Assets/TempPerfRunner.unity";
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Type.GetType("UnitTestBuilder, RuntimeUnitTestToolkit", throwOnError: true)

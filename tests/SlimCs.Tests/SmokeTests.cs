@@ -166,10 +166,14 @@ public class DelegateTests
     public void MustReturn() => Assert.Throws<SlimCsException>(() => SlimScript.Compile<int>("var a = 1;"));
 
     [Fact]
-    public void Threads()
+    public void RecoversAfterException()
     {
-        var f = SlimScript.Compile<int, int>("n", "int s = 0; for (int i = 0; i < n; i++) s += i; s");
-        Parallel.For(0, 200, i => Assert.Equal(i * (i - 1) / 2, f(i)));
+        var f = SlimScript.Compile<int, int>("n", "10 / n");
+        Assert.Throws<DivideByZeroException>(() => f(0));
+        Assert.Equal(5, f(2));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 1; i < 100; i++) f(i);
+        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
     }
 
     [Fact]

@@ -14,6 +14,24 @@ namespace SlimCs.PerfTests
         public const int Warmup = 3;
         public const int Measurements = 31;
 
+        // player arg: -perfFilter A,B  (substring match on workload names; default: all)
+        static readonly string[] Filter = ParseFilter();
+
+        static string[] ParseFilter()
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+                if (args[i] == "-perfFilter") return args[i + 1].Split(',');
+            return null;
+        }
+
+        public static bool Enabled(string name)
+        {
+            if (Filter == null) return true;
+            foreach (var f in Filter) if (name.Contains(f)) return true;
+            return false;
+        }
+
         public static void Run(string name, Action action)
         {
             if (PerformanceTest.Active != null)

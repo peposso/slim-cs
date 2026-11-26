@@ -11,3 +11,13 @@ namespace Unity.IL2CPP.CompilerServices
         public Il2CppSetOptionAttribute(Option option, object value) { Option = option; Value = value; }
     }
 }
+
+namespace SlimCs
+{
+    // Kept out of Vm.Exec so it has no string literals (avoids IL2CPP's per-call metadata init check).
+    internal static class VmHelpers
+    {
+        public static string BoolToString(int v) => v != 0 ? "True" : "False";
+        public static void BadOpcode(int op) => throw new System.InvalidOperationException("bad opcode " + op);
+    }
+}

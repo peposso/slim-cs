@@ -130,9 +130,9 @@ namespace SlimCs
                     case Op.ToStrI64: refs[ip[1]] = (*(long*)(s + ip[2])).ToString(); ip += 3; continue;
                     case Op.ToStrF32: refs[ip[1]] = (*(float*)(s + ip[2])).ToString(); ip += 3; continue;
                     case Op.ToStrF64: refs[ip[1]] = (*(double*)(s + ip[2])).ToString(); ip += 3; continue;
-                    case Op.ToStrBool: refs[ip[1]] = *(int*)(s + ip[2]) != 0 ? "True" : "False"; ip += 3; continue;
+                    case Op.ToStrBool: refs[ip[1]] = VmHelpers.BoolToString(*(int*)(s + ip[2])); ip += 3; continue;
                     case Op.ToStrChar: refs[ip[1]] = ((char)*(int*)(s + ip[2])).ToString(); ip += 3; continue;
-                    default: throw new System.InvalidOperationException("bad opcode " + *ip);
+                    default: VmHelpers.BadOpcode(*ip); return;
                 }
             }
         }

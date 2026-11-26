@@ -7,6 +7,20 @@
       "dependencies": {},
       "hash": "6491c8a6f86bfd061e16accffa4d2ef16d9ad36a"
     },
+    "com.tencent.puerts.core": {
+      "version": "file:com.tencent.puerts.core",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {}
+    },
+    "com.tencent.puerts.quickjs": {
+      "version": "file:com.tencent.puerts.quickjs",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {
+        "com.tencent.puerts.core": "3.0.4"
+      }
+    },
     "com.unity.ext.nunit": {
       "version": "2.0.5",
       "depth": 1,

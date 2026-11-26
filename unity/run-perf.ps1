@@ -23,7 +23,8 @@ param(
     [int] $Rounds = 5,
     [string] $Filter = '',
     [switch] $SkipBuild,
-    [switch] $Full
+    [switch] $Full,
+    [string] $Only = ''   # rutt: comma-separated workload name filter passed to the player (e.g. 'SlimCs,Native')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -68,7 +69,7 @@ function Export-VmCpp {
 }
 
 function Invoke-Player([string] $dir, [string] $log) {
-    $p = Start-Process (Join-Path $dir 'test.exe') -ArgumentList '-batchmode', '-nographics', '-logFile', "`"$log`"" -PassThru -Wait
+    $p = Start-Process (Join-Path $dir 'test.exe') -ArgumentList (@('-batchmode', '-nographics', '-logFile', "`"$log`"") + $(if ($Only) { @('-perfFilter', $Only) } else { @() })) -PassThru -Wait
     $r = @{}
     foreach ($m in (Get-Content $log | Select-String '^\[PERF\] (\S+) median=([\d.]+)ms')) {
         $r[$m.Matches[0].Groups[1].Value] = [double]$m.Matches[0].Groups[2].Value
@@ -138,7 +139,7 @@ if ($Mode -eq 'rutt') {
             'vs Native' = $vsNative
         }
     }
-    $rows | Format-Table -AutoSize | Out-Host
+    $rows | Format-Table -AutoSize | Out-String | Write-Output
     Write-Host "rounds=$Rounds  history: $history"
     exit 0
 }

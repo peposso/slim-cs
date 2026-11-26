@@ -117,6 +117,6 @@ namespace SlimCs.PerfTests
         static IEnumerable<object[]> Cases() { foreach (var n in Workloads.Names) yield return new object[] { n }; }
 
         [Test, TestCaseSource(nameof(Cases))]
-        public void Bench_(string name) => Bench.Run(name, Workloads.Get(name));
+        public void Bench_(string name) { if (Bench.Enabled(name)) Bench.Run(name, Workloads.Get(name)); }
     }
 }

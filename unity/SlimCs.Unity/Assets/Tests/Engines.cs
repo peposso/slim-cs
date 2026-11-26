@@ -42,6 +42,21 @@ namespace SlimCs.PerfTests
             yield return new("Call.YukataScript", YsCall);
             yield return new("Call.LuaCSharp", LuaCsCall);
             yield return new("Call.Jint", JintCall);
+            // ---- PuerTS (QuickJS, P/Invoke backend) ----
+            yield return new("Loop.PuerTS", () => Puer(n, "fLoop", "globalThis.fLoop = function(n) { let s = 0; for (let i = 0; i < n; i++) s += i & 7; return s; }", loopExpected));
+            yield return new("Fib.PuerTS", () => Puer(n, "fFib", "globalThis.fFib = function(n) { let a = 0, b = 1; for (let i = 0; i < n; i++) { const t = (a + b) | 0; a = b; b = t; } return a; }", null));
+            yield return new("Float.PuerTS", () => Puer(n, "fFloat", "globalThis.fFloat = function(n) { let s = 0; for (let i = 1; i <= n; i++) { const x = i; s += 1 / (x * x); } return s; }", floatExpected));
+            yield return new("Call.PuerTS", PuerCall);
+
+            // ---- expression-only engines (loop stays in C#) ----
+            yield return new("Call.DynamicExpresso", () => CallFunc(new DynamicExpresso.Interpreter().ParseAsDelegate<Func<float, float>>("x * x + 1", "x")));
+            yield return new("Call.Expression", () =>
+            {
+                var x = System.Linq.Expressions.Expression.Parameter(typeof(float), "x");
+                var body = System.Linq.Expressions.Expression.Add(System.Linq.Expressions.Expression.Multiply(x, x), System.Linq.Expressions.Expression.Constant(1f));
+                return CallFunc(System.Linq.Expressions.Expression.Lambda<Func<float, float>>(body, x).Compile(preferInterpretation: true));
+            });
+
             yield return new("Float.Jint", () => Jint(n, "function f(n) { let s = 0; for (let i = 1; i <= n; i++) { const x = i; s += 1 / (x * x); } return s; }", floatExpected));
         }
 
@@ -148,6 +163,37 @@ namespace SlimCs.PerfTests
                     s += XLua.LuaDLL.Lua.lua_tonumber(L, -1);
                     XLua.LuaDLL.Lua.lua_settop(L, -2);
                 }
+                _sinkD = s;
+            };
+        }
+
+        // ---------------- PuerTS ----------------
+
+        static Puerts.ScriptEnv _puer;
+
+        static Action Puer(int n, string name, string src, double? expected)
+        {
+            _puer ??= new Puerts.ScriptEnv(new Puerts.BackendQuickJS());
+            _puer.Eval(src);
+            var call = $"{name}({n})";
+            double Run() => _puer.Eval<double>(call);
+            if (expected.HasValue) Assert.AreEqual(expected.Value, Run(), 1e-9);
+            return () => _sinkD = Run();
+        }
+
+        static Action PuerCall()
+        {
+            _puer ??= new Puerts.ScriptEnv(new Puerts.BackendQuickJS());
+            return CallFunc(_puer.Eval<Func<float, float>>("(x) => x * x + 1"));
+        }
+
+        static Action CallFunc(Func<float, float> f)
+        {
+            Assert.AreEqual(10f, f(3));
+            return () =>
+            {
+                float s = 0;
+                for (int i = 0; i < CallCount; i++) s += f(i);
                 _sinkD = s;
             };
         }
