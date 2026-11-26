@@ -12,6 +12,36 @@ namespace SlimCs.PerfTests
         static int _sinkI;
         static double _sinkD;
 
+        const int CtorN = 100_000;
+        const string CtorSrc = "var p = Vector3.zero; for (int i = 0; i < n; i++) { p = p + new Vector3(i, 0, 1); } p";
+
+        static UnityEngine.Vector3 NativeCtor(int n)
+        {
+            var p = UnityEngine.Vector3.zero;
+            for (int i = 0; i < n; i++) { p = p + new UnityEngine.Vector3(i, 0, 1); }
+            return p;
+        }
+
+        static Action Vec(string src, int n, UnityEngine.Vector3 expected)
+        {
+            var f = SlimScript.Compile<UnityEngine.Vector3, int, UnityEngine.Vector3>("v", "n", src);
+            Assert.AreEqual(expected, f(UnityEngine.Vector3.one, n));
+            return () => _sinkV = f(UnityEngine.Vector3.one, n);
+        }
+
+        static Action WithPtr(string src, int n)
+        {
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+            SlimBindings.UseGeneratedWrappers = false;
+            SlimBindings.UseIl2CppMethodPointers = true;
+            try { return Vec(src, n, src == CtorSrc ? NativeCtor(n) : NativeVec(UnityEngine.Vector3.one, n)); }
+            finally { SlimBindings.UseGeneratedWrappers = true; SlimBindings.UseIl2CppMethodPointers = false; }
+#else
+            Assert.Ignore("IL2CPP only");
+            return null;
+#endif
+        }
+
         const int VecN = 100_000;
         const string VecSrc = "var p = Vector3.zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.y -= 0.01f; } p";
         static UnityEngine.Vector3 _sinkV;
@@ -71,6 +101,11 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeVec(UnityEngine.Vector3.one, VecN), f(UnityEngine.Vector3.one, VecN));
                 return () => _sinkV = f(UnityEngine.Vector3.one, VecN);
             },
+            // IL2CPP: native MethodInfo::methodPointer called directly (no generated code, handles ctors)
+            ["Vector3.SlimCsPtr"] = () => WithPtr(VecSrc, VecN),
+            ["Ctor.Native"] = () => () => _sinkV = NativeCtor(CtorN),
+            ["Ctor.SlimCs"] = () => Vec(CtorSrc, CtorN, NativeCtor(CtorN)),
+            ["Ctor.SlimCsPtr"] = () => WithPtr(CtorSrc, CtorN),
             ["Vector3.SlimCs"] = () =>
             {
                 var f = SlimScript.Compile<UnityEngine.Vector3, int, UnityEngine.Vector3>("v", "n", VecSrc);

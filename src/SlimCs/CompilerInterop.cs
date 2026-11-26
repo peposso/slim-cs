@@ -359,6 +359,10 @@ namespace SlimCs
                 long p = (long)fn;
                 _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);
             }
+            else if (SlimBindings.UseIl2CppMethodPointers && PtrInvokers.Get(method) is Invoker pinv)
+            {
+                _code.Add(Op.CallD); _code.Add(PoolIndex(pinv)); _code.Add(ops.Count);
+            }
             else if (SlimBindings.UseDelegateInvokers && method is MethodInfo dm && DelegateInvokers.Get(dm) is Invoker inv)
             {
                 _code.Add(Op.CallD); _code.Add(PoolIndex(inv)); _code.Add(ops.Count);

@@ -26,6 +26,13 @@ namespace SlimCs
         /// <summary>Methods without a generated wrapper: typed delegate invoker (default) instead of reflection.</summary>
         public static bool UseDelegateInvokers = true;
 
+        /// <summary>
+        /// IL2CPP players only: call members without a generated wrapper through their native method pointer
+        /// (MethodInfo::methodPointer). Set it from Unity under <c>#if ENABLE_IL2CPP &amp;&amp; !UNITY_EDITOR</c>.
+        /// Never enable on CoreCLR/Mono (the pointer is not a C function there).
+        /// </summary>
+        public static bool UseIl2CppMethodPointers = false;
+
         public static void Register(MethodBase method, delegate*<byte*, object?[], int*, void> wrapper)
         {
             if (method == null) throw new ArgumentNullException(nameof(method));

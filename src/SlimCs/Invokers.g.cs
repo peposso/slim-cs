@@ -171,7 +171,7 @@ namespace SlimCs
     }
 
     /// <summary>Pre-instantiates delegate-strategy invokers for IL2CPP (call from code that is compiled into the player; never needs to run).</summary>
-    public static class AotHint
+    public static partial class AotHint
     {
         static readonly bool Never = false;
         public static unsafe void SF0<TR>() { if (Never) new ISF0<TR>(null!).Invoke(null, null!, null); }

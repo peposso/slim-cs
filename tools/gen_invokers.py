@@ -78,7 +78,7 @@ out.append('    }')
 # that invoker instantiation, so the delegate strategy runs specialized code instead of fully-shared generics.
 out.append('')
 out.append('    /// <summary>Pre-instantiates delegate-strategy invokers for IL2CPP (call from code that is compiled into the player; never needs to run).</summary>')
-out.append('    public static class AotHint')
+out.append('    public static partial class AotHint')
 out.append('    {')
 out.append('        static readonly bool Never = false;')
 for name, n, ret, byref in shapes:
