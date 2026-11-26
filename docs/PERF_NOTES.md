@@ -1,0 +1,40 @@
+# Performance notes
+
+ベンチ・生成 C++ の調査で判明したことを随時追記する。数値は Windows x64 / Unity 6000.3 IL2CPP（Release, OptimizeSpeed）または .NET 10。
+
+## 計測の運用
+
+- 日常: `dotnet run -c Release --project bench/SlimCs.Benchmarks -- quick`（約 4 秒）。
+- 節目のみ IL2CPP: `./unity/run-perf.ps1`（5〜8 分、既定 SlimCs/Native のみ）。全エンジンは `-All`（約 20 分）。
+- 同一コードでも ±5〜10% 揺れる。前回ビルドと ABBA 交互実行で比較し、10% 未満の差は判断しない。
+- 1 サンプルが 0.1ms 程度だと揺れが大きい。1 サンプル数 ms 以上になるよう処理量を決める。
+- ワークロードの処理量を変えた回は prev 比較が無意味（history.csv も別物になる）。
+
+## VM / ディスパッチ
+
+- IL2CPP は `switch(*ip)` を素直なジャンプテーブルにする。`[Il2CppSetOption(NullChecks/ArrayBoundsChecks, false)]` + ポインタアクセスで余計なチェックは消える（`unity/results/Vm_Exec.cpp` で確認）。
+- コストの大半は「命令数 × ディスパッチ（約 1ns/命令）」。命令を減らすのが一番効く。
+  - ループ回転（入口で 1 回だけ否定条件判定、末尾で条件ジャンプ）+ `IncJLtI32` 融合で IL2CPP Loop -27%。
+  - `Mov; Mov → Mov2` で Fib -6.6%。
+  - 値型リテラルはフレーム生成時に初期化する読み取り専用スロットに置く（ループ内 `Const` 命令を消す）。即値オペランド命令（`AddI32Imm` 等）も有効。
+- calli direct-threaded（関数ポインタ表を順に呼ぶ）は switch より遅い: IL2CPP で 1.08〜1.6x、.NET で 1.3〜2.3x。**switch で確定**。
+- 文字列リテラルを含むメソッドは IL2CPP で毎回 `s_Il2CppMethodInitialized` チェックが入る。ホットパスのメソッドからは文字列を別メソッドへ追い出す。
+
+## C# → スクリプト呼び出し（Delegate）
+
+- `Interlocked.Exchange` によるフレームプールは 1 呼び出しあたりの支配的コストだった。プログラムごとに固定フレーム + 非アトミックな busy フラグ（再入時のみ新フレーム）で IL2CPP Call 20.2ms → 6.3ms（1M 回）。代わりにマルチスレッド同時呼び出しは非サポート。
+- CoreCLR では「ジェネリックメソッドを指す delegate」は instantiating stub を経由して遅い。非ジェネリックメソッドを持つジェネリッククラス（`Fn<T1,TR>.Invoke`）に bind すると .NET Call 20.5ms → 8.5ms。IL2CPP でも per-call の `il2cpp_rgctx_method_init` を避けられる。
+- `fixed` は IL2CPP（Boehm, 非移動 GC）ではほぼ無料。効果は小さいが、コード/フレームをアンマネージドメモリに置けば不要になる。
+- `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` / `Unsafe.SizeOf<T>()` は IL2CPP の値型インスタンスで定数分岐に展開される（生成 C++ で確認）。
+
+## IL2CPP / Unity の落とし穴
+
+- Unity には `System.Runtime.CompilerServices.Unsafe` が標準で入っていない → DLL を同梱。
+- Unity 6000.3 の IL2CPP は **関数ポインタ配列のフィールド**（`delegate*<...>[]`）で変換時に NullReferenceException で落ちる。`IntPtr[]` で持ち、呼び出し時にキャストする。
+- RuntimeUnitTestToolkit を Unity 6 で使う場合、`BuildPlayerOptions.subtarget` を `Player` に明示しないと Dedicated Server 扱いになる。
+
+## 他エンジン比較で分かったこと
+
+- xLua（ネイティブ Lua 5.3）は C API 直叩きでも 1 呼び出しあたり約 80ns（P/Invoke + pcall）。数値ループは SlimCs の 1.5〜2x 遅い。
+- C# 製インタプリタ（Lua-CSharp, Jint）は IL2CPP で SlimCs の 20〜70x 遅い。async/ValueTask や汎用値表現（LuaValue / JsValue）のコストが大きい。
+- YukataScript は `Variable<T>` ヒープオブジェクト経由で 5〜7x 遅いが、Call（Process 1 回）は軽い。
