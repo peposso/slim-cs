@@ -35,6 +35,10 @@ add('IncI32', 1, f'({r("int",1)})++;')
 for name, o in [('Lt', '<'), ('Le', '<='), ('Gt', '>'), ('Ge', '>='), ('Eq', '=='), ('Ne', '!=')]:
     add(f'J{name}I32', 3, f'if ({r("int",1)} {o} {r("int",2)}) {{ ip = code + ip[3]; continue; }}')
     add(f'J{name}I32Imm', 3, f'if ({r("int",1)} {o} ip[2]) {{ ip = code + ip[3]; continue; }}')
+# loop back-edge: ++i; if (i < n) goto top
+for name, o in [('Lt', '<'), ('Le', '<=')]:
+    add(f'IncJ{name}I32', 3, f'if (++({r("int",1)}) {o} {r("int",2)}) {{ ip = code + ip[3]; continue; }}')
+    add(f'IncJ{name}I32Imm', 3, f'if (++({r("int",1)}) {o} ip[2]) {{ ip = code + ip[3]; continue; }}')
 for a, ta in K.items():
     for b, tb in K.items():
         if a != b:

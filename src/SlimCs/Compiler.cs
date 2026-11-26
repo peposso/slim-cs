@@ -164,8 +164,29 @@ namespace SlimCs
         void Emit(int op, int a, int b) { _code.Add(op); _code.Add(a); _code.Add(b); }
         void Emit(int op, int a, int b, int c) { _code.Add(op); _code.Add(a); _code.Add(b); _code.Add(c); }
 
+        int _lastInc = -1; // position of the last IncI32 (for the loop back-edge peephole)
+        int _barrier;      // code position of the last label; no fusion across it
+
         void EmitJump(int op, Label l, params int[] args)
         {
+            // IncI32 a; J{Lt,Le}I32[Imm] a x t  =>  IncJ{Lt,Le}I32[Imm] a x t
+            if (_lastInc >= 0 && _lastInc == _code.Count - 2 && _barrier <= _lastInc && args.Length == 2 && _code[_lastInc + 1] == args[0])
+            {
+                int fused = op switch
+                {
+                    Op.JLtI32 => Op.IncJLtI32,
+                    Op.JLeI32 => Op.IncJLeI32,
+                    Op.JLtI32Imm => Op.IncJLtI32Imm,
+                    Op.JLeI32Imm => Op.IncJLeI32Imm,
+                    _ => -1,
+                };
+                if (fused >= 0)
+                {
+                    _code.RemoveRange(_lastInc, 2);
+                    op = fused;
+                }
+            }
+            _lastInc = -1;
             _code.Add(op);
             foreach (var a in args) _code.Add(a);
             if (l.Pos >= 0) _code.Add(l.Pos);
@@ -175,6 +196,7 @@ namespace SlimCs
         void Mark(Label l)
         {
             l.Pos = _code.Count;
+            _barrier = _code.Count;
             foreach (var p in l.Patches) _code[p] = l.Pos;
         }
 
@@ -537,7 +559,7 @@ namespace SlimCs
             var t = local.Type;
             if (t == TInt || t == TChar)
             {
-                if (delta == 1) Emit(Op.IncI32, local.Slot);
+                if (delta == 1) { _lastInc = t == TInt ? _code.Count : -1; Emit(Op.IncI32, local.Slot); }
                 else Emit(Op.AddI32Imm, local.Slot, local.Slot, delta);
                 if (t == TChar) Emit(Op.ToChar, local.Slot, local.Slot);
                 return;
@@ -775,7 +797,7 @@ namespace SlimCs
                     var top = new Label();
                     var cont = new Label();
                     var brk = new Label();
-                    if (!w.DoWhile) EmitJump(Op.Jmp, cont);
+                    if (!w.DoWhile) { Jump(w.Cond, false, brk); EndStatement(); } // rotated loop: test once at entry
                     Mark(top);
                     _loops.Add((brk, cont));
                     Scoped(w.Body);
@@ -792,9 +814,8 @@ namespace SlimCs
                     foreach (var x in f.Init) Statement(x);
                     var top = new Label();
                     var cont = new Label();
-                    var cond = new Label();
                     var brk = new Label();
-                    EmitJump(Op.Jmp, cond);
+                    if (f.Cond != null) { Jump(f.Cond, false, brk); EndStatement(); } // rotated loop
                     Mark(top);
                     _loops.Add((brk, cont));
                     Scoped(f.Body);
@@ -804,7 +825,6 @@ namespace SlimCs
                     {
                         Statement(new ExprStmt { Pos = it.Pos, E = it });
                     }
-                    Mark(cond);
                     if (f.Cond != null) Jump(f.Cond, true, top);
                     else EmitJump(Op.Jmp, top);
                     EndStatement();

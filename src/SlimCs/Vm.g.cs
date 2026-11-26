@@ -105,6 +105,10 @@ namespace SlimCs
                     case Op.JEqI32Imm: if (*(int*)(s + ip[1]) == ip[2]) { ip = code + ip[3]; continue; } ip += 4; continue;
                     case Op.JNeI32: if (*(int*)(s + ip[1]) != *(int*)(s + ip[2])) { ip = code + ip[3]; continue; } ip += 4; continue;
                     case Op.JNeI32Imm: if (*(int*)(s + ip[1]) != ip[2]) { ip = code + ip[3]; continue; } ip += 4; continue;
+                    case Op.IncJLtI32: if (++(*(int*)(s + ip[1])) < *(int*)(s + ip[2])) { ip = code + ip[3]; continue; } ip += 4; continue;
+                    case Op.IncJLtI32Imm: if (++(*(int*)(s + ip[1])) < ip[2]) { ip = code + ip[3]; continue; } ip += 4; continue;
+                    case Op.IncJLeI32: if (++(*(int*)(s + ip[1])) <= *(int*)(s + ip[2])) { ip = code + ip[3]; continue; } ip += 4; continue;
+                    case Op.IncJLeI32Imm: if (++(*(int*)(s + ip[1])) <= ip[2]) { ip = code + ip[3]; continue; } ip += 4; continue;
                     case Op.I32ToI64: *(long*)(s + ip[1]) = (long)*(int*)(s + ip[2]); ip += 3; continue;
                     case Op.I32ToF32: *(float*)(s + ip[1]) = (float)*(int*)(s + ip[2]); ip += 3; continue;
                     case Op.I32ToF64: *(double*)(s + ip[1]) = (double)*(int*)(s + ip[2]); ip += 3; continue;

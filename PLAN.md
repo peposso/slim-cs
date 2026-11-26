@@ -115,8 +115,11 @@ SlimCs は **連続フレーム** にする。
 ## 進捗
 
 - [x] M1: Lexer / Parser / 1 パス Binder+Compiler / switch VM（`tools/gen_vm.py` で `Op.g.cs`・`Vm.g.cs` を生成）。int/long/float/double/bool/char/string、制御構文、86 テスト。
+- [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
 - [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
-- [~] M2: Loop / Fib / Float のベンチ追加（.NET 10, ネイティブ比 約 20x / 6x / 11x）。ディスパッチ方式比較は未着手。
+- [~] M2: Loop / Fib / Float / Call のベンチ（.NET: BenchmarkDotNet、IL2CPP: `unity/run-perf.ps1` で前回ビルドと ABBA 交互計測）。
+  - ループ回転 + `IncJLtI32` 系 superinstruction で IL2CPP Loop -27%。IL2CPP ネイティブ比: Loop 14.5x / Fib 18.8x / Float 5.7x / Call 13x。
+  - 生成 C++ は switch → ジャンプテーブル、境界・null チェックなしを確認済み（`unity/results/Vm_Exec.cpp`）。calli threaded との比較は未着手。
 - 実装メモ: 値型リテラルはフレーム生成時に初期化される読み取り専用スロットに置く（2 パスコンパイルで確定）。
 
 1. **M1 最小 VM**: int/float/bool、算術、if/while/for、最終式の値。

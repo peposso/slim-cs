@@ -1,5 +1,12 @@
 using SlimCs;
 
+if (args.Length > 1 && args[0] == "--dis")
+{
+    // slimcs --dis <file>: print bytecode
+    Console.Write(SlimScript.Parse(File.ReadAllText(args[1])).Disassemble());
+    return;
+}
+
 if (args.Length > 0)
 {
     // slimcs <file>: run a script file
