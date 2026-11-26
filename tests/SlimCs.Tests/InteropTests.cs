@@ -127,3 +127,24 @@ public class InteropTests
     [InlineData("UnknownType.Foo")]
     public void Errors(string src) => Assert.Throws<SlimCsException>(() => SlimScript.Run(src));
 }
+
+public struct DlcVec { public float A, B, C; public static DlcVec Scale(DlcVec v, float k) => v; }
+public struct IntPair { public int A, B; public static IntPair Id(IntPair p, int k, bool b, string s) => p; }
+public struct Mixed { public int A; public float B; public static Mixed Id(Mixed m) => m; }
+
+public class ShapeTests
+{
+    [Fact]
+    public void StructsShareInvokersByAbiShape()
+    {
+        string v3 = AotHint.For(typeof(Vector3).GetMethod("op_Multiply", new[] { typeof(Vector3), typeof(float) })!)!;
+        string dlc = AotHint.For(typeof(DlcVec).GetMethod("Scale")!)!;
+        Assert.Equal("SlimCs.AotHint.PSF2<SlimCs.Abi.F3, System.Single, SlimCs.Abi.F3>()", v3);
+        Assert.Equal(v3, dlc);
+        Assert.Equal("SlimCs.AotHint.PSF4<SlimCs.Abi.B8, System.Int64, System.Int64, System.Int64, SlimCs.Abi.B8>()", AotHint.For(typeof(IntPair).GetMethod("Id")!));
+        // mixed int/float: only Win x64 classifies by size
+        var mixed = AotHint.For(typeof(Mixed).GetMethod("Id")!)!;
+        Assert.Contains(System.OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64 ? "SlimCs.Abi.B8" : "SlimCs.Tests.Mixed", mixed);
+        Assert.Equal("SlimCs.AotHint.PVA3<System.Single, System.Single, System.Single>()", AotHint.For(typeof(Vector3).GetConstructor(new[] { typeof(float), typeof(float), typeof(float) })!));
+    }
+}

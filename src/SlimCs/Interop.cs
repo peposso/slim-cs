@@ -33,6 +33,12 @@ namespace SlimCs
         /// </summary>
         public static bool UseIl2CppMethodPointers = false;
 
+        /// <summary>
+        /// Method-pointer invokers share instantiations across types with the same C ABI shape (structs -> SlimCs.Abi
+        /// stand-ins, integers/objects -> long). One AotHint then covers e.g. every 3-float struct; see <see cref="AotHint.For"/>.
+        /// </summary>
+        public static bool ShareInvokerShapes { get => PtrInvokers.ShareShapes; set { if (PtrInvokers.ShareShapes != value) { PtrInvokers.ShareShapes = value; PtrInvokers.ClearCache(); } } }
+
         public static void Register(MethodBase method, delegate*<byte*, object?[], int*, void> wrapper)
         {
             if (method == null) throw new ArgumentNullException(nameof(method));

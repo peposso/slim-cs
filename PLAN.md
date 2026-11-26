@@ -152,8 +152,9 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
     3. **reflection + CreateDelegate**（`CallD`、`AotHint.SF2<...>()` で高速化）。ctor 非対応。
     4. **リフレクション**（`CallR`、ボクシングあり）。
   - IL2CPP Vector3 演算 100k 回: Native 0.29 / **生成 0.78** / **メソッドポインタ 1.66** / delegate+ヒント 2.4 / YukataScript 3.3 / delegate（ヒントなし）15.6 ms。`new Vector3` ループ: Native 0.29 / 生成 0.56 / メソッドポインタ 1.12 ms。
+  - メソッドポインタ Invoker の **ABI 形状共有**（構造体 → `SlimCs.Abi.F3` / `B8` 等、整数・参照 → long）。ヒントなし DLC 風 3-float 構造体で 1.74ms（ヒント付き Vector3 と同等）。未ヒントの形状は作成時の試し呼びで検出してフォールバック（以前は実行時例外）。
   - 配列（`LdElem*/StElem*/NewArr/ArrLen`、明示的 null/範囲チェック）、インデクサ、foreach（添字ループ展開）。CoreCLR で約 0.8ns/命令。
-  - 未着手: DLC 型の扱い（同サイズのダミー構造体で Invoker を汎用化する案、ARM64 の HFA 要検証）、AotHint の自動生成、ref/out 引数、拡張メソッド、ジェネリックメソッド。
+  - 未着手: ARM64 実機での ABI 形状共有の検証、AotHint の自動生成、ref/out 引数、拡張メソッド、ジェネリックメソッド。
 - [x] **M5 の基盤**: Unity 6000.3 プロジェクト（SlimCs.dll / SlimCs.Generator.dll を Plugins に配置）、RuntimeUnitTestToolkit / Performance Testing の 2 系統。
 - [x] **他エンジン比較**（`unity/SlimCs.Unity/Assets/Tests/Engines.cs`、N=1M、ms）
 

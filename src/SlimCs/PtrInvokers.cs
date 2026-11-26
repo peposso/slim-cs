@@ -31,6 +31,35 @@ namespace SlimCs
     {
         static readonly Dictionary<MethodBase, Invoker?> Cache = new Dictionary<MethodBase, Invoker?>(MemberComparer.Instance);
 
+        // Probe target: IL2CPP compiles Nop to `intptr_t Nop(intptr_t, const MethodInfo*)`. It returns its first argument,
+        // which is the struct-return pointer when there is one (Win x64 / SysV callers read the result through RAX);
+        // other extra arguments are harmless under the C ABIs (caller cleans up).
+        [MethodImpl(MethodImplOptions.NoInlining)] static IntPtr Nop(IntPtr p) => p;
+        static IntPtr _nopFn, _nopMi;
+
+        /// <summary>
+        /// An invoker instantiation IL2CPP did not pre-compile (no AotHint for its shape) runs as fully-shared generic
+        /// code, which throws NotSupportedException at the native call. Call it once against Nop to find out.
+        /// </summary>
+        static bool Probe(Type it, Type? cls)
+        {
+            if (_nopFn == IntPtr.Zero)
+            {
+                Nop(IntPtr.Zero);
+                _nopMi = typeof(PtrInvokers).GetMethod(nameof(Nop), BindingFlags.NonPublic | BindingFlags.Static)!.MethodHandle.Value;
+                _nopFn = *(IntPtr*)_nopMi;
+            }
+            var probe = (Invoker)Activator.CreateInstance(it, _nopFn, _nopMi, cls)!;
+            byte* frame = stackalloc byte[512];
+            new Span<byte>(frame, 512).Clear();
+            int* ops = stackalloc int[16];
+            new Span<int>(ops, 16).Clear();
+            try { probe.Invoke(frame, new object?[1], ops); return true; }
+            catch (NotSupportedException) { return false; }
+        }
+
+        internal static void ClearCache() { lock (Cache) Cache.Clear(); }
+
         public static Invoker? Get(MethodBase m)
         {
             lock (Cache)
@@ -41,6 +70,37 @@ namespace SlimCs
                 Cache[m] = inv;
                 return inv;
             }
+        }
+
+        /// <summary>When false, invokers use the exact native types (one instantiation per signature).</summary>
+        internal static bool ShareShapes = true;
+
+        static readonly bool SizeOnlyAbi = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)
+            && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64;
+
+        /// <summary>
+        /// Type used for an argument in the native call. Integers / bool / char / enums / object pointers all travel in
+        /// a 64-bit integer register (callees ignore the upper bits), so they share <c>long</c>; structs map to a stand-in
+        /// of the same ABI shape (<see cref="Shape"/>).
+        /// </summary>
+        internal static Type? ArgType(Type t)
+        {
+            if (t.IsByRef || t.IsPointer) return null;
+            if (!ShareShapes) return Native(t);
+            if (!t.IsValueType || t.IsEnum || (t.IsPrimitive && t != typeof(float) && t != typeof(double))) return typeof(long);
+            return t.IsPrimitive ? t : Shape(t);
+        }
+
+        /// <summary>Type used for a return value: exact width (the VM writes that many bytes), shared across signedness.</summary>
+        internal static Type? RetType(Type t)
+        {
+            var n = Native(t);
+            if (n == null || !ShareShapes) return n;
+            if (n == typeof(sbyte)) return typeof(byte);
+            if (n == typeof(short)) return typeof(ushort);
+            if (n == typeof(uint)) return typeof(int);
+            if (n == typeof(ulong) || n == typeof(IntPtr) || n == typeof(UIntPtr)) return typeof(long);
+            return n.IsPrimitive ? n : Shape(n);
         }
 
         /// <summary>Native type used in the C++ signature for a managed type.</summary>
@@ -54,7 +114,49 @@ namespace SlimCs
             return t;
         }
 
-        static Invoker? Create(MethodBase m)
+        /// <summary>
+        /// Stand-in struct passed exactly like t: HFA of 1-4 floats/doubles -> F/D{n}; otherwise, when t has no
+        /// floating-point fields (or the ABI classifies by size only, Win x64) -> B{size}. Else t itself.
+        /// </summary>
+        internal static Type Shape(Type t)
+        {
+            if (t.IsExplicitLayout || (t.StructLayoutAttribute is { Pack: > 0 } la && la.Pack < 8)) return t;
+            int floats = 0, doubles = 0, others = 0;
+            if (!Flatten(t, ref floats, ref doubles, ref others)) return t;
+            if (others == 0 && doubles == 0 && floats is >= 1 and <= 4) return Abi("F" + floats) ?? t;
+            if (others == 0 && floats == 0 && doubles is >= 1 and <= 4) return Abi("D" + doubles) ?? t;
+            if (floats + doubles > 0 && !SizeOnlyAbi) return t;
+            return Abi("B" + SlimBindings.SizeOf(t)) ?? t;
+        }
+
+        static Type? Abi(string name) => typeof(PtrInvokers).Assembly.GetType("SlimCs.Abi." + name);
+
+        static bool Flatten(Type t, ref int floats, ref int doubles, ref int others)
+        {
+            foreach (var f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                var ft = f.FieldType;
+                if (ft == typeof(float)) floats++;
+                else if (ft == typeof(double)) doubles++;
+                else if (ft.IsPrimitive || ft.IsEnum || ft.IsPointer) others++;
+                else if (ft.IsValueType) { if (ft.IsExplicitLayout || !Flatten(ft, ref floats, ref doubles, ref others)) return false; }
+                else return false;
+            }
+            return true;
+        }
+
+        /// <summary>The AotHint call that pre-compiles the invoker m uses (null when m has none).</summary>
+        internal static string? HintFor(MethodBase m)
+        {
+            var it = InvokerType(m);
+            if (it == null) return null;
+            var name = it.Name.Substring(1, it.Name.IndexOf('`') < 0 ? it.Name.Length - 1 : it.Name.IndexOf('`') - 1);
+            var args = it.GetGenericArguments();
+            return "SlimCs.AotHint." + name + (args.Length == 0 ? "" : "<" + string.Join(", ", Array.ConvertAll(args, a => a.FullName)) + ">") + "()";
+        }
+
+        /// <summary>The closed invoker class for m (no native pointers touched), or null when m cannot be called directly.</summary>
+        internal static Type? InvokerType(MethodBase m)
         {
             var dt = m.DeclaringType;
             if (dt == null || m.IsGenericMethodDefinition || m.ContainsGenericParameters || dt.ContainsGenericParameters) return null;
@@ -63,11 +165,13 @@ namespace SlimCs
             if (m is MethodInfo vm && vm.IsVirtual && !vm.IsFinal && !dt.IsSealed && !dt.IsValueType) return null;
             bool isCtor = m is ConstructorInfo;
             if (isCtor && (m.IsStatic || dt.IsAbstract)) return null;
+            int n = m.GetParameters().Length;
+            if (n > 5) return null;
 
             var args = new List<Type>();
             foreach (var p in m.GetParameters())
             {
-                var nt = Native(p.ParameterType);
+                var nt = ArgType(p.ParameterType);
                 if (nt == null) return null;
                 args.Add(nt);
             }
@@ -75,26 +179,44 @@ namespace SlimCs
             bool hasRet = ret != typeof(void);
             if (hasRet)
             {
-                var nr = Native(ret);
+                var nr = RetType(ret);
                 if (nr == null) return null;
                 args.Add(nr);
             }
-            int n = m.GetParameters().Length;
-            if (n > 5) return null;
+            // struct ctor == struct instance void method with this = destination address
+            var shapes = isCtor ? (dt.IsValueType ? PtrInvokerShapes.PVA : PtrInvokerShapes.PNA)
+                : m.IsStatic ? (hasRet ? PtrInvokerShapes.PSF : PtrInvokerShapes.PSA)
+                : dt.IsValueType ? (hasRet ? PtrInvokerShapes.PVF : PtrInvokerShapes.PVA)
+                : (hasRet ? PtrInvokerShapes.PCF : PtrInvokerShapes.PCA);
+            return args.Count == 0 ? shapes[n] : shapes[n].MakeGenericType(args.ToArray());
+        }
 
+        static Invoker? Create(MethodBase m)
+        {
+            var it = InvokerType(m);
+            if (it == null) return null;
+            var dt = m.DeclaringType!;
             // the generated function does not run the type's static constructor itself (callers do in IL2CPP)
             RuntimeHelpers.RunClassConstructor(dt.TypeHandle);
             IntPtr mi = m.MethodHandle.Value;
             IntPtr fn = *(IntPtr*)mi; // MethodInfo::methodPointer
             if (fn == IntPtr.Zero) return null;
-
-            // struct ctor == struct instance void method with this = destination address
-            var shapes2 = isCtor ? (dt.IsValueType ? PtrInvokerShapes.PVA : PtrInvokerShapes.PNA)
-                : m.IsStatic ? (hasRet ? PtrInvokerShapes.PSF : PtrInvokerShapes.PSA)
-                : dt.IsValueType ? (hasRet ? PtrInvokerShapes.PVF : PtrInvokerShapes.PVA)
-                : (hasRet ? PtrInvokerShapes.PCF : PtrInvokerShapes.PCA);
-            var it = args.Count == 0 ? shapes2[n] : shapes2[n].MakeGenericType(args.ToArray());
-            return (Invoker)Activator.CreateInstance(it, fn, mi, isCtor && !dt.IsValueType ? dt : null)!;
+            var cls = m is ConstructorInfo && !dt.IsValueType ? dt : null;
+            if (!Probe(it, cls)) return null;
+            return (Invoker)Activator.CreateInstance(it, fn, mi, cls)!;
         }
+    }
+}
+
+namespace SlimCs
+{
+    public static partial class AotHint
+    {
+        /// <summary>
+        /// The AotHint call (C# source) that pre-compiles the IL2CPP method-pointer invoker for m, e.g.
+        /// <c>SlimCs.AotHint.PSF2&lt;SlimCs.Abi.F3, System.Single, SlimCs.Abi.F3&gt;()</c>; null when m cannot be called directly.
+        /// Struct types are replaced by same-ABI stand-ins, so one hint covers every struct of that shape.
+        /// </summary>
+        public static string? For(System.Reflection.MethodBase m) => PtrInvokers.HintFor(m);
     }
 }

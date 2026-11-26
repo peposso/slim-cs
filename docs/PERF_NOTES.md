@@ -78,3 +78,16 @@
 - VM は IL2CPP の null / 範囲チェックを切っているので、`a == null || (uint)i >= (uint)a.Length` を明示。CoreCLR ではこの形で JIT 側のチェックが消える。
 - CoreCLR quick: 1000 要素 × (読み+書き ループ + foreach) × 1000 回 = 8M 命令で 6.6ms（約 0.8ns/命令、Loop と同水準でディスパッチ律速）。native 比 13x。
 - foreach は列挙子を使わず添字ループに展開（長さは 1 回だけ読む）。末尾は `IncJLtI32` に融合。
+
+## メソッドポインタ Invoker の ABI 形状共有
+
+- **AotHint のないインスタンス化は遅いだけでなく動かない**: fully-shared generic になった Invoker は calli 地点で `NotSupportedException: Cannot call native function pointer with generic arguments from fully shared generic code`（Unity 6000.3）。DLC 型は事実上メソッドポインタ方式が使えなかった。
+- 対策: 型引数を C ABI 上の「渡し方」で正規化（`SlimBindings.ShareInvokerShapes`、既定 on）。
+  - 引数: 整数 / bool / char / enum / 参照 → `long`（64bit レジスタ、呼び先は上位ビットを見ない）。float / double はそのまま。
+  - 戻り値: 幅だけ揃える（byte / ushort / int / long）。
+  - 構造体: float 1〜4 個 → `SlimCs.Abi.F1..F4`、double → `D1..D4`（ARM64 / SysV の HFA と同じ扱い）、浮動小数を含まない → サイズ別 `B{n}`。int と float が混在する構造体は Win x64 のみ `B{n}`（サイズだけで決まる ABI）、他は元の型のまま。
+  - これで `AotHint.PSF2<F3, float, F3>()` 1 個が Vector3 と DLC の 3-float 構造体の両方を賄う。`AotHint.For(MethodBase)` が必要なヒントを文字列で返す。
+- Invoker 作成時に 1 回 **試し呼び**（本物の関数ポインタの代わりに `IntPtr Nop(IntPtr p) => p` の native ポインタ）して NotSupportedException ならフォールバック経路へ。
+  - Nop は第 1 引数を返す必要がある: MSVC x64 / SysV は構造体戻り値（sret）のアドレスを RAX で返す規約で、呼び出し側がそれを読む。`void Nop()` にしたら落ちた。
+- IL2CPP Win x64 100k ループ: DLC 風 3-float 構造体（専用ヒントなし）共有あり **1.74ms**（ヒント付き Vector3 1.73ms と同等）／共有なし 17.9ms（フォールバック、以前は例外）。
+- 未検証: ARM64 実機（HFA 判定、試し呼び）。

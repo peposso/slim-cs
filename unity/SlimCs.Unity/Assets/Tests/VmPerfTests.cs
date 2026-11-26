@@ -5,6 +5,17 @@ using Unity.PerformanceTesting;
 
 namespace SlimCs.PerfTests
 {
+    /// <summary>Stands in for a type that ships later (DLC): no generated wrapper, no AotHint of its own.</summary>
+    [UnityEngine.Scripting.Preserve]
+    public struct DlcVec
+    {
+        public float x, y, z;
+        public DlcVec(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static DlcVec zero => default;
+        public static DlcVec operator +(DlcVec a, DlcVec b) => new DlcVec(a.x + b.x, a.y + b.y, a.z + b.z);
+        public static DlcVec operator *(DlcVec a, float k) => new DlcVec(a.x * k, a.y * k, a.z * k);
+    }
+
     /// <summary>Same workloads as bench/SlimCs.Benchmarks. Each pair: X.Native (baseline) vs X.SlimCs.</summary>
     public static class Workloads
     {
@@ -39,6 +50,33 @@ namespace SlimCs.PerfTests
                 return Vec(src, n, src == CtorSrc ? NativeCtor(n) : NativeVec(UnityEngine.Vector3.one, n));
             }
             finally { SlimBindings.UseGeneratedWrappers = true; SlimBindings.UseIl2CppMethodPointers = false; }
+#else
+            Assert.Ignore("IL2CPP only");
+            return null;
+#endif
+        }
+
+        const string DlcSrc = "using SlimCs.PerfTests; var p = DlcVec.zero; var d = new DlcVec(1, 1, 1); for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.y -= 0.01f; } p.x + p.y + p.z";
+
+        static float NativeDlc(int n)
+        {
+            var p = DlcVec.zero; var d = new DlcVec(1, 1, 1);
+            for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.y -= 0.01f; }
+            return p.x + p.y + p.z;
+        }
+
+        static Action WithDlc(bool share)
+        {
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+            SlimBindings.UseIl2CppMethodPointers = true;
+            SlimBindings.ShareInvokerShapes = share;
+            try
+            {
+                var f = SlimScript.Compile<int, float>("n", DlcSrc);
+                Assert.AreEqual(NativeDlc(VecN), f(VecN));
+                return () => _sinkD = f(VecN);
+            }
+            finally { SlimBindings.UseIl2CppMethodPointers = false; SlimBindings.ShareInvokerShapes = true; }
 #else
             Assert.Ignore("IL2CPP only");
             return null;
@@ -106,6 +144,9 @@ namespace SlimCs.PerfTests
             },
             // IL2CPP: native MethodInfo::methodPointer called directly (no generated code, handles ctors)
             ["Vector3.SlimCsPtr"] = () => WithPtr(VecSrc, VecN),
+            ["Dlc.Native"] = () => () => _sinkD = NativeDlc(VecN),
+            ["Dlc.SlimCsPtr"] = () => WithDlc(true),
+            ["Dlc.SlimCsPtrNoShare"] = () => WithDlc(false),
             ["Ctor.Native"] = () => () => _sinkV = NativeCtor(CtorN),
             ["Ctor.SlimCs"] = () => Vec(CtorSrc, CtorN, NativeCtor(CtorN)),
             ["Ctor.SlimCsPtr"] = () => WithPtr(CtorSrc, CtorN),
