@@ -39,6 +39,12 @@ namespace SlimCs
 
         static bool IsStruct(Type t) => KindOf(t) == Kind.Struct;
 
+        /// <summary>Values stored as 4 bytes (bool/char are widened to int in slots).</summary>
+        static bool Is32(Type t) => KindOf(t) == Kind.I32 || KindOf(t) == Kind.F32;
+
+        /// <summary>Struct fields narrower than an int slot: accessed through LdU8/StU8/LdU16/StU16.</summary>
+        static bool IsNarrowField(Member m) => m.Kind == MemberKind.StructField && (m.Field!.FieldType == TBool || m.Field.FieldType == TChar);
+
         /// <summary>Bytes a value of t occupies in the value area (multiple of 8).</summary>
         static int SlotBytes(Type t) => IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8;
 
@@ -254,7 +260,7 @@ namespace SlimCs
         {
             Bind(e);
             if (e is NameExpr n && n.Local != null && !IsRef(n.Local.Type)) { addr = n.Local.Slot; return true; }
-            if (e is MemberExpr m && m.M!.Kind == MemberKind.StructField && TryPlace(m.Target, out var a)) { addr = a + m.M.Offset; return true; }
+            if (e is MemberExpr m && m.M!.Kind == MemberKind.StructField && !IsNarrowField(m.M) && TryPlace(m.Target, out var a)) { addr = a + m.M.Offset; return true; }
             addr = -1;
             return false;
         }
@@ -266,7 +272,7 @@ namespace SlimCs
 
         int AnyMember(MemberExpr m)
         {
-            if (m.M!.Kind == MemberKind.StructField) return StructAddr(m.Target) + m.M.Offset;
+            if (m.M!.Kind == MemberKind.StructField && !IsNarrowField(m.M)) return StructAddr(m.Target) + m.M.Offset;
             int t = Temp(m.Type!);
             IntoMember(m, t);
             return t;
@@ -281,7 +287,9 @@ namespace SlimCs
                     if (dst >= 0) EmitConst(dst, ConstOf(mm.ConstValue, m.Type!), m.Type!);
                     return;
                 case MemberKind.StructField:
-                    if (dst >= 0) EmitMove(dst, StructAddr(m.Target) + mm.Offset, m.Type!);
+                    if (dst < 0) return;
+                    if (IsNarrowField(mm)) Emit(m.Type == TBool ? Op.LdU8 : Op.LdU16, dst, StructAddr(m.Target) + mm.Offset);
+                    else EmitMove(dst, StructAddr(m.Target) + mm.Offset, m.Type!);
                     return;
                 case MemberKind.Field:
                     EmitMemberAccess(SiteKind.FieldGet, mm.Field!, null, mm.IsStatic ? null : m.Target, null, dst < 0 ? Temp(m.Type!) : dst, m.Type!);
@@ -309,7 +317,8 @@ namespace SlimCs
                 case MemberKind.StructField:
                     if (!TryPlace(m.Target, out var a))
                         throw new SlimCsException($"cannot modify '{m.Name}': the containing struct is not a variable", m.Pos);
-                    EmitMove(a + mm.Offset, src, m.Type!);
+                    if (IsNarrowField(mm)) Emit(m.Type == TBool ? Op.StU8 : Op.StU16, a + mm.Offset, src);
+                    else EmitMove(a + mm.Offset, src, m.Type!);
                     return;
                 case MemberKind.Field:
                     EmitMemberAccess(SiteKind.FieldSet, mm.Field!, src, mm.IsStatic ? null : m.Target, null, -1, null);
@@ -401,7 +410,7 @@ namespace SlimCs
         void IntoNew(NewExpr n, int dst)
         {
             if (dst < 0) dst = Temp(n.Type!);
-            if (n.Ctor == null) { Emit(Op.ZeroBytes, dst, SlotBytes(n.Type!)); return; }
+            if (n.Ctor == null) { Emit(Op.ZeroBytes, dst, SlimBindings.SizeOf(n.Type!)); return; }
             EmitCall(n.Ctor, null, n.Args, dst);
         }
 

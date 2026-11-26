@@ -26,6 +26,13 @@ namespace SlimCs
                     case Op.JmpIfNot: if (*(int*)(s + ip[1]) == 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                     case Op.Mov: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip += 3; continue;
                     case Op.Mov2: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(long*)(s + ip[3]) = *(long*)(s + ip[4]); ip += 5; continue;
+                    case Op.Mov4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip += 3; continue;
+                    case Op.Mov4x2: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); *(int*)(s + ip[3]) = *(int*)(s + ip[4]); ip += 5; continue;
+                    case Op.Const4: *(int*)(s + ip[1]) = ip[2]; ip += 3; continue;
+                    case Op.LdU8: *(int*)(s + ip[1]) = *(s + ip[2]); ip += 3; continue;
+                    case Op.StU8: *(s + ip[1]) = (byte)*(int*)(s + ip[2]); ip += 3; continue;
+                    case Op.LdU16: *(int*)(s + ip[1]) = *(ushort*)(s + ip[2]); ip += 3; continue;
+                    case Op.StU16: *(ushort*)(s + ip[1]) = (ushort)*(int*)(s + ip[2]); ip += 3; continue;
                     case Op.MovBytes: System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + ip[1], s + ip[2], (uint)ip[3]); ip += 4; continue;
                     case Op.MovRef: refs[ip[1]] = refs[ip[2]]; ip += 3; continue;
                     case Op.Const: *(long*)(s + ip[1]) = (long)(uint)ip[2] | ((long)ip[3] << 32); ip += 4; continue;

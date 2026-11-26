@@ -21,8 +21,25 @@ public struct Mutable
     public void Bump() => X++;
 }
 
+public struct Box3
+{
+    public Vector3 A;
+    public float Tail;
+    public bool B1, B2;
+}
+
 public class InteropTests
 {
+    [Fact]
+    public void NestedStructFieldsDoNotClobberNeighbors()
+    {
+        var r = (Box3)SlimScript.Run("using SlimCs.Tests; using System.Numerics; var b = new Box3(); b.Tail = 9; b.B2 = true; b.A = new Vector3(1, 2, 3); b.A.Y = 5; b.B1 = true; b.A = new Vector3(); b.A.Z = 1; b")!;
+        Assert.Equal(new Vector3(0, 0, 1), r.A);
+        Assert.Equal(9f, r.Tail);
+        Assert.True(r.B1);
+        Assert.True(r.B2);
+    }
+
     [Fact] public void StaticMethod() => Assert.Equal(3.0, SlimScript.Run("Math.Sqrt(9)"));
     [Fact] public void StaticOverload() => Assert.Equal(5, SlimScript.Run("Math.Max(2, 5)"));
     [Fact] public void StaticProperty() => Assert.Equal(int.MaxValue, SlimScript.Run("int.MaxValue"));

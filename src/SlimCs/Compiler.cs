@@ -184,11 +184,11 @@ namespace SlimCs
 
         void Emit(int op, int a, int b)
         {
-            if (op == Op.Mov)
+            if (op == Op.Mov || op == Op.Mov4)
             {
-                if (_lastMov >= 0 && _lastMov == _code.Count - 3 && _barrier <= _lastMov)
+                if (_lastMov >= 0 && _lastMov == _code.Count - 3 && _barrier <= _lastMov && _code[_lastMov] == op)
                 {
-                    _code[_lastMov] = Op.Mov2;
+                    _code[_lastMov] = op == Op.Mov ? Op.Mov2 : Op.Mov4x2;
                     _code.Add(a); _code.Add(b);
                     _lastMov = -1;
                     return;
@@ -265,9 +265,10 @@ namespace SlimCs
         void EmitConst(int dst, object? v, Type t)
         {
             if (IsRef(t)) { Emit(Op.ConstRef, dst, PoolIndex(v)); return; }
-            if (IsStruct(t)) { Emit(Op.ZeroBytes, dst, SlotBytes(t)); return; } // only default(T) constants
+            if (IsStruct(t)) { Emit(Op.ZeroBytes, dst, SlimBindings.SizeOf(t)); return; } // only default(T) constants
             long bits = Bits(v!);
-            Emit(Op.Const, dst, (int)bits, (int)(bits >> 32));
+            if (Is32(t)) Emit(Op.Const4, dst, (int)bits);
+            else Emit(Op.Const, dst, (int)bits, (int)(bits >> 32));
         }
 
         static object ConvertConst(object v, Type to)
@@ -314,8 +315,9 @@ namespace SlimCs
         {
             if (dst == src) return;
             if (IsRef(t)) { Emit(Op.MovRef, dst, src); return; }
-            int n = SlotBytes(t);
-            if (n == 8) Emit(Op.Mov, dst, src);
+            int n = IsStruct(t) ? SlimBindings.SizeOf(t) : 8; // exact: the destination may be a field inside a bigger struct
+            if (Is32(t)) Emit(Op.Mov4, dst, src); // 4-byte values may live in struct fields: never write 8 bytes
+            else if (n == 8) Emit(Op.Mov, dst, src);
             else if (n == 16) { Emit(Op.Mov2, dst, src); _code.Add(dst + 8); _code.Add(src + 8); _lastMov = -1; }
             else Emit(Op.MovBytes, dst, src, n);
         }

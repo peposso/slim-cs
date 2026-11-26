@@ -2,6 +2,8 @@ using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Running;
 using SlimCs;
 
+[assembly: SlimCsExport(typeof(System.Numerics.Vector3))]
+
 if (args.Length > 0 && args[0] == "quick") { Quick.Run(); return; }
 BenchmarkSwitcher.FromAssembly(typeof(LoopBench).Assembly).Run(args);
 
@@ -21,6 +23,17 @@ static class Quick
         Row("Fib", () => fib.NativeCs(), () => fib.SlimCs());
         Row("Float", () => flt.NativeCs(), () => flt.SlimCs());
         Row("Call", () => Calls(nativeCall), () => Calls(call));
+        SlimCs.Generated.SlimCsBindings.Register();
+        var vec = SlimScript.Compile<System.Numerics.Vector3, int, System.Numerics.Vector3>("v", "n",
+            "var p = Vector3.Zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; } p");
+        Row("Vector3", () => NativeVec(System.Numerics.Vector3.One, n / 10), () => vec(System.Numerics.Vector3.One, n / 10));
+    }
+
+    static System.Numerics.Vector3 NativeVec(System.Numerics.Vector3 v, int n)
+    {
+        var p = System.Numerics.Vector3.Zero; var d = v;
+        for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; }
+        return p;
     }
 
     static float Calls(Func<float, float> f) { float s = 0; for (int i = 0; i < 1_000_000; i++) s += f(i); return s; }

@@ -3,6 +3,7 @@
     <Project Path="bench/SlimCs.Benchmarks/SlimCs.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/SlimCs.Generator/SlimCs.Generator.csproj" />
     <Project Path="src/SlimCs.Repl/SlimCs.Repl.csproj" />
     <Project Path="src/SlimCs/SlimCs.csproj" />
   </Folder>

@@ -14,8 +14,9 @@ namespace SlimCs
     /// </summary>
     public static unsafe class SlimBindings
     {
-        internal static readonly Dictionary<MethodBase, IntPtr> Wrappers = new Dictionary<MethodBase, IntPtr>();
-        internal static readonly Dictionary<(FieldInfo, bool), IntPtr> FieldWrappers = new Dictionary<(FieldInfo, bool), IntPtr>();
+        // keyed by metadata identity: MethodInfo equality also compares ReflectedType (derived vs declaring type)
+        internal static readonly Dictionary<MethodBase, IntPtr> Wrappers = new Dictionary<MethodBase, IntPtr>(MemberComparer.Instance);
+        internal static readonly Dictionary<(FieldInfo, bool), IntPtr> FieldWrappers = new Dictionary<(FieldInfo, bool), IntPtr>(FieldKeyComparer.Instance);
         internal static readonly Dictionary<Type, (int Size, Dictionary<string, int> Offsets)> Layouts = new Dictionary<Type, (int, Dictionary<string, int>)>();
         internal static readonly Dictionary<string, Type> Types = new Dictionary<string, Type>();
 
@@ -52,6 +53,21 @@ namespace SlimCs
 
         internal static int OffsetOf(Type t, FieldInfo f) =>
             Layouts.TryGetValue(t, out var l) && l.Offsets.TryGetValue(f.Name, out var o) ? o : (int)Marshal.OffsetOf(t, f.Name);
+    }
+
+    internal sealed class MemberComparer : IEqualityComparer<MemberInfo>
+    {
+        public static readonly MemberComparer Instance = new MemberComparer();
+        public bool Equals(MemberInfo? a, MemberInfo? b) =>
+            ReferenceEquals(a, b) || (a != null && b != null && a.MetadataToken == b.MetadataToken && a.Module == b.Module && a.DeclaringType == b.DeclaringType);
+        public int GetHashCode(MemberInfo m) => m.MetadataToken;
+    }
+
+    internal sealed class FieldKeyComparer : IEqualityComparer<(FieldInfo, bool)>
+    {
+        public static readonly FieldKeyComparer Instance = new FieldKeyComparer();
+        public bool Equals((FieldInfo, bool) a, (FieldInfo, bool) b) => a.Item2 == b.Item2 && MemberComparer.Instance.Equals(a.Item1, b.Item1);
+        public int GetHashCode((FieldInfo, bool) k) => k.Item1.MetadataToken * 2 + (k.Item2 ? 1 : 0);
     }
 
     internal enum SiteKind { Method, Ctor, FieldGet, FieldSet, PropertyGet, PropertySet }

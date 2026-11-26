@@ -82,6 +82,9 @@ namespace SlimCs
         {
             try { Vm.Exec(_codePtr, f.S, f.Refs, _pool); }
             catch { Return(f); throw; }
+            // the VM runs on raw pointers: keep the finalizers (which free them) from running mid-execution
+            GC.KeepAlive(this);
+            GC.KeepAlive(f);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
