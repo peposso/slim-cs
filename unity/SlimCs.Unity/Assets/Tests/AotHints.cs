@@ -1,0 +1,21 @@
+using UnityEngine;
+using UnityEngine.Scripting;
+
+namespace SlimCs.PerfTests
+{
+    /// <summary>
+    /// Delegate-strategy invoker instantiations the Vector3 workload uses. Referencing them here makes IL2CPP
+    /// compile specialized code; without it they run as fully-shared generics. Never executed.
+    /// </summary>
+    [Preserve]
+    static class AotHints
+    {
+        [Preserve]
+        static void Hints()
+        {
+            AotHint.SF2<Vector3, Vector3, Vector3>(); // op_Addition
+            AotHint.SF2<Vector3, float, Vector3>();   // op_Multiply(Vector3, float)
+            AotHint.SF0<Vector3>();                   // get_zero
+        }
+    }
+}

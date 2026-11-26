@@ -169,4 +169,31 @@ namespace SlimCs
         public static readonly System.Type[] RefActionDelegates = { typeof(RA0<>), typeof(RA1<,>), typeof(RA2<,,>), typeof(RA3<,,,>), typeof(RA4<,,,,>) };
         public static readonly System.Type[] RefActionInvokers = { typeof(IRA0<>), typeof(IRA1<,>), typeof(IRA2<,,>), typeof(IRA3<,,,>), typeof(IRA4<,,,,>) };
     }
+
+    /// <summary>Pre-instantiates delegate-strategy invokers for IL2CPP (call from code that is compiled into the player; never needs to run).</summary>
+    public static class AotHint
+    {
+        static readonly bool Never = false;
+        public static unsafe void SF0<TR>() { if (Never) new ISF0<TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void SF1<T1, TR>() { if (Never) new ISF1<T1, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void SA1<T1>() { if (Never) new ISA1<T1>(null!).Invoke(null, null!, null); }
+        public static unsafe void SF2<T1, T2, TR>() { if (Never) new ISF2<T1, T2, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void SA2<T1, T2>() { if (Never) new ISA2<T1, T2>(null!).Invoke(null, null!, null); }
+        public static unsafe void SF3<T1, T2, T3, TR>() { if (Never) new ISF3<T1, T2, T3, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void SA3<T1, T2, T3>() { if (Never) new ISA3<T1, T2, T3>(null!).Invoke(null, null!, null); }
+        public static unsafe void SF4<T1, T2, T3, T4, TR>() { if (Never) new ISF4<T1, T2, T3, T4, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void SA4<T1, T2, T3, T4>() { if (Never) new ISA4<T1, T2, T3, T4>(null!).Invoke(null, null!, null); }
+        public static unsafe void SF5<T1, T2, T3, T4, T5, TR>() { if (Never) new ISF5<T1, T2, T3, T4, T5, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void SA5<T1, T2, T3, T4, T5>() { if (Never) new ISA5<T1, T2, T3, T4, T5>(null!).Invoke(null, null!, null); }
+        public static unsafe void RF0<TS, TR>() { if (Never) new IRF0<TS, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void RA0<TS>() { if (Never) new IRA0<TS>(null!).Invoke(null, null!, null); }
+        public static unsafe void RF1<TS, T1, TR>() { if (Never) new IRF1<TS, T1, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void RA1<TS, T1>() { if (Never) new IRA1<TS, T1>(null!).Invoke(null, null!, null); }
+        public static unsafe void RF2<TS, T1, T2, TR>() { if (Never) new IRF2<TS, T1, T2, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void RA2<TS, T1, T2>() { if (Never) new IRA2<TS, T1, T2>(null!).Invoke(null, null!, null); }
+        public static unsafe void RF3<TS, T1, T2, T3, TR>() { if (Never) new IRF3<TS, T1, T2, T3, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void RA3<TS, T1, T2, T3>() { if (Never) new IRA3<TS, T1, T2, T3>(null!).Invoke(null, null!, null); }
+        public static unsafe void RF4<TS, T1, T2, T3, T4, TR>() { if (Never) new IRF4<TS, T1, T2, T3, T4, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void RA4<TS, T1, T2, T3, T4>() { if (Never) new IRA4<TS, T1, T2, T3, T4>(null!).Invoke(null, null!, null); }
+    }
 }

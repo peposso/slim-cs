@@ -34,6 +34,8 @@
 - IL2CPP `Vector3` ループ 100k 回: Native 0.30ms / **生成ラッパー 0.77ms (2.6x)** / YukataScript 3.3ms / **reflection+CreateDelegate 16.4ms (55x)**。
   - CreateDelegate 方式は `MakeGenericType` した Invoker が IL2CPP では fully-shared generic で動き、`Unsafe.Read<T>`/`W<T>`・delegate 呼び出しが rgctx 参照 + 実行時サイズ memcpy になるため遅い（.NET では生成比 1.75x 程度）。
   - コンストラクタは CreateDelegate できないのでリフレクションに落ちる。
+  - **AOT ヒント**（`SlimCs.AotHint.SF2<Vector3, float, Vector3>()` をプレイヤーに含まれるコードから参照、実行不要）で該当インスタンス化を IL2CPP に事前コンパイルさせると 15.6ms → **2.4ms**（YS 3.7ms より速い、生成ラッパーの約 3x）。残差は delegate 呼び出し + 仮想 Invoke の 2 段間接。
+  - DLC で増える型はヒントを本体に書けないので共有ジェネリック（遅い経路）のまま。
 
 ## C# → スクリプト呼び出し（Delegate）
 

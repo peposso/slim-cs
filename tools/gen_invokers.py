@@ -74,6 +74,22 @@ for label, prefix, maxn, byref, ret in [('StaticFunc', 'SF', MAXS, False, True),
     out.append(f'        public static readonly System.Type[] {label}Delegates = {{ {", ".join(defs(prefix, maxn, byref, ret))} }};')
     out.append(f'        public static readonly System.Type[] {label}Invokers = {{ {", ".join(defs("I" + prefix, maxn, byref, ret))} }};')
 out.append('    }')
+# AOT hints: calling AotHint.SF2<Vector3, float, Vector3>() anywhere in the player build makes IL2CPP compile
+# that invoker instantiation, so the delegate strategy runs specialized code instead of fully-shared generics.
+out.append('')
+out.append('    /// <summary>Pre-instantiates delegate-strategy invokers for IL2CPP (call from code that is compiled into the player; never needs to run).</summary>')
+out.append('    public static class AotHint')
+out.append('    {')
+out.append('        static readonly bool Never = false;')
+for name, n, ret, byref in shapes:
+    if byref:
+        gen = '<TS' + ''.join(f', T{i}' for i in range(1, n + 1)) + (', TR' if ret else '') + '>'
+    else:
+        gen = tps(n, ret)
+    if not gen:
+        continue
+    out.append(f'        public static unsafe void {name}{gen}() {{ if (Never) new I{name}{gen}(null!).Invoke(null, null!, null); }}')
+out.append('    }')
 out.append('}')
 
 with open(os.path.join(root, 'Invokers.g.cs'), 'w', newline='\n') as f:
