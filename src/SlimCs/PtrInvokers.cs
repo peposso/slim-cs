@@ -32,17 +32,14 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static object? PtrObj(IntPtr p) => Unsafe.As<IntPtr, object?>(ref p);
 
+        // No typeof(T) checks here: on IL2CPP they are real Type comparisons per call. Reference-type
+        // operands are converted to raw pointers in value slots by the VM (RefToPtr / PtrToRef) instead.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static T R<T>(byte* s, object?[] r, int op)
-        {
-            if (typeof(T) == typeof(IntPtr)) { var p = ObjPtr(r[op]); return Unsafe.As<IntPtr, T>(ref p); }
-            return Unsafe.Read<T>(s + op);
-        }
+        public static T R<T>(byte* s, object?[] r, int op) => Unsafe.Read<T>(s + op);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void W<T>(byte* s, object?[] r, int op, T value)
         {
-            if (typeof(T) == typeof(IntPtr)) { r[op] = PtrObj(Unsafe.As<T, IntPtr>(ref value)); return; }
             if (Unsafe.SizeOf<T>() < sizeof(int)) *(int*)(s + op) = 0;
             Unsafe.Write(s + op, value);
         }

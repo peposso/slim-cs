@@ -34,7 +34,10 @@ namespace SlimCs.PerfTests
 #if ENABLE_IL2CPP && !UNITY_EDITOR
             SlimBindings.UseGeneratedWrappers = false;
             SlimBindings.UseIl2CppMethodPointers = true;
-            try { return Vec(src, n, src == CtorSrc ? NativeCtor(n) : NativeVec(UnityEngine.Vector3.one, n)); }
+            try
+            {
+                return Vec(src, n, src == CtorSrc ? NativeCtor(n) : NativeVec(UnityEngine.Vector3.one, n));
+            }
             finally { SlimBindings.UseGeneratedWrappers = true; SlimBindings.UseIl2CppMethodPointers = false; }
 #else
             Assert.Ignore("IL2CPP only");

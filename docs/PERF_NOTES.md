@@ -36,6 +36,10 @@
   - コンストラクタは CreateDelegate できないのでリフレクションに落ちる。
   - **AOT ヒント**（`SlimCs.AotHint.SF2<Vector3, float, Vector3>()` をプレイヤーに含まれるコードから参照、実行不要）で該当インスタンス化を IL2CPP に事前コンパイルさせると 15.6ms → **2.4ms**（YS 3.7ms より速い、生成ラッパーの約 3x）。残差は delegate 呼び出し + 仮想 Invoke の 2 段間接。
   - DLC で増える型はヒントを本体に書けないので共有ジェネリック（遅い経路）のまま。
+- **IL2CPP メソッドポインタ方式**: `MethodHandle.Value` = native `MethodInfo*`、先頭フィールド `methodPointer` を `delegate* unmanaged[Cdecl]<args..., IntPtr methodInfo, R>` で直接 calli（生成 C++ は `R f([T*/Object* this,] args..., const MethodInfo*)`）。ctor も呼べる（構造体は結果スロットに in-place 構築）。
+  - Vector3 100k: 1.83ms / ctor ループ: 1.37ms（生成ラッパー 0.82 / 0.61、delegate+ヒント 2.5、YS 3.4）。
+  - **`typeof(T) == typeof(X)` は IL2CPP では定数畳み込みされず毎回 Type 比較になる**。これを Invoker から除いただけで 21.7ms → 1.83ms。型による分岐は `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` / `Unsafe.SizeOf<T>()` か、コンパイル時に済ませる（参照型は VM の `RefToPtr`/`PtrToRef` で事前変換）。
+  - 型引数はネイティブ型（bool→byte, char→ushort, 参照型→IntPtr）。静的コンストラクタは直接呼びでは走らないので事前に `RunClassConstructor`。上書き可能な virtual は対象外。
 
 ## C# → スクリプト呼び出し（Delegate）
 

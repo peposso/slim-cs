@@ -361,7 +361,25 @@ namespace SlimCs
             }
             else if (SlimBindings.UseIl2CppMethodPointers && PtrInvokers.Get(method) is Invoker pinv)
             {
+                // reference-type args/results travel as raw object pointers in value slots
+                bool isCtor = method is ConstructorInfo;
+                int k = hasRet ? 1 : 0;
+                if (recvType != null) k++;
+                var ps = method.GetParameters();
+                for (int i = 0; i < ps.Length; i++, k++)
+                    if (!ps[i].ParameterType.IsValueType)
+                    {
+                        int tmp = Temp(TLong);
+                        Emit(Op.RefToPtr, tmp, ops[k]);
+                        ops[k] = tmp;
+                    }
+                int refDst = -1;
+                if (hasRet && !isCtor && !ret.IsValueType) { refDst = ops[0]; ops[0] = Temp(TLong); }
                 _code.Add(Op.CallD); _code.Add(PoolIndex(pinv)); _code.Add(ops.Count);
+                _code.AddRange(ops);
+                _lastInc = _lastMov = -1;
+                if (refDst >= 0) Emit(Op.PtrToRef, refDst, ops[0]);
+                return;
             }
             else if (SlimBindings.UseDelegateInvokers && method is MethodInfo dm && DelegateInvokers.Get(dm) is Invoker inv)
             {
