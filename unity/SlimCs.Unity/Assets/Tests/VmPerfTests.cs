@@ -15,6 +15,9 @@ namespace SlimCs.PerfTests
         public static DlcVec operator +(DlcVec a, DlcVec b) => new DlcVec(a.x + b.x, a.y + b.y, a.z + b.z);
         public static DlcVec operator *(DlcVec a, float k) => new DlcVec(a.x * k, a.y * k, a.z * k);
         public static float Mix(float a, float b, float t, int sign) => sign * (a + (b - a) * t);
+        public static void Accum(ref float acc, float x) => acc += x;
+        public static bool TryHalf(int v, out int h) { h = v >> 1; return (v & 1) == 0; }
+        public static void Nudge(ref DlcVec v, float d) => v.y += d;
     }
 
     /// <summary>Same workloads as bench/SlimCs.Benchmarks. Each pair: X.Native (baseline) vs X.SlimCs.</summary>
@@ -78,6 +81,32 @@ namespace SlimCs.PerfTests
                 return () => _sinkD = f(VecN);
             }
             finally { SlimBindings.UseIl2CppMethodPointers = false; SlimBindings.ShareInvokerShapes = true; }
+#else
+            Assert.Ignore("IL2CPP only");
+            return null;
+#endif
+        }
+
+        const string RefSrc = "using SlimCs.PerfTests; float s = 0; int c = 0; var v = DlcVec.zero; for (int i = 0; i < n; i++) { DlcVec.Accum(ref s, 0.5f); if (DlcVec.TryHalf(i, out var h)) c += h; DlcVec.Nudge(ref v, 1); } s + c + v.y";
+
+        static float NativeRef(int n)
+        {
+            float s = 0; int c = 0; var v = DlcVec.zero;
+            for (int i = 0; i < n; i++) { DlcVec.Accum(ref s, 0.5f); if (DlcVec.TryHalf(i, out var h)) c += h; DlcVec.Nudge(ref v, 1); }
+            return s + c + v.y;
+        }
+
+        static Action WithPtrF(string src, float expected)
+        {
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+            SlimBindings.UseIl2CppMethodPointers = true;
+            try
+            {
+                var f = SlimScript.Compile<int, float>("n", src);
+                Assert.AreEqual(expected, f(VecN));
+                return () => _sinkD = f(VecN);
+            }
+            finally { SlimBindings.UseIl2CppMethodPointers = false; }
 #else
             Assert.Ignore("IL2CPP only");
             return null;
@@ -175,6 +204,8 @@ namespace SlimCs.PerfTests
             ["Dlc.Native"] = () => () => _sinkD = NativeDlc(VecN),
             ["Dlc.SlimCsPtr"] = () => WithDlc(true),
             ["Dlc.SlimCsPtrNoShare"] = () => WithDlc(false),
+            ["Ref.Native"] = () => () => _sinkD = NativeRef(VecN),
+            ["Ref.SlimCsPtr"] = () => WithPtrF(RefSrc, NativeRef(VecN)),
             ["Dlc4.Native"] = () => () => _sinkD = NativeDlc4(VecN),
             ["Dlc4.SlimCsPtr"] = () => WithDlc4(),
             ["Ctor.Native"] = () => () => _sinkV = NativeCtor(CtorN),

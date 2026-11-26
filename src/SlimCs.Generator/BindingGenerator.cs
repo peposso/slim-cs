@@ -132,7 +132,7 @@ namespace SlimCs.Generator
 
         static string TypeArray(IEnumerable<IParameterSymbol> ps)
         {
-            var list = ps.Select(p => $"typeof({Name(p.Type)})").ToList();
+            var list = ps.Select(p => p.RefKind == RefKind.None ? $"typeof({Name(p.Type)})" : $"typeof({Name(p.Type)}).MakeByRefType()").ToList();
             return list.Count == 0 ? "global::System.Type.EmptyTypes" : "new global::System.Type[] { " + string.Join(", ", list) + " }";
         }
 
@@ -217,7 +217,7 @@ namespace SlimCs.Generator
         static void EmitMethod(INamedTypeSymbol t, IMethodSymbol m, StringBuilder w, StringBuilder reg, ref int n)
         {
             if (m.IsGenericMethod || m.IsVararg) return;
-            if (m.Parameters.Any(p => p.RefKind != RefKind.None || !IsSupported(p.Type))) return;
+            if (m.Parameters.Any(p => !IsSupported(p.Type) || (p.RefKind != RefKind.None && p.RefKind != RefKind.Ref && p.RefKind != RefKind.Out && p.RefKind != RefKind.In))) return;
             bool isCtor = m.MethodKind == MethodKind.Constructor;
             if (isCtor && (m.IsStatic || t.IsAbstract || t.TypeKind == TypeKind.Interface)) return;
             if (isCtor && t.TypeKind == TypeKind.Struct && m.Parameters.Length == 0) return; // new T() is zero-init
@@ -235,12 +235,25 @@ namespace SlimCs.Generator
             int k = hasRet ? 1 : 0;
             var body = new StringBuilder();
             if (!m.IsStatic && !isCtor) body.Append(SelfDecl(t, $"o[{k++}]"));
-            var args = m.Parameters.Select(p => Read(p.Type, $"o[{k++}]")).ToList();
+            // ref / out / in: through a typed local (slots widen bool/char to int), written back after the call
+            var args = new List<string>();
+            var post = new StringBuilder();
+            for (int i = 0; i < m.Parameters.Length; i++)
+            {
+                var p = m.Parameters[i];
+                string op = $"o[{k++}]";
+                if (p.RefKind == RefKind.None) { args.Add(Read(p.Type, op)); continue; }
+                body.Append(p.RefKind == RefKind.Out ? $"{Name(p.Type)} a{i}; " : $"{Name(p.Type)} a{i} = {Read(p.Type, op)}; ");
+                args.Add((p.RefKind == RefKind.Out ? "out " : p.RefKind == RefKind.In ? "in " : "ref ") + $"a{i}");
+                if (p.RefKind != RefKind.In) post.Append(Write(p.Type, op, $"a{i}") + " ");
+            }
             string call;
             if (isCtor) call = $"new {Name(t)}({string.Join(", ", args)})";
             else if (opSym != null) call = args.Count == 2 ? $"({args[0]} {opSym} {args[1]})" : $"(-{args[0]})";
             else call = $"{(m.IsStatic ? Name(t) : "self")}.{m.Name}({string.Join(", ", args)})";
-            body.Append(hasRet ? Write(ret, "o[0]", call) : call + ";");
+            if (post.Length == 0) body.Append(hasRet ? Write(ret, "o[0]", call) : call + ";");
+            else if (hasRet) body.Append($"var __r = {call}; {post}{Write(ret, "o[0]", "__r")}");
+            else body.Append($"{call}; {post}");
             w.AppendLine($"        static void W{n}(byte* s, object?[] r, int* o) {{ {body} }}");
 
             var lookup = isCtor

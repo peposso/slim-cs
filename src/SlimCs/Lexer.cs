@@ -28,7 +28,7 @@ namespace SlimCs
         static readonly HashSet<string> Keywords = new HashSet<string>
         {
             "var", "int", "long", "float", "double", "bool", "string", "char",
-            "true", "false", "null", "if", "else", "while", "do", "for", "break", "continue", "return", "new", "using", "foreach", "in",
+            "true", "false", "null", "if", "else", "while", "do", "for", "break", "continue", "return", "new", "using", "foreach", "in", "ref", "out",
         };
 
         // longest first

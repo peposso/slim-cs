@@ -185,6 +185,27 @@ namespace SlimCs
 
         // ---------------- overload resolution ----------------
 
+        int ArgScore(Expr arg, ParameterInfo p)
+        {
+            var param = p.ParameterType;
+            if (param.IsByRef)
+            {
+                var et = param.GetElementType()!;
+                if (!IsSupported(et)) return -1;
+                if (!(arg is RefArgExpr ra)) return p.IsIn ? ArgScore(arg, et) : -1; // `in` may be passed by value
+                if (ra.Mod != (p.IsOut ? "out" : p.IsIn ? "in" : "ref")) return -1;
+                if (ra.Operand == null)
+                {
+                    if (ra.DeclVar) return 3;
+                    var dt = ra.DeclType ?? ResolveType(ra.DeclTypeName!);
+                    return dt == et ? 3 : -1;
+                }
+                return Bind(ra.Operand) == et ? 3 : -1;
+            }
+            if (arg is RefArgExpr) return -1;
+            return ArgScore(arg, param);
+        }
+
         int ArgScore(Expr arg, Type param)
         {
             var at = Bind(arg);
@@ -205,8 +226,8 @@ namespace SlimCs
                 int score = 0;
                 foreach (var (p, a) in ps.Zip(args, (p, a) => (p, a)))
                 {
-                    if (p.ParameterType.IsByRef || p.ParameterType.IsPointer || !IsSupported(p.ParameterType)) { score = -1; break; }
-                    int s = ArgScore(a, p.ParameterType);
+                    if (p.ParameterType.IsPointer || (!p.ParameterType.IsByRef && !IsSupported(p.ParameterType))) { score = -1; break; }
+                    int s = ArgScore(a, p);
                     if (s < 0) { score = -1; break; }
                     score += s;
                 }
@@ -225,6 +246,7 @@ namespace SlimCs
                 ?? throw new SlimCsException($"no overload of '{callee.Name}' matches the arguments", c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
                 throw new SlimCsException($"return type '{method.ReturnType}' is not supported", c.Pos);
+            FinalizeRefArgs(method, c.Args);
             c.Method = method;
             c.Receiver = g.IsStatic ? null : callee.Target;
             return c.Type = method.ReturnType;
@@ -236,7 +258,43 @@ namespace SlimCs
             if (IsStruct(t) && n.Args.Count == 0) return n.Type = t; // zero-init
             n.Ctor = PickOverload(t.GetConstructors(), n.Args)
                 ?? throw new SlimCsException($"no constructor of '{t.Name}' matches the arguments", n.Pos);
+            FinalizeRefArgs(n.Ctor, n.Args);
             return n.Type = t;
+        }
+
+        /// <summary>Declares `out var` locals and checks that ref/out/in operands are variables.</summary>
+        void FinalizeRefArgs(MethodBase m, List<Expr> args)
+        {
+            var ps = m.GetParameters();
+            for (int i = 0; i < args.Count; i++)
+            {
+                if (!(args[i] is RefArgExpr ra) || ra.Finalized) continue;
+                ra.Finalized = true;
+                var et = ps[i].ParameterType.GetElementType()!;
+                if (ra.Operand == null)
+                {
+                    // locals live below the temps: a declaration after temps were taken would overlap them
+                    if (_val != _localVal || _ref != _localRef) throw new SlimCsException("'out' variable declaration is not supported here; declare the variable first", ra.Pos);
+                    Declare(ra.DeclName!, et, ra.Pos);
+                    ra.Operand = new NameExpr { Pos = ra.Pos, Name = ra.DeclName! };
+                }
+                Bind(ra.Operand);
+                bool ok = ra.Operand is NameExpr { Local: { } } || TryPlace(ra.Operand, out _);
+                if (!ok) throw new SlimCsException($"a '{ra.Mod}' argument must be a variable or a field of a struct variable", ra.Pos);
+                Bind(ra);
+            }
+        }
+
+        /// <summary>Operand for a by-reference argument: the variable's own slot (value offset or refs index).</summary>
+        int RefOperand(Expr arg, Type elem)
+        {
+            if (arg is RefArgExpr ra)
+            {
+                if (ra.Operand is NameExpr { Local: { } l }) return l.Slot;
+                TryPlace(ra.Operand!, out int addr);
+                return addr;
+            }
+            return AnyAs(arg, elem); // `in` passed by value: a temp (or read-only constant) the callee only reads
         }
 
         static readonly Dictionary<string, string> OpNames = new Dictionary<string, string>
@@ -344,7 +402,8 @@ namespace SlimCs
         {
             var ps = method.GetParameters();
             var argOps = new int[args.Count];
-            for (int i = 0; i < args.Count; i++) argOps[i] = AnyAs(args[i], ps[i].ParameterType);
+            for (int i = 0; i < args.Count; i++)
+                argOps[i] = ps[i].ParameterType.IsByRef ? RefOperand(args[i], ps[i].ParameterType.GetElementType()!) : AnyAs(args[i], ps[i].ParameterType);
             EmitCallRaw(method, receiver, argOps, dst);
         }
 
@@ -380,7 +439,14 @@ namespace SlimCs
                 }
                 var ps = method.GetParameters();
                 for (int i = 0; i < ps.Length; i++, k++)
-                    if (!ps[i].ParameterType.IsValueType)
+                    if (ps[i].ParameterType.IsByRef)
+                    {
+                        // value-type variable: pass its frame address (unmanaged memory, never moves)
+                        int tmp = Temp(TLong);
+                        Emit(Op.LdAddr, tmp, ops[k]);
+                        ops[k] = tmp;
+                    }
+                    else if (!ps[i].ParameterType.IsValueType)
                     {
                         int tmp = Temp(TLong);
                         Emit(Op.RefToPtr, tmp, ops[k]);

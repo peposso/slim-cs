@@ -371,8 +371,42 @@ namespace SlimCs
         {
             Expect("(");
             if (!Is(")"))
-                do args.Add(Expression()); while (Accept(","));
+                do args.Add(Argument()); while (Accept(","));
             Expect(")");
+        }
+
+        Expr Argument()
+        {
+            if (!(Cur.Kind == Tk.Keyword && (Cur.Text == "ref" || Cur.Text == "out" || Cur.Text == "in"))) return Expression();
+            var mod = Next();
+            var ra = new RefArgExpr { Pos = mod.Pos, Mod = mod.Text };
+            if (mod.Text == "out" && IsOutDecl())
+            {
+                if (Cur.Kind == Tk.Keyword && Cur.Text == "var") { Next(); ra.DeclVar = true; }
+                else if (Cur.Kind == Tk.Keyword) ra.DeclType = ArraySuffix(TypeKeyword(Next().Text)!);
+                else ra.DeclTypeName = QualifiedName() + ArraySuffixName();
+                ra.DeclName = Next().Text;
+                return ra;
+            }
+            ra.Operand = Unary();
+            return ra;
+        }
+
+        /// <summary>`out` followed by a declaration: Type Ident (',' | ')').</summary>
+        bool IsOutDecl()
+        {
+            int k;
+            if (Cur.Kind == Tk.Keyword) { if (Cur.Text != "var" && TypeKeyword(Cur.Text) == null) return false; k = SkipBrackets(1); }
+            else if (Cur.Kind == Tk.Ident)
+            {
+                k = 0;
+                while (Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "." && Peek(k + 2).Kind == Tk.Ident) k += 2;
+                k = SkipBrackets(k + 1);
+            }
+            else return false;
+            if (Peek(k).Kind != Tk.Ident) return false;
+            var after = Peek(k + 1);
+            return after.Kind == Tk.Punct && (after.Text == "," || after.Text == ")");
         }
 
         Expr Primary()

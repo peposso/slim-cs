@@ -74,6 +74,7 @@ add('ToStrChar', 2, f'refs[ip[1]] = ((char){r("int",2)}).ToString();')
 # arrays (appended last: the arithmetic blocks above rely on fixed strides)
 # element access by storage width; the array is reinterpreted (Unsafe.As) so one op serves int[]/float[]/enum[]...
 U = 'System.Runtime.CompilerServices.Unsafe'
+add('LdAddr', 2, '*(long*)(s + ip[1]) = (long)(s + ip[2]);')
 add('NewArr', 3, 'refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3]));')
 add('ArrLen', 2, f'*(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length;')
 def chk(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)*(int*)(s + ip[{a + 1}]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); '

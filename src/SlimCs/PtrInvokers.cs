@@ -89,7 +89,10 @@ namespace SlimCs
         /// </summary>
         internal static Type? ArgType(Type t)
         {
-            if (t.IsByRef || t.IsPointer) return null;
+            // by-reference value types travel as a frame address; by-reference objects are not supported (the callee
+            // would store an object pointer into unmanaged memory the GC does not see)
+            if (t.IsByRef) return t.GetElementType()!.IsValueType ? (ShareShapes ? typeof(long) : typeof(IntPtr)) : null;
+            if (t.IsPointer) return null;
             if (!ShareShapes) return Native(t);
             if (!t.IsValueType || t.IsEnum || (t.IsPrimitive && t != typeof(float) && t != typeof(double))) return typeof(long);
             return t.IsPrimitive ? t : Shape(t);

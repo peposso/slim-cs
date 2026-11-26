@@ -104,3 +104,12 @@
 - `ScriptProgram` に `Il2CppSetOption(NullChecks/ArrayBoundsChecks, false)`。
 - Exec の try/catch（例外時にフレームの使用中フラグを戻す）を外す実験は -3%（誤差内）→ 残す。
 - 教訓: `GC.KeepAlive` は IL2CPP ではインライン化されない実呼び出し。ホットパスに置かない。
+
+## ref / out / in 引数
+
+- 実引数のオペランドは普通の値引数と同じ（値スロットのオフセット / refs 添字）。各方式が参照渡しに変換する:
+  - 生成ラッパー: `T a0 = Read(...); M(ref a0); Write(a0)`（スロットは bool/char を int に広げているので直接 ref にしない）。
+  - メソッドポインタ: 値型は `LdAddr`（`s + off` を long スロットへ）でフレームアドレスを渡す。フレームはアンマネージドで動かない。bool/char は little-endian で下位バイトがそのまま対象（上位は常に 0）。参照型の ref/out は対象外（呼び先が GC 管理外メモリにポインタを書くため）→ フォールバック。
+  - リフレクション: 呼び出し後に `args[i]` から書き戻し。
+- `out var` はバインド時に宣言（文の先頭でバインドが済み、テンポラリ確保前なのでスロットが重ならない。重なりうる位置ではエラー）。スコープは C# と同じく外側の文。
+- IL2CPP: `Accum(ref float, float)` / `TryHalf(int, out int)` / `Nudge(ref DlcVec, float)` を 10 万回ずつ（計 30 万呼び出し）で 1.29ms ≈ 4.3ns/呼び出し。すべて同梱ヒントの範囲（不足報告なし）。

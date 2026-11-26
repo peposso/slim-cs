@@ -26,6 +26,15 @@ namespace SlimCs
         public int CachedArr = -1, CachedIdx = -1;          // set while compiling a compound assignment / ++
     }
     internal sealed class NewArrayExpr : Expr { public string ElemTypeName = ""; public Type? Elem; public Expr? Size; public List<Expr>? Init; }
+    /// <summary>`ref x` / `out x` / `in x` / `out var x` / `out T x` argument.</summary>
+    internal sealed class RefArgExpr : Expr
+    {
+        public string Mod = "";                 // "ref" | "out" | "in"
+        public Expr? Operand;                   // the variable (set for declarations once bound)
+        public string? DeclName;                // out var x / out T x
+        public string? DeclTypeName; public Type? DeclType; public bool DeclVar;
+        public bool Finalized;
+    }
     internal sealed class CastExpr : Expr { public Type To = null!; public Expr Operand = null!; }
 
     internal abstract class Stmt { public int Pos; }

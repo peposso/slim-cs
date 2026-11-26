@@ -108,9 +108,9 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 1 次元配列: `T[]` 型、`new T[n]` / `new T[] { ... }`、`a[i]`（代入・複合代入・`++`）、`a.Length`
 - インデクサ（`list[i]`、`s[i]` など。get/set）
 - `foreach`: 配列・string・`Count`/`Length` + int インデクサを持つ型（`List<T>` 等）を添字ループに展開
+- C# メソッド呼び出しの `ref` / `out` / `in` 引数、`out var x` / `out T x`（変数・構造体変数のフィールドのみ。`in` は値渡しも可）
 
 ### 次に対応
-- ref / out / in 引数
 - `foreach`（IEnumerable 一般）、配列要素の構造体フィールドへの直接代入（`a[i].x = 1`）、多次元配列
 - `is` / `as`、参照型キャスト、ボクシング（`object` への代入）
 - 拡張メソッド、ジェネリックメソッド（登録済み具体型のみ）
@@ -129,7 +129,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 1. **M1 最小 VM** — 完了
 2. **M2 ベンチ基盤・ディスパッチ方式確定** — 完了（switch）
 3. **M3 Delegate 出力** — 完了
-4. **M4 C# 相互運用** — 進行中（ref/out、DLC 型対応が残り）
+4. **M4 C# 相互運用** — 進行中（ARM64 検証、拡張メソッド・ジェネリックメソッドが残り）
 5. **M5 Unity / IL2CPP 検証** — 基盤完了。AotHint 自動生成、HybridCLR 比較、モバイル実機（ARM64）計測が残り
 6. **M6 言語拡張** — 拡張メソッド、文字列補間など（foreach 特化は済み）
 
@@ -154,8 +154,9 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
     4. **リフレクション**（`CallR`、ボクシングあり）。
   - IL2CPP Vector3 演算 100k 回: Native 0.29 / **生成 0.78** / **メソッドポインタ 1.66** / delegate+ヒント 2.4 / YukataScript 3.3 / delegate（ヒントなし）15.6 ms。`new Vector3` ループ: Native 0.29 / 生成 0.56 / メソッドポインタ 1.12 ms。
   - メソッドポインタ Invoker の **ABI 形状共有**（構造体 → `SlimCs.Abi.F3` / `B8` 等、整数・参照 → long）。ヒントなし DLC 風 3-float 構造体で 1.74ms（ヒント付き Vector3 と同等）。未ヒントの形状は作成時の試し呼びで検出してフォールバック（以前は実行時例外）。よく使う形状 1921 個を同梱（引数 4 個まで、+0.55MB）。範囲外は `SlimBindings.MissingAotHint` で修正用のヒント行を報告。
+  - ref / out / in 引数: 生成ラッパーは型付きローカル経由で書き戻し、メソッドポインタは値型のフレームアドレス（`LdAddr`）を直接渡す、リフレクションは引数配列から書き戻し。参照型の ref/out はメソッドポインタ対象外（GC が見えないメモリにオブジェクトポインタが書かれるため）。IL2CPP で約 4.3ns/呼び出し。
   - 配列（`LdElem*/StElem*/NewArr/ArrLen`、明示的 null/範囲チェック）、インデクサ、foreach（添字ループ展開）。CoreCLR で約 0.8ns/命令。
-  - 未着手: ARM64 実機での ABI 形状共有の検証、AotHint の自動生成、ref/out 引数、拡張メソッド、ジェネリックメソッド。
+  - 未着手: ARM64 実機での ABI 形状共有の検証、AotHint の自動生成、拡張メソッド、ジェネリックメソッド。
 - [x] **M5 の基盤**: Unity 6000.3 プロジェクト（SlimCs.dll / SlimCs.Generator.dll を Plugins に配置）、RuntimeUnitTestToolkit / Performance Testing の 2 系統。
 - [x] **他エンジン比較**（`unity/SlimCs.Unity/Assets/Tests/Engines.cs`、N=1M、ms）
 

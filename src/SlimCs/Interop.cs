@@ -121,7 +121,8 @@ namespace SlimCs
             int recvOp = site.ReceiverType != null ? o[k++] : -1;
             object? recv = site.ReceiverType != null ? Read(site.ReceiverType, s, refs, recvOp) : null;
             var args = site.ArgTypes.Length == 0 ? Array.Empty<object?>() : new object?[site.ArgTypes.Length];
-            for (int i = 0; i < args.Length; i++) args[i] = Read(site.ArgTypes[i], s, refs, o[k++]);
+            int argBase = k;
+            for (int i = 0; i < args.Length; i++) args[i] = Read(Elem(site.ArgTypes[i]), s, refs, o[k++]);
             object? result = null;
             switch (site.Kind)
             {
@@ -135,7 +136,12 @@ namespace SlimCs
             // struct receivers were boxed: write the (possibly mutated) copy back
             if (site.ReceiverType != null && site.ReceiverType.IsValueType) Write(site.ReceiverType, recv, s, refs, recvOp);
             if (resOp >= 0) Write(site.ResultType!, result, s, refs, resOp);
+            // ref / out arguments: copy back from the argument array
+            for (int i = 0; i < args.Length; i++)
+                if (site.ArgTypes[i].IsByRef) Write(Elem(site.ArgTypes[i]), args[i], s, refs, o[argBase + i]);
         }
+
+        static Type Elem(Type t) => t.IsByRef ? t.GetElementType()! : t;
 
         static object? Read(Type t, byte* s, object?[] refs, int op)
         {

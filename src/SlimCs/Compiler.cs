@@ -364,6 +364,9 @@ namespace SlimCs
                     return BindNew(ne);
                 case IndexExpr ix:
                     return BindIndex(ix);
+                case RefArgExpr ra:
+                    if (ra.Operand == null) throw new SlimCsException("'out' variable declaration is only allowed as a method argument", ra.Pos);
+                    return ra.Type = Bind(ra.Operand);
                 case NewArrayExpr na:
                     return BindNewArray(na);
                 case UnaryExpr u:
