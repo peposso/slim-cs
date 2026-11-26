@@ -2,7 +2,45 @@ using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Running;
 using SlimCs;
 
+if (args.Length > 0 && args[0] == "quick") { Quick.Run(); return; }
 BenchmarkSwitcher.FromAssembly(typeof(LoopBench).Assembly).Run(args);
+
+/// <summary>Seconds-long Stopwatch check for day-to-day work: `dotnet run -c Release -- quick`.</summary>
+static class Quick
+{
+    public static void Run()
+    {
+        const int n = 1_000_000;
+        var loop = new LoopBench { N = n }; loop.Setup();
+        var fib = new FibBench { N = n }; fib.Setup();
+        var flt = new FloatBench { N = n }; flt.Setup();
+        var call = SlimScript.Compile<float, float>("x", "x * x + 1");
+        Func<float, float> nativeCall = x => x * x + 1;
+        Console.WriteLine($"{"workload",-8} {"native ms",10} {"SlimCs ms",10} {"ratio",7}");
+        Row("Loop", () => loop.NativeCs(), () => loop.SlimCs());
+        Row("Fib", () => fib.NativeCs(), () => fib.SlimCs());
+        Row("Float", () => flt.NativeCs(), () => flt.SlimCs());
+        Row("Call", () => Calls(nativeCall), () => Calls(call));
+    }
+
+    static float Calls(Func<float, float> f) { float s = 0; for (int i = 0; i < 1_000_000; i++) s += f(i); return s; }
+
+    static void Row(string name, Func<object> native, Func<object> slim)
+    {
+        double a = Median(native), b = Median(slim);
+        Console.WriteLine($"{name,-8} {a,10:F3} {b,10:F3} {b / a,6:F1}x");
+    }
+
+    static double Median(Func<object> f)
+    {
+        for (int i = 0; i < 3; i++) f();
+        var t = new double[11];
+        var sw = new System.Diagnostics.Stopwatch();
+        for (int i = 0; i < t.Length; i++) { sw.Restart(); f(); t[i] = sw.Elapsed.TotalMilliseconds; }
+        Array.Sort(t);
+        return t[t.Length / 2];
+    }
+}
 
 [MemoryDiagnoser]
 public class LoopBench

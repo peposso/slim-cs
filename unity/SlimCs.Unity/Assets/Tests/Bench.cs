@@ -11,8 +11,8 @@ namespace SlimCs.PerfTests
     /// </summary>
     public static class Bench
     {
-        public const int Warmup = 3;
-        public const int Measurements = 31;
+        public const int Warmup = 2;
+        public const int Measurements = 11;
 
         // player arg: -perfFilter A,B  (substring match on workload names; default: all)
         static readonly string[] Filter = ParseFilter();

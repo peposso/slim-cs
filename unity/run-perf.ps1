@@ -20,13 +20,15 @@
 #>
 param(
     [ValidateSet('rutt', 'utf')] [string] $Mode = 'rutt',
-    [int] $Rounds = 5,
+    [int] $Rounds = 3,
     [string] $Filter = '',
     [switch] $SkipBuild,
     [switch] $Full,
-    [string] $Only = ''   # rutt: comma-separated workload name filter passed to the player (e.g. 'SlimCs,Native')
+    [string] $Only = 'SlimCs,Native',  # rutt: workload name filter passed to the player
+    [switch] $All                      # rutt: run every engine (slow: ~20 min)
 )
 $ErrorActionPreference = 'Stop'
+if ($All) { $Only = '' }
 $root = Split-Path $PSScriptRoot
 $proj = Join-Path $PSScriptRoot 'SlimCs.Unity'
 $results = Join-Path $PSScriptRoot 'results'
