@@ -161,12 +161,12 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 
   | | Native | **SlimCs** | YukataScript | xLua (Lua 5.3) | PuerTS (QuickJS) | Lua-CSharp | Jint |
   |---|---|---|---|---|---|---|---|
-  | Loop | 0.16 | **2.4** | 16.0 | 4.7 | 50 | 60 | 99 |
-  | Fib | 0.20 | **3.4** | 16.4 | 5.0 | 61 | 52 | 271 |
-  | Float | 0.79 | **4.0** | 25.0 | 7.9 | 67 | 74 | 263 |
-  | Call（C#→script 1M 回） | 1.0〜1.3 | **6.3** | 14.7 | 78.8 | 69 | 577 | 619 |
+  | Loop | 0.16 | **2.1〜2.6** | 16.1 | 5.1 | 51 | 60 | 102 |
+  | Fib | 0.20 | **2.4〜2.6** | 18.7 | 5.5 | 58 | 53 | 267 |
+  | Float | 0.80 | **4.1〜4.4** | 26.6 | 8.9 | 64 | 75 | 270 |
+  | Call（C#→script 1M 回） | 1.1 | **6.4〜6.6** | 16.3 | 76.8 | 63 | 574 | 608 |
 
-  - Call のみ: DynamicExpresso 293、Expression(interpret) 242。
+  - Call のみ: DynamicExpresso 277、Expression(interpret) 241。（2026-11-27 計測、SlimCs は複数回の幅）
   - 注: Lua/JS は int32 がないため Fib の挙動が異なる。YS は `&` が 0 を返す・double 複合式で NRE のため `% 8`・一時変数で回避。
   - サードパーティのパッチ: YukataScript（関数ポインタ配列フィールドで IL2CPP 6000.3 が落ちる、旧 UnityEngine 向け生成ラッパーの欠落メンバー）→ `ThirdParty/YukataScript/PATCHES.md`。PuerTS はビルド前に il2cpp グルーを自動生成。
   - 未対応: HybridCLR（IL2CPP を差し替えるため別プロジェクトが必要）、Okojo（.NET 10 専用）。

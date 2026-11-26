@@ -20,6 +20,8 @@ namespace SlimCs
     }
 
     /// <summary>Compiled script: bytecode + constants + frame layout.</summary>
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     public sealed unsafe class ScriptProgram
     {
         readonly int[] _code;
@@ -80,11 +82,11 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void Exec(Frame f)
         {
+            // The VM runs on raw pointers whose owners (this, f) free them in finalizers. Every caller reads `this` and `f`
+            // after Exec (Get / BoxResult / Return), so both stay reachable for the whole call: no GC.KeepAlive needed
+            // (on IL2CPP it cost two out-of-line calls + a class-init check per call).
             try { Vm.Exec(_codePtr, f.S, f.Refs, _pool); }
             catch { Return(f); throw; }
-            // the VM runs on raw pointers: keep the finalizers (which free them) from running mid-execution
-            GC.KeepAlive(this);
-            GC.KeepAlive(f);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

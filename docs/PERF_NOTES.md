@@ -96,3 +96,11 @@
   - コスト: GameAssembly.dll 33.87 → 34.42MB（**+0.55MB, +1.6%**）。
   - 効果: Unity 側の手書き形状ヒントを消しても Vector3 / DLC 風構造体は 1.70ms のまま。4 引数 `Mix(float, float, float, int)` は 100k 回 0.395ms（約 4ns/呼び出し）。
 - 不足ヒントの報告: `SlimBindings.MissingAotHint`（コールバック、メソッドごとに 1 回）/ `SlimBindings.MissingAotHints`（一覧）。試し呼びで失敗したときに、修正用の C# 行（`SlimCs.AotHint.PSF2<...>() // 型.メソッド`）を渡す。
+
+## Call（C# → スクリプト）の回帰
+
+- M4 で入れた `GC.KeepAlive(this); GC.KeepAlive(f);` が IL2CPP では 1 呼び出しごとに **翻訳単位をまたぐ実関数呼び出し 2 回 + GC クラス初期化チェック** になり、Call 6.3 → 8.5ms に悪化していた。
+- 呼び出し元はすべて Exec の後に `Return(f)`（`this._frame` と `f` を読む）を通るので両方とも到達可能のまま → KeepAlive は不要。削除して 8.5 → 6.4〜7.2ms（ABBA で -15%）。
+- `ScriptProgram` に `Il2CppSetOption(NullChecks/ArrayBoundsChecks, false)`。
+- Exec の try/catch（例外時にフレームの使用中フラグを戻す）を外す実験は -3%（誤差内）→ 残す。
+- 教訓: `GC.KeepAlive` は IL2CPP ではインライン化されない実呼び出し。ホットパスに置かない。
