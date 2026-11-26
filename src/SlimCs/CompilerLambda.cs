@@ -11,6 +11,14 @@ namespace SlimCs
     /// </summary>
     internal sealed partial class Compiler
     {
+        /// <summary>A lambda assigned / returned / used to initialize a delegate-typed target takes that type.</summary>
+        static void TargetLambda(Expr e, Type target)
+        {
+            if (!(e is LambdaExpr lam) || lam.DelegateType != null) return;
+            if (!LambdaFits(lam, target)) throw new SlimCsException($"the lambda does not match {target.Name}", lam.Pos);
+            lam.DelegateType = target;
+        }
+
         static bool LambdaFits(LambdaExpr lam, Type param)
         {
             if (!typeof(Delegate).IsAssignableFrom(param) || param == typeof(Delegate) || param == typeof(MulticastDelegate) || param.ContainsGenericParameters) return false;

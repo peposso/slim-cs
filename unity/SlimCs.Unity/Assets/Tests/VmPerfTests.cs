@@ -212,6 +212,13 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeLoop(N), f(l));
                 return () => _sinkI = f(l);
             },
+            ["Generic.Native"] = () => () => { var l = new List<int>(); Func<int, int> f = x => x & 7; for (int i = 0; i < 100_000; i++) l.Add(f(i)); int s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; _sinkI = s; },
+            ["Generic.SlimCs"] = () =>
+            {
+                var g = SlimScript.Compile<int, int>("n", "using System.Collections.Generic; var l = new List<int>(); Func<int, int> f = x => x & 7; for (int i = 0; i < n; i++) l.Add(f(i)); int s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; s");
+                Assert.AreEqual(NativeLoop(100_000), g(100_000));
+                return () => _sinkI = g(100_000);
+            },
             ["Ref.Native"] = () => () => _sinkD = NativeRef(VecN),
             ["Ref.SlimCsPtr"] = () => WithPtrF(RefSrc, NativeRef(VecN)),
             ["Dlc4.Native"] = () => () => _sinkD = NativeDlc4(VecN),

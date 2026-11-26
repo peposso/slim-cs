@@ -27,6 +27,8 @@ namespace SlimCs
         static bool IsUnmanagedStruct(Type t)
         {
             if (!t.IsValueType || t.IsPrimitive || t.IsEnum || t.IsPointer) return false;
+            // Marshal.SizeOf/OffsetOf reject generic structs: only ones with a generated layout are usable
+            if (t.IsGenericType && !SlimBindings.Layouts.ContainsKey(t)) return false;
             lock (UnmanagedCache)
             {
                 if (UnmanagedCache.TryGetValue(t, out var r)) return r;
@@ -98,6 +100,17 @@ namespace SlimCs
         Type? ResolveType(string name)
         {
             if (name.EndsWith("[]")) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
+            int lt = name.IndexOf('<');
+            if (lt > 0 && name.EndsWith(">"))
+            {
+                var args = SplitTypeArgs(name.Substring(lt + 1, name.Length - lt - 2));
+                var def = ResolveType(name.Substring(0, lt) + "`" + args.Count);
+                if (def == null || !def.IsGenericTypeDefinition) return null;
+                var targs = new Type[args.Count];
+                for (int i = 0; i < args.Count; i++) if ((targs[i] = ResolveType(args[i])!) == null) return null;
+                try { return def.MakeGenericType(targs); }
+                catch (ArgumentException) { return null; } // constraint violation
+            }
             var kw = Parser.TypeKeyword(name);
             if (kw != null) return kw;
             if (SlimBindings.Types.TryGetValue(name, out var reg)) return reg;
@@ -105,6 +118,20 @@ namespace SlimCs
             foreach (var ns in _usings)
                 if (FindType(ns + "." + name) is Type t) return t;
             return null;
+        }
+
+        static List<string> SplitTypeArgs(string s)
+        {
+            var r = new List<string>();
+            int depth = 0, start = 0;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] == '<') depth++;
+                else if (s[i] == '>') depth--;
+                else if (s[i] == ',' && depth == 0) { r.Add(s.Substring(start, i - start)); start = i + 1; }
+            }
+            r.Add(s.Substring(start));
+            return r;
         }
 
         Type ResolveTypeOrThrow(string name, int pos)

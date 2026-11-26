@@ -124,3 +124,12 @@
 - 受け口 `LamF1<T1, TR>.Invoke` 等はデリゲートと完全一致のシグネチャが必要（CreateDelegate）なので ABI 形状共有はできない。`MakeGenericType` したものは IL2CPP では fully-shared（**動くが 28ns/呼び出し**）。int / float / bool / long / double / object（参照型は IL2CPP が共有）の組み合わせ 408 個を同梱ヒントに追加 → **4.06ms / 1M 呼び出し（約 4ns）**。GameAssembly +0.29MB。
 - C#→ラムダ（4ns）が C#→スクリプト（Call 約 7ns）より速いのは、Lam.Invoke にフレームの Rent/Return・try/catch がないため。
 - CoreCLR quick: `List<int>.ForEach(x => s += x & 7)` 1M で 9.4ms（native 1.9ms）。
+
+## ジェネリック型
+
+- 型名は `Name<A,B>[]` の文字列のまま持ち、解決時に `Name`N` を引いて `MakeGenericType`。`>>` はパーサーで `>` 2 つに分割。宣言判定は `<` 以降を型らしいトークンだけで閉じられるかで判断（`a < b` は従来どおり比較）。
+- **値型引数のジェネリック型（`List<int>`）はメソッドポインタ方式から除外**: IL2CPP が実体化しなかったインスタンス化の methodPointer は fully-shared 版（引数がポインタ渡し）で、型付きの関数ポインタ呼び出しと ABI が合わない。参照型引数は通常の共有コードなので可。
+- その代わり delegate 方式（open instance delegate、レシーバが第 1 引数）を使う。レシーバは参照型なので `object` のヒントで全クラス分を賄える → `SF1..3<object, …>` / `SA1..3<object, …>`（int / float / bool / long / double / object）301 個を同梱（+0.36MB）。
+- デリゲート値の呼び出し `f(x)`（`Func<int,int>.Invoke`）も delegate 方式で可（以前は除外 → リフレクション）。
+- IL2CPP 100k ループ（`l.Add(f(i))` + `l[i]` + `l.Count`、約 4 呼び出し/周）: リフレクション 87.8ms → delegate 方式 19.1ms → 同梱ヒント **3.3ms**（native 0.34ms、9.1x）。
+- 同梱ヒント合計 2630 個で GameAssembly 33.87 → 35.29MB（+1.42MB）。

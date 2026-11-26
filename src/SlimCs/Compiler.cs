@@ -420,6 +420,7 @@ namespace SlimCs
                     if (a.Target is NameExpr tn && tn.Local == null) throw new SlimCsException($"cannot assign to '{tn.Name}'", a.Pos);
                     if (a.Op == "=")
                     {
+                        TargetLambda(a.Value, tt);
                         var vt = Bind(a.Value);
                         if (!ImplicitlyConvertible(vt, tt)) throw new SlimCsException($"cannot convert {Name(vt)} to {Name(tt)}", a.Pos);
                     }
@@ -882,6 +883,7 @@ namespace SlimCs
                             t = d.DeclType;
                             if (init != null)
                             {
+                                TargetLambda(init, t);
                                 var it = Bind(init);
                                 if (!ImplicitlyConvertible(it, t)) throw new SlimCsException($"cannot convert {Name(it)} to {Name(t)}", pos);
                             }
@@ -991,6 +993,7 @@ namespace SlimCs
 
         void ReturnValue(Expr e)
         {
+            if (_result != null) TargetLambda(e, _result);
             var t = Bind(e);
             if (t == TVoid && _result == null) { Into(e, -1); return; }
             if (t == TVoid || IsMarker(t)) throw new SlimCsException("expression has no value", e.Pos);

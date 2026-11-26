@@ -108,6 +108,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 1 次元配列: `T[]` 型、`new T[n]` / `new T[] { ... }`、`a[i]`（代入・複合代入・`++`）、`a.Length`
 - インデクサ（`list[i]`、`s[i]` など。get/set）
 - `foreach`: 配列・string・`Count`/`Length` + int インデクサを持つ型（`List<T>` 等）を添字ループに展開
+- ジェネリック型名（`List<int>`、`Dictionary<string, List<int>>`、`Func<int, int>`、`List<int>[]`）。宣言・`new`・foreach・out 宣言・ラムダ引数で使える。`Func<int, int> f = x => x * 2; f(3)` のようにデリゲート型ローカルへラムダを代入できる（初期化・代入・return）
 - ラムダ（`x => e` / `(a, b) => { ... }` / `(int x) => e`）を C# のデリゲート型引数に渡す（`list.Sort((a, b) => b - a)` 等）。外側の変数は参照キャプチャ。デリゲート値の呼び出し `f(x)`
 - C# メソッド呼び出しの `ref` / `out` / `in` 引数、`out var x` / `out T x`（変数・配列要素・構造体変数のフィールド。`in` は値渡しも可）
 
@@ -118,7 +119,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 参照を含む構造体
 
 ### 後回し
-- ラムダの自然型（`var f = x => ...`）・ジェネリック型名（`Func<int, int>`）
+- ラムダの自然型（`var f = x => ...`）、ジェネリックメソッド（`Foo<T>()`）、式中のジェネリック型（`List<int>.X`）、レイアウト未登録のジェネリック構造体（`KeyValuePair<,>` 等）
 - `async/await`・コルーチン（中断と再開）
 - 文字列補間、`switch` 文 / 式、`out var`、タプル
 

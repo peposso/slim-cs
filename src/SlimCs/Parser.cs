@@ -118,7 +118,7 @@ namespace SlimCs
                         var fe = new ForeachStmt { Pos = pos };
                         if (Cur.Kind == Tk.Keyword && Cur.Text == "var") Next();
                         else if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); fe.DeclType = ArraySuffix(kt); }
-                        else fe.DeclTypeName = QualifiedName() + ArraySuffixName();
+                        else fe.DeclTypeName = GenericName() + ArraySuffixName();
                         var id = Next();
                         if (id.Kind != Tk.Ident) throw new SlimCsException("expected identifier", id.Pos);
                         fe.Name = id.Text;
@@ -169,11 +169,9 @@ namespace SlimCs
             if (Cur.Kind == Tk.Keyword)
                 return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipBrackets(1)).Kind == Tk.Ident;
             if (Cur.Kind != Tk.Ident) return false;
-            // TypeName(.Ident)*([])* Ident ( '=' | ';' | ',' )
-            int k = 0;
-            while (Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "." && Peek(k + 2).Kind == Tk.Ident) k += 2;
-            k = SkipBrackets(k + 1) - 1;
-            if (Peek(k + 1).Kind != Tk.Ident) return false;
+            // TypeName(.Ident)*(<args>)?([])* Ident ( '=' | ';' | ',' )
+            int k = SkipTypeName(0) - 1;
+            if (k < 0 || Peek(k + 1).Kind != Tk.Ident) return false;
             var after = Peek(k + 2);
             return after.Kind == Tk.Eof || (after.Kind == Tk.Punct && (after.Text == "=" || after.Text == ";" || after.Text == ","));
         }
@@ -197,6 +195,56 @@ namespace SlimCs
             return s;
         }
 
+        /// <summary>Index after `&lt;type, ...&gt;` starting at Peek(k), or -1. Only type-like tokens may appear inside.</summary>
+        int SkipTypeArgs(int k)
+        {
+            if (!IsPunct(k, "<")) return k;
+            int depth = 0;
+            for (; ; k++)
+            {
+                var t = Peek(k);
+                if (t.Kind == Tk.Punct)
+                {
+                    if (t.Text == "<") depth++;
+                    else if (t.Text == ">") depth--;
+                    else if (t.Text == ">>") depth -= 2;
+                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]") return -1;
+                    if (depth == 0) return k + 1;
+                    if (depth < 0) return -1;
+                }
+                else if (t.Kind != Tk.Ident && !(t.Kind == Tk.Keyword && TypeKeyword(t.Text) != null)) return -1;
+            }
+        }
+
+        /// <summary>Index after a type name (Ident(.Ident)*&lt;args&gt;?([])*) starting at Peek(k), or -1.</summary>
+        int SkipTypeName(int k)
+        {
+            if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipBrackets(k + 1) : -1;
+            if (Peek(k).Kind != Tk.Ident) return -1;
+            while (IsPunct(k + 1, ".") && Peek(k + 2).Kind == Tk.Ident) k += 2;
+            k = SkipTypeArgs(k + 1);
+            return k < 0 ? -1 : SkipBrackets(k);
+        }
+
+        /// <summary>`Name.Name&lt;T, U&gt;` as a string the compiler resolves (no array suffix).</summary>
+        string GenericName()
+        {
+            var name = QualifiedName();
+            if (!Is("<")) return name;
+            Next();
+            var args = new List<string>();
+            do args.Add(TypeArg()); while (Accept(","));
+            if (Is(">>")) _t[_p] = new Token(Tk.Punct, ">", null, Cur.Pos + 1); // List<List<int>>: split '>>'
+            else Expect(">");
+            return name + "<" + string.Join(",", args) + ">";
+        }
+
+        string TypeArg()
+        {
+            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null) return Next().Text + ArraySuffixName();
+            return GenericName() + ArraySuffixName();
+        }
+
         string QualifiedName()
         {
             var t = Next();
@@ -215,7 +263,7 @@ namespace SlimCs
                 var kw = Next();
                 d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(TypeKeyword(kw.Text)!) };
             }
-            else d = new DeclStmt { Pos = pos, DeclTypeName = QualifiedName() + ArraySuffixName() };
+            else d = new DeclStmt { Pos = pos, DeclTypeName = GenericName() + ArraySuffixName() };
             do
             {
                 var name = Next();
@@ -262,7 +310,7 @@ namespace SlimCs
                 {
                     if (t.Text == "(") depth++;
                     else if (t.Text == ")") depth--;
-                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]") return false;
+                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]" && t.Text != "<" && t.Text != ">" && t.Text != ">>") return false;
                 }
                 else if (t.Kind != Tk.Ident && !(t.Kind == Tk.Keyword && TypeKeyword(t.Text) != null)) return false;
                 k++;
@@ -283,7 +331,7 @@ namespace SlimCs
                         if (Cur.Kind == Tk.Ident && (IsPunct(1, ",") || IsPunct(1, ")"))) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); continue; }
                         Type? kt = null; string? tn = null;
                         if (Cur.Kind == Tk.Keyword) kt = ArraySuffix(TypeKeyword(Next().Text)!);
-                        else tn = QualifiedName() + ArraySuffixName();
+                        else tn = GenericName() + ArraySuffixName();
                         var id = Next();
                         if (id.Kind != Tk.Ident) throw new SlimCsException("expected a parameter name", id.Pos);
                         lam.Params.Add((id.Text, tn, kt, id.Pos));
@@ -435,7 +483,7 @@ namespace SlimCs
             {
                 if (Cur.Kind == Tk.Keyword && Cur.Text == "var") { Next(); ra.DeclVar = true; }
                 else if (Cur.Kind == Tk.Keyword) ra.DeclType = ArraySuffix(TypeKeyword(Next().Text)!);
-                else ra.DeclTypeName = QualifiedName() + ArraySuffixName();
+                else ra.DeclTypeName = GenericName() + ArraySuffixName();
                 ra.DeclName = Next().Text;
                 return ra;
             }
@@ -450,9 +498,8 @@ namespace SlimCs
             if (Cur.Kind == Tk.Keyword) { if (Cur.Text != "var" && TypeKeyword(Cur.Text) == null) return false; k = SkipBrackets(1); }
             else if (Cur.Kind == Tk.Ident)
             {
-                k = 0;
-                while (Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "." && Peek(k + 2).Kind == Tk.Ident) k += 2;
-                k = SkipBrackets(k + 1);
+                k = SkipTypeName(0);
+                if (k < 0) return false;
             }
             else return false;
             if (Peek(k).Kind != Tk.Ident) return false;
@@ -471,7 +518,7 @@ namespace SlimCs
                     return new NameExpr { Pos = tok.Pos, Name = tok.Text };
                 case Tk.Keyword when tok.Text == "new":
                 {
-                    string tn = Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : QualifiedName();
+                    string tn = Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName();
                     if (Is("["))
                     {
                         Next();
