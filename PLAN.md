@@ -25,7 +25,7 @@ Action<Transform> a = SlimScript.CompileAction<Transform>("t", "t.position += Ve
 - 中身はコンパイル済みプログラムのジェネリックインスタンスメソッドへのデリゲート。
   型引数は呼び出し側で静的に決まるので IL2CPP が実体を生成する。
 - 引数はフレームのスロットへ直接書き込む（ボクシングなし）。
-- スレッドセーフ: フレームは呼び出しごとにプールから取得する。
+- フレームはプログラムごとに固定（速度優先）。同一 delegate のマルチスレッド同時呼び出しは非サポート。
 
 ## プロジェクト構成
 
@@ -114,50 +114,39 @@ SlimCs は **連続フレーム** にする。
 
 ## 進捗
 
-- [x] M1: Lexer / Parser / 1 パス Binder+Compiler / switch VM（`tools/gen_vm.py` で `Op.g.cs`・`Vm.g.cs` を生成）。int/long/float/double/bool/char/string、制御構文、86 テスト。
-- [x] 他エンジン比較（IL2CPP / Win64, Unity 6000.3, 中央値 ms, N=1M）: `unity/SlimCs.Unity/Assets/Tests/Engines.cs`
+数値は Windows x64 / Unity 6000.3 IL2CPP（Release, OptimizeSpeed）の中央値。性能の知見は `docs/PERF_NOTES.md`。
 
-  | | Native | **SlimCs** | YukataScript | xLua (Lua 5.3) | Lua-CSharp | Jint |
-  |---|---|---|---|---|---|---|
-  | Loop | 0.16 | **2.4** | 16.0 | 5.2 | 59 | 97 |
-  | Fib | 0.20 | **3.7** | 17.8 | 5.4 | 53 | 272 |
-  | Float | 0.80 | **4.1** | 27.7 | 8.6 | 76 | 263 |
-  | Call (1M 回の C#→script 呼び出し) | 1.3 | **6.3** | 15.6 | 78.8 | 577 | 619 |
+- [x] **M1 最小 VM**: Lexer / Parser / 1 パス Binder+Compiler / switch VM（`tools/gen_vm.py` → `Op.g.cs`・`Vm.g.cs`）。int/long/float/double/bool/char/string、制御構文。
+- [x] **M2 ベンチ基盤・ディスパッチ方式確定**
+  - 日常: `dotnet run -c Release --project bench/SlimCs.Benchmarks -- quick`（約 4 秒）。節目のみ IL2CPP: `./unity/run-perf.ps1`（前回ビルドと ABBA 交互、差分ビルド、`Vm_Exec.cpp` 抽出、history.csv。既定 SlimCs/Native のみ、全エンジンは `-All`）。
+  - 最適化: 定数スロット、即値命令、ループ回転 + `IncJ{Lt,Le}I32[Imm]`、`Mov2`/`Mov4x2`。
+  - **switch ディスパッチで確定**（calli direct-threaded は IL2CPP で 1.08〜1.6x 遅い。実験コードは削除済み）。
+- [x] **M3 Delegate 出力**: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）。delegate は非ジェネリックメソッドに bind（CoreCLR の instantiating stub 回避）。
+  - フレームはプログラムごとに 1 個固定（Interlocked 廃止、再入時のみ新フレーム）、コード/フレームはアンマネージドメモリ。**同一 delegate のマルチスレッド同時呼び出しは非サポート**。
+- [~] **M4 C# 相互運用**
+  - 値オペランドはフレーム先頭からのバイトオフセット。アンマネージド構造体はフレームにインライン配置し、フィールドは `addr + offset` の直接オペランド（bool/char フィールドは `LdU8/StU8/LdU16/StU16`）。4 バイト値は 4 バイト幅で移動、構造体は正確なサイズでコピー。
+  - 言語: `using`、`a.b`、`a.M(x)`、`T.M(x)`、`new T(...)`、ユーザー定義演算子、enum、型名による宣言、参照型の `==`（参照比較）。delegate 引数/戻り値の型の名前空間は自動 using。
+  - 呼び出し方式（上から優先）:
+    1. **Source Generator ラッパー**（`src/SlimCs.Generator`、`[assembly: SlimCsExport(typeof(T))]` → `SlimCs.Generated.SlimCsBindings.Register()`、VM `CallW`）。構造体の正確なレイアウトも登録。
+    2. **IL2CPP メソッドポインタ**（`SlimBindings.UseIl2CppMethodPointers`、IL2CPP player のみ）。native `MethodInfo::methodPointer` を `delegate* unmanaged[Cdecl]` で直接呼ぶ。コード生成不要・ctor 対応。速度には `AotHint.PSF2<...>()` 等で Invoker のインスタンス化をプレイヤーに含める必要あり。
+    3. **reflection + CreateDelegate**（`CallD`、`AotHint.SF2<...>()` で高速化）。ctor 非対応。
+    4. **リフレクション**（`CallR`、ボクシングあり）。
+  - IL2CPP Vector3 演算 100k 回: Native 0.29 / **生成 0.78** / **メソッドポインタ 1.66** / delegate+ヒント 2.4 / YukataScript 3.3 / delegate（ヒントなし）15.6 ms。`new Vector3` ループ: Native 0.29 / 生成 0.56 / メソッドポインタ 1.12 ms。
+  - 未着手: DLC 型の扱い（同サイズのダミー構造体で Invoker を汎用化する案、ARM64 の HFA 要検証）、AotHint の自動生成、ref/out 引数、インデクサ、配列、拡張メソッド、ジェネリックメソッド、foreach。
+- [x] **M5 の基盤**: Unity 6000.3 プロジェクト（SlimCs.dll / SlimCs.Generator.dll を Plugins に配置）、RuntimeUnitTestToolkit / Performance Testing の 2 系統。
+- [x] **他エンジン比較**（`unity/SlimCs.Unity/Assets/Tests/Engines.cs`、N=1M、ms）
 
-  - 注: Lua/JS は int32 がないため Fib はオーバーフロー挙動が異なる。YS は `&` が 0 を返す・double 複合式で NRE のため `% 8`・一時変数で回避。
-  - YS は Unity 6000.3 の IL2CPP が関数ポインタ配列フィールドで落ちるためパッチ（`ThirdParty/YukataScript/PATCHES.md`）。
-  - 追加: PuerTS(QuickJS, IL2CPP backend) Loop 50 / Fib 61 / Float 67 / Call 69。Call のみ: DynamicExpresso 293、Expression(interpret) 242。
-  - Call 高速化: フレームをプログラムごとに固定（Interlocked 廃止、再入時のみ新フレーム）、コード/フレームをアンマネージドメモリへ、VM から文字列リテラル排除。**マルチスレッド同時呼び出しは非サポート**。
-  - 未対応: HybridCLR, Okojo(.NET 10 専用)。
-- [~] M4: C# 相互運用。構造体インライン配置（バイトオフセット、フィールドは直接オペランド）、メンバー/呼び出し/new/演算子/using/enum、
-  3 方式: Source Generator ラッパー（`CallW`）/ reflection+CreateDelegate（`CallD`）/ リフレクション（`CallR`）。IL2CPP Vector3: 生成 2.6x、Delegate 55x、YS 11x（対ネイティブ）。
-- [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
-- [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
-- [x] M2: ベンチ基盤とディスパッチ方式の確定。
-  - .NET: BenchmarkDotNet。IL2CPP: `unity/run-perf.ps1`（前回ビルドと ABBA 交互計測、差分ビルド、`Vm_Exec.cpp` 抽出、history.csv）。
-  - 最適化: 定数スロット、即値命令、ループ回転 + `IncJ{Lt,Le}I32[Imm]`、`Mov; Mov → Mov2`。
-  - **方式確定: switch ディスパッチ**。calli direct-threaded（`SlimCs.Experimental.CalliVm`）は IL2CPP で Loop 1.6x / Float 1.5x / Fib 1.08x 遅く、.NET でも 1.3〜2.3x 遅い。
-  - IL2CPP ネイティブ比（最終）: Loop 13x / Fib 18x / Float 5.7x / Delegate 呼び出し 15x。
-- [x] 他エンジン比較（IL2CPP / Win64, Unity 6000.3, 中央値 ms, N=1M）: `unity/SlimCs.Unity/Assets/Tests/Engines.cs`
+  | | Native | **SlimCs** | YukataScript | xLua (Lua 5.3) | PuerTS (QuickJS) | Lua-CSharp | Jint |
+  |---|---|---|---|---|---|---|---|
+  | Loop | 0.16 | **2.4** | 16.0 | 4.7 | 50 | 60 | 99 |
+  | Fib | 0.20 | **3.4** | 16.4 | 5.0 | 61 | 52 | 271 |
+  | Float | 0.79 | **4.0** | 25.0 | 7.9 | 67 | 74 | 263 |
+  | Call（C#→script 1M 回） | 1.0〜1.3 | **6.3** | 14.7 | 78.8 | 69 | 577 | 619 |
 
-  | | Native | **SlimCs** | YukataScript | xLua (Lua 5.3) | Lua-CSharp | Jint |
-  |---|---|---|---|---|---|---|
-  | Loop | 0.16 | **2.4** | 16.0 | 5.2 | 59 | 97 |
-  | Fib | 0.20 | **3.7** | 17.8 | 5.4 | 53 | 272 |
-  | Float | 0.80 | **4.1** | 27.7 | 8.6 | 76 | 263 |
-  | Call (1M 回の C#→script 呼び出し) | 1.3 | **6.3** | 15.6 | 78.8 | 577 | 619 |
-
-  - 注: Lua/JS は int32 がないため Fib はオーバーフロー挙動が異なる。YS は `&` が 0 を返す・double 複合式で NRE のため `% 8`・一時変数で回避。
-  - YS は Unity 6000.3 の IL2CPP が関数ポインタ配列フィールドで落ちるためパッチ（`ThirdParty/YukataScript/PATCHES.md`）。
-  - 追加: PuerTS(QuickJS, IL2CPP backend) Loop 50 / Fib 61 / Float 67 / Call 69。Call のみ: DynamicExpresso 293、Expression(interpret) 242。
-  - Call 高速化: フレームをプログラムごとに固定（Interlocked 廃止、再入時のみ新フレーム）、コード/フレームをアンマネージドメモリへ、VM から文字列リテラル排除。**マルチスレッド同時呼び出しは非サポート**。
-  - 未対応: HybridCLR, Okojo(.NET 10 専用)。
-- [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
-- [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
-- [~] M2: Loop / Fib / Float / Call のベンチ（.NET: BenchmarkDotNet、IL2CPP: `unity/run-perf.ps1` で前回ビルドと ABBA 交互計測）。
-  - ループ回転 + `IncJLtI32` 系 superinstruction で IL2CPP Loop -27%。IL2CPP ネイティブ比: Loop 14.5x / Fib 18.8x / Float 5.7x / Call 13x。
-  - 生成 C++ は switch → ジャンプテーブル、境界・null チェックなしを確認済み（`unity/results/Vm_Exec.cpp`）。calli threaded との比較は未着手。
-- 実装メモ: 値型リテラルはフレーム生成時に初期化される読み取り専用スロットに置く（2 パスコンパイルで確定）。
+  - Call のみ: DynamicExpresso 293、Expression(interpret) 242。
+  - 注: Lua/JS は int32 がないため Fib の挙動が異なる。YS は `&` が 0 を返す・double 複合式で NRE のため `% 8`・一時変数で回避。
+  - サードパーティのパッチ: YukataScript（関数ポインタ配列フィールドで IL2CPP 6000.3 が落ちる、旧 UnityEngine 向け生成ラッパーの欠落メンバー）→ `ThirdParty/YukataScript/PATCHES.md`。PuerTS はビルド前に il2cpp グルーを自動生成。
+  - 未対応: HybridCLR（IL2CPP を差し替えるため別プロジェクトが必要）、Okojo（.NET 10 専用）。
 
 1. **M1 最小 VM**: int/float/bool、算術、if/while/for、最終式の値。
    REPL で動く。xUnit で式・制御構文を網羅。
