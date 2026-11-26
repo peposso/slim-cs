@@ -130,6 +130,7 @@ namespace SlimCs.PerfTests
         static Workloads()
         {
             SlimCs.Generated.SlimCsBindings.Register();
+            SlimBindings.MissingAotHint = h => UnityEngine.Debug.LogWarning("[SlimCs] missing AotHint: " + h);
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
         }
 

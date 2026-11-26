@@ -60,6 +60,8 @@ namespace SlimCs
             catch (NotSupportedException) { return false; }
         }
 
+        internal static readonly List<string> Missing = new List<string>();
+
         internal static void ClearCache() { lock (Cache) Cache.Clear(); }
 
         public static Invoker? Get(MethodBase m)
@@ -204,7 +206,16 @@ namespace SlimCs
             IntPtr fn = *(IntPtr*)mi; // MethodInfo::methodPointer
             if (fn == IntPtr.Zero) return null;
             var cls = m is ConstructorInfo && !dt.IsValueType ? dt : null;
-            if (!Probe(it, cls)) return null;
+            if (!Probe(it, cls))
+            {
+                var hint = HintFor(m)!;
+                if (!Missing.Contains(hint))
+                {
+                    Missing.Add(hint);
+                    SlimBindings.MissingAotHint?.Invoke(hint + " // " + dt.FullName + "." + m.Name);
+                }
+                return null;
+            }
             return (Invoker)Activator.CreateInstance(it, fn, mi, cls)!;
         }
     }

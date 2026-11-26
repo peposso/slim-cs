@@ -95,3 +95,4 @@
   - `PtrInvokers.Probe` から到達不能な分岐で参照して linker に残す。
   - コスト: GameAssembly.dll 33.87 → 34.42MB（**+0.55MB, +1.6%**）。
   - 効果: Unity 側の手書き形状ヒントを消しても Vector3 / DLC 風構造体は 1.70ms のまま。4 引数 `Mix(float, float, float, int)` は 100k 回 0.395ms（約 4ns/呼び出し）。
+- 不足ヒントの報告: `SlimBindings.MissingAotHint`（コールバック、メソッドごとに 1 回）/ `SlimBindings.MissingAotHints`（一覧）。試し呼びで失敗したときに、修正用の C# 行（`SlimCs.AotHint.PSF2<...>() // 型.メソッド`）を渡す。

@@ -37,6 +37,16 @@ namespace SlimCs
         /// Method-pointer invokers share instantiations across types with the same C ABI shape (structs -> SlimCs.Abi
         /// stand-ins, integers/objects -> long). One AotHint then covers e.g. every 3-float struct; see <see cref="AotHint.For"/>.
         /// </summary>
+        /// <summary>
+        /// Called (at compile time, once per method) when an IL2CPP method-pointer invoker was not pre-compiled, so the call
+        /// falls back to a slow path. The argument is the C# hint that fixes it, e.g. <c>SlimCs.AotHint.PSF3&lt;...&gt;()</c>;
+        /// put it in a method compiled into the player (it never has to run). In Unity: <c>SlimBindings.MissingAotHint = h =&gt; Debug.LogWarning(h);</c>
+        /// </summary>
+        public static Action<string>? MissingAotHint;
+
+        /// <summary>Every missing hint reported so far (distinct, in order). Handy to dump after a play session.</summary>
+        public static IReadOnlyList<string> MissingAotHints => PtrInvokers.Missing;
+
         public static bool ShareInvokerShapes { get => PtrInvokers.ShareShapes; set { if (PtrInvokers.ShareShapes != value) { PtrInvokers.ShareShapes = value; PtrInvokers.ClearCache(); } } }
 
         public static void Register(MethodBase method, delegate*<byte*, object?[], int*, void> wrapper)
