@@ -219,6 +219,29 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeLoop(100_000), g(100_000));
                 return () => _sinkI = g(100_000);
             },
+            ["GenMethod.Native"] = () =>
+            {
+                var go = new UnityEngine.GameObject("g"); var arr = new[] { 1, 2, 3, 4 };
+                return () => { int s = 0; for (int i = 0; i < 100_000; i++) { var t = go.GetComponent<UnityEngine.Transform>(); s += t.childCount + System.Array.IndexOf(arr, i & 3); } _sinkI = s; };
+            },
+            ["GenMethod.SlimCsPtr"] = () =>
+            {
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+                SlimBindings.UseIl2CppMethodPointers = true;
+                try
+                {
+                    var go = new UnityEngine.GameObject("g"); var arr = new[] { 1, 2, 3, 4 };
+                    var f = SlimScript.Compile<UnityEngine.GameObject, int[], int>("go", "arr", "int s = 0; for (int i = 0; i < 100000; i++) { var t = go.GetComponent<Transform>(); s += t.childCount + Array.IndexOf(arr, i & 3); } s");
+                    int expect = 0; for (int i = 0; i < 100_000; i++) expect += System.Array.IndexOf(arr, i & 3);
+                    Assert.AreEqual(expect, f(go, arr));
+                    return () => _sinkI = f(go, arr);
+                }
+                finally { SlimBindings.UseIl2CppMethodPointers = false; }
+#else
+                Assert.Ignore("IL2CPP only");
+                return null;
+#endif
+            },
             ["Ref.Native"] = () => () => _sinkD = NativeRef(VecN),
             ["Ref.SlimCsPtr"] = () => WithPtrF(RefSrc, NativeRef(VecN)),
             ["Dlc4.Native"] = () => () => _sinkD = NativeDlc4(VecN),

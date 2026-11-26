@@ -88,7 +88,20 @@ namespace SlimCs
     {
         public static readonly MemberComparer Instance = new MemberComparer();
         public bool Equals(MemberInfo? a, MemberInfo? b) =>
-            ReferenceEquals(a, b) || (a != null && b != null && a.MetadataToken == b.MetadataToken && a.Module == b.Module && a.DeclaringType == b.DeclaringType);
+            ReferenceEquals(a, b) || (a != null && b != null && a.MetadataToken == b.MetadataToken && a.Module == b.Module && a.DeclaringType == b.DeclaringType
+                && SameMethodArgs(a, b));
+
+        // instantiations of one generic method share a token: compare their type arguments too
+        static bool SameMethodArgs(MemberInfo a, MemberInfo b)
+        {
+            bool ga = a is MethodInfo ma && ma.IsGenericMethod, gb = b is MethodInfo mb && mb.IsGenericMethod;
+            if (!ga && !gb) return true;
+            if (ga != gb) return false;
+            var x = ((MethodInfo)a).GetGenericArguments(); var y = ((MethodInfo)b).GetGenericArguments();
+            if (x.Length != y.Length) return false;
+            for (int i = 0; i < x.Length; i++) if (x[i] != y[i]) return false;
+            return true;
+        }
         public int GetHashCode(MemberInfo m) => m.MetadataToken;
     }
 

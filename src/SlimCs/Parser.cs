@@ -446,7 +446,17 @@ namespace SlimCs
                     var dot = Next();
                     var name = Next();
                     if (name.Kind != Tk.Ident) throw new SlimCsException("expected a member name", name.Pos);
-                    e = new MemberExpr { Pos = dot.Pos, Target = e, Name = name.Text };
+                    var me = new MemberExpr { Pos = dot.Pos, Target = e, Name = name.Text };
+                    // generic method call: Name<T, ...>(  (only when the type list closes and a call follows)
+                    if (Is("<") && SkipTypeArgs(0) is int k && k > 0 && IsPunct(k, "("))
+                    {
+                        Next();
+                        me.TypeArgs = new List<string>();
+                        do me.TypeArgs.Add(TypeArg()); while (Accept(","));
+                        if (Is(">>")) _t[_p] = new Token(Tk.Punct, ">", null, Cur.Pos + 1);
+                        else Expect(">");
+                    }
+                    e = me;
                 }
                 else if (Cur.Text == "[")
                 {

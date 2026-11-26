@@ -282,7 +282,23 @@ namespace SlimCs
             }
             var g = callee.M!;
             var flags = BindingFlags.Public | (g.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
-            var method = PickOverload(g.DeclaringType!.GetMethods(flags).Where(x => x.Name == callee.Name), c.Args)
+            Type[]? explicitArgs = null;
+            if (callee.TypeArgs != null)
+            {
+                explicitArgs = new Type[callee.TypeArgs.Count];
+                for (int i = 0; i < explicitArgs.Length; i++) explicitArgs[i] = ResolveTypeOrThrow(callee.TypeArgs[i], c.Pos);
+            }
+            var cands = new List<MethodInfo>();
+            foreach (var m in g.DeclaringType!.GetMethods(flags))
+            {
+                if (m.Name != callee.Name) continue;
+                if (!m.IsGenericMethodDefinition) { if (explicitArgs == null) cands.Add(m); continue; }
+                var targs = explicitArgs ?? InferTypeArgs(m, c.Args);
+                if (targs == null || targs.Length != m.GetGenericArguments().Length) continue;
+                try { cands.Add(m.MakeGenericMethod(targs)); }
+                catch (ArgumentException) { } // constraint violation
+            }
+            var method = PickOverload(cands, c.Args)
                 ?? throw new SlimCsException($"no overload of '{callee.Name}' matches the arguments", c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
                 throw new SlimCsException($"return type '{method.ReturnType}' is not supported", c.Pos);
@@ -290,6 +306,64 @@ namespace SlimCs
             c.Method = method;
             c.Receiver = g.IsStatic ? null : callee.Target;
             return c.Type = method.ReturnType;
+        }
+
+        /// <summary>
+        /// Type arguments of a generic method from its (non-lambda) arguments: T, T[], and constructed types
+        /// (List&lt;T&gt;, IEnumerable&lt;T&gt; matched against the argument's type, base types and interfaces).
+        /// </summary>
+        Type[]? InferTypeArgs(MethodInfo m, List<Expr> args)
+        {
+            var ps = m.GetParameters();
+            if (ps.Length != args.Count) return null;
+            var map = new Dictionary<Type, Type>();
+            for (int i = 0; i < ps.Length; i++)
+            {
+                var pt = ps[i].ParameterType;
+                Type at;
+                if (args[i] is LambdaExpr) continue;
+                if (args[i] is RefArgExpr ra)
+                {
+                    if (ra.Operand == null || !pt.IsByRef) continue;
+                    at = Bind(ra.Operand);
+                    pt = pt.GetElementType()!;
+                }
+                else at = Bind(args[i]);
+                if (at == TNull || IsMarker(at) || at == TVoid) continue;
+                if (!Unify(pt, at, map)) return null;
+            }
+            var gps = m.GetGenericArguments();
+            var r = new Type[gps.Length];
+            for (int i = 0; i < gps.Length; i++) if (!map.TryGetValue(gps[i], out r[i]!)) return null;
+            return r;
+        }
+
+        static bool Unify(Type p, Type a, Dictionary<Type, Type> map)
+        {
+            if (p.IsGenericParameter)
+            {
+                if (map.TryGetValue(p, out var prev)) return prev == a || ImplicitlyConvertible(a, prev);
+                map[p] = a;
+                return true;
+            }
+            if (!p.ContainsGenericParameters) return true; // checked later by overload resolution
+            if (p.IsArray) return a.IsArray && a.GetArrayRank() == p.GetArrayRank() && Unify(p.GetElementType()!, a.GetElementType()!, map);
+            if (!p.IsGenericType) return true;
+            var def = p.GetGenericTypeDefinition();
+            foreach (var c in SelfBasesAndInterfaces(a))
+                if (c.IsGenericType && c.GetGenericTypeDefinition() == def)
+                {
+                    var pa = p.GetGenericArguments(); var ca = c.GetGenericArguments();
+                    for (int i = 0; i < pa.Length; i++) if (!Unify(pa[i], ca[i], map)) return false;
+                    return true;
+                }
+            return false;
+        }
+
+        static IEnumerable<Type> SelfBasesAndInterfaces(Type t)
+        {
+            for (var b = t; b != null; b = b.BaseType) yield return b;
+            foreach (var i in t.GetInterfaces()) yield return i;
         }
 
         Type BindNew(NewExpr n)

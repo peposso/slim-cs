@@ -133,3 +133,10 @@
 - デリゲート値の呼び出し `f(x)`（`Func<int,int>.Invoke`）も delegate 方式で可（以前は除外 → リフレクション）。
 - IL2CPP 100k ループ（`l.Add(f(i))` + `l[i]` + `l.Count`、約 4 呼び出し/周）: リフレクション 87.8ms → delegate 方式 19.1ms → 同梱ヒント **3.3ms**（native 0.34ms、9.1x）。
 - 同梱ヒント合計 2630 個で GameAssembly 33.87 → 35.29MB（+1.42MB）。
+
+## ジェネリックメソッド
+
+- 候補ごとに明示型引数か推論で `MakeGenericMethod`（制約違反は候補から外す）→ 通常のオーバーロード解決。
+- **`MemberComparer` の罠**: 同じジェネリックメソッドの別インスタンス化は MetadataToken / DeclaringType が同じ → Invoker キャッシュで `Get<string>` が `Get<Counter>` に使われた。型引数も比較するよう修正。
+- メソッドポインタは型引数がすべて参照型のときのみ（値型の未生成インスタンス化は fully-shared 本体で ABI 不一致）。値型は delegate 方式。
+- IL2CPP: `go.GetComponent<Transform>()` + `Array.IndexOf(int[], int)` 10 万回で 7.4ms（native 4.5ms、1.7x。GetComponent 自体が重い）。
