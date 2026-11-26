@@ -27,6 +27,11 @@ static class Quick
         var vec = SlimScript.Compile<System.Numerics.Vector3, int, System.Numerics.Vector3>("v", "n",
             "var p = Vector3.Zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; } p");
         Row("Vector3", () => NativeVec(System.Numerics.Vector3.One, n / 10), () => vec(System.Numerics.Vector3.One, n / 10));
+        SlimBindings.UseGeneratedWrappers = false;
+        var vecD = SlimScript.Compile<System.Numerics.Vector3, int, System.Numerics.Vector3>("v", "n",
+            "var p = Vector3.Zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; } p");
+        SlimBindings.UseGeneratedWrappers = true;
+        Row("Vec3(dlg)", () => NativeVec(System.Numerics.Vector3.One, n / 10), () => vecD(System.Numerics.Vector3.One, n / 10));
     }
 
     static System.Numerics.Vector3 NativeVec(System.Numerics.Vector3 v, int n)

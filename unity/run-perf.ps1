@@ -49,6 +49,10 @@ function Update-SlimCsDll {
     foreach ($f in 'SlimCs.dll', 'SlimCs.pdb', 'System.Runtime.CompilerServices.Unsafe.dll') {
         Copy-Item (Join-Path $out $f) $dst -Force
     }
+    dotnet build (Join-Path $root 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet build (generator) failed' }
+    # the .meta next to it (tracked) labels it RoslynAnalyzer
+    Copy-Item (Join-Path $root 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
 }
 
 function Export-VmCpp {

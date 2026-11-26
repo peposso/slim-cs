@@ -12,6 +12,17 @@ namespace SlimCs.PerfTests
         static int _sinkI;
         static double _sinkD;
 
+        const int VecN = 100_000;
+        const string VecSrc = "var p = Vector3.zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.y -= 0.01f; } p";
+        static UnityEngine.Vector3 _sinkV;
+
+        static UnityEngine.Vector3 NativeVec(UnityEngine.Vector3 v, int n)
+        {
+            var p = UnityEngine.Vector3.zero; var d = v;
+            for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.y -= 0.01f; }
+            return p;
+        }
+
         const string LoopSrc = "int sum = 0; for (int i = 0; i < n; i++) sum += i & 7; sum";
         const string FibSrc = "int a = 0, b = 1; for (int i = 0; i < n; i++) { int t = a + b; a = b; b = t; } a";
         const string FloatSrc = "double s = 0; for (int i = 1; i <= n; i++) { double x = i; s += 1.0 / (x * x); } s";
@@ -20,6 +31,7 @@ namespace SlimCs.PerfTests
 
         static Workloads()
         {
+            SlimCs.Generated.SlimCsBindings.Register();
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
         }
 
@@ -47,6 +59,23 @@ namespace SlimCs.PerfTests
                 var f = SlimScript.Compile<int, double>("n", FloatSrc);
                 Assert.AreEqual(NativeFloat(N), f(N), 1e-9);
                 return () => _sinkD = f(N);
+            },
+            ["Vector3.Native"] = () => () => _sinkV = NativeVec(UnityEngine.Vector3.one, VecN),
+            // reflection + CreateDelegate strategy (no generated code): MakeGenericType'd invokers, fully-shared generics on IL2CPP
+            ["Vector3.SlimCsDelegate"] = () =>
+            {
+                SlimBindings.UseGeneratedWrappers = false;
+                Func<UnityEngine.Vector3, int, UnityEngine.Vector3> f;
+                try { f = SlimScript.Compile<UnityEngine.Vector3, int, UnityEngine.Vector3>("v", "n", VecSrc); }
+                finally { SlimBindings.UseGeneratedWrappers = true; }
+                Assert.AreEqual(NativeVec(UnityEngine.Vector3.one, VecN), f(UnityEngine.Vector3.one, VecN));
+                return () => _sinkV = f(UnityEngine.Vector3.one, VecN);
+            },
+            ["Vector3.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<UnityEngine.Vector3, int, UnityEngine.Vector3>("v", "n", VecSrc);
+                Assert.AreEqual(NativeVec(UnityEngine.Vector3.one, VecN), f(UnityEngine.Vector3.one, VecN));
+                return () => _sinkV = f(UnityEngine.Vector3.one, VecN);
             },
             // delegate call overhead: many short calls
             ["Call.Native"] = () =>

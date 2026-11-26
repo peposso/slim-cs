@@ -1,0 +1,6 @@
+{
+    "name": "YS.Generated",
+    "references": ["YS.Runtime"],
+    "allowUnsafeCode": true,
+    "autoReferenced": true
+}

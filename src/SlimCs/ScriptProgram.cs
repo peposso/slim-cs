@@ -241,7 +241,7 @@ namespace SlimCs
             {
                 int op = _code[i];
                 sb.Append(i.ToString().PadLeft(4)).Append(": ").Append(Op.Names[op]);
-                int len = Op.Arity[op] + (op == Op.CallW ? _code[i + 3] : op == Op.CallR ? _code[i + 2] : 0);
+                int len = Op.Arity[op] + (op == Op.CallW ? _code[i + 3] : op == Op.CallR || op == Op.CallD ? _code[i + 2] : 0);
                 for (int k = 1; k <= len; k++) sb.Append(' ').Append(_code[i + k]);
                 sb.AppendLine();
                 i += len + 1;

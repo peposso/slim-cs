@@ -24,6 +24,7 @@ namespace SlimCs.PerfTests
             yield return new("Loop.YukataScript", () => Ys(n, "sum = 0\nfor i in ..n {\n sum += i % 8\n}", loopExpected));
             yield return new("Fib.YukataScript", () => Ys(n, "a := 0\nb := 1\nfor i in ..n {\n t := a + b\n a = b\n b = t\n}\nsum = a", null));
             yield return new("Float.YukataScript", () => YsFloat(n, floatExpected));
+            yield return new("Vector3.YukataScript", YsVector3);
 
             // ---- xLua (native Lua 5.3) ----
             yield return new("Loop.xLua", () => XLuaInt(n, "function f(n) local s = 0 for i = 0, n - 1 do s = s + (i & 7) end return s end", loopExpected));
@@ -89,6 +90,21 @@ namespace SlimCs.PerfTests
             Assert.AreEqual(expected, s.value, 1e-9);
             return () => { vm.Process(); _sinkD = s.value; };
         }
+
+        static Action YsVector3()
+        {
+            YS.Generated.Wrapper.Init();
+            var vm = new YS.VM.VirtualMachine(64, 64, 64);
+            var p = new YS.Variable<UnityEngine.Vector3>(default);
+            vm.AddVariable("n", new YS.Variable<int>(100_000));
+            vm.AddVariable("v", new YS.Variable<UnityEngine.Vector3>(UnityEngine.Vector3.one));
+            vm.AddVariable("p", p);
+            vm.AddVariable("d", new YS.Variable<UnityEngine.Vector3>(default));
+            new YS.VM.Compiler { SourceCode = "using UnityEngine\np = Vector3.zero\nd = v\nfor i in ..n {\n p += d * 0.5f\n d.y -= 0.01f\n}" }.Compile(vm);
+            return () => { vm.Process(); _sinkV = p.value; };
+        }
+
+        static UnityEngine.Vector3 _sinkV;
 
         static Action YsCall()
         {

@@ -15,6 +15,7 @@ static class Startup
     internal static void Init() => SlimCs.Generated.SlimCsBindings.Register();
 }
 
+[Collection("bindings")]
 public class GeneratedBindingTests
 {
     static string Dis(string src) => SlimScript.Parse(src).Disassemble();
@@ -48,6 +49,49 @@ public class GeneratedBindingTests
     public void NoAllocationOnStructMath()
     {
         var f = SlimScript.Compile<Vector3, int, Vector3>("v", "n", "var a = v; for (int i = 0; i < n; i++) a = a + v * 0.5f; a");
+        f(Vector3.One, 10);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var r = f(Vector3.One, 1000);
+        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(new Vector3(501), r);
+    }
+}
+
+/// <summary>The "reflection + CreateDelegate" strategy (no generated code). Same collection: it flips a global flag.</summary>
+[Collection("bindings")]
+public class DelegateInvokerTests
+{
+    static T WithoutGenerated<T>(Func<T> f)
+    {
+        SlimBindings.UseGeneratedWrappers = false;
+        try { return f(); } finally { SlimBindings.UseGeneratedWrappers = true; }
+    }
+
+    [Fact]
+    public void UsesDelegates()
+    {
+        var d = WithoutGenerated(() => SlimScript.Parse("using System.Numerics; var a = new Vector3(1, 2, 3); var b = a + a * 2; b.Length()").Disassemble());
+        Assert.Contains("CallD", d);
+        Assert.DoesNotContain("CallW", d);
+    }
+
+    [Fact]
+    public void Results()
+    {
+        Assert.Equal(new Vector3(3, 6, 9), WithoutGenerated(() => SlimScript.Parse("using System.Numerics; var a = new Vector3(1, 2, 3); a + a * 2")).Run());
+        Assert.Equal(2, WithoutGenerated(() => SlimScript.Parse("using SlimCs.Tests; var m = new Mutable(); m.Bump(); m.Bump(); m.X")).Run());
+        Assert.Equal(true, WithoutGenerated(() => SlimScript.Parse("using SlimCs.Tests; var m = new Mutable(); m.Flag = true; m.Flag")).Run());
+        Assert.Equal(1.5, WithoutGenerated(() => SlimScript.Parse("Math.Max(1.5, -2.0)")).Run());
+        var f = WithoutGenerated(() => SlimScript.Compile<Counter, int>("c", "c.Add(3); c.Count += 10; c.Name = \"n\" + c.Count; c.Count"));
+        var counter = new Counter();
+        Assert.Equal(13, f(counter));
+        Assert.Equal("n13", counter.Name);
+    }
+
+    [Fact]
+    public void NoAllocation()
+    {
+        var f = WithoutGenerated(() => SlimScript.Compile<Vector3, int, Vector3>("v", "n", "var a = v; for (int i = 0; i < n; i++) a = a + v * 0.5f; a"));
         f(Vector3.One, 10);
         long before = GC.GetAllocatedBytesForCurrentThread();
         var r = f(Vector3.One, 1000);

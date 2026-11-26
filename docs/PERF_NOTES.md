@@ -20,6 +20,18 @@
 - calli direct-threaded（関数ポインタ表を順に呼ぶ）は switch より遅い: IL2CPP で 1.08〜1.6x、.NET で 1.3〜2.3x。**switch で確定**。
 - 文字列リテラルを含むメソッドは IL2CPP で毎回 `s_Il2CppMethodInitialized` チェックが入る。ホットパスのメソッドからは文字列を別メソッドへ追い出す。
 
+- 値オペランドは「スロット番号」ではなく **フレーム先頭からのバイトオフセット**（`*(T*)(s + off)`）。スケール計算が消え、構造体フィールドが `ローカル addr + フィールド offset` の普通のオペランドになる（`v.x * 2` はフィールド読み出し命令なしで `MulF32` 1 命令）。
+- 4 バイト値（int/float/bool/char/enum32）の Mov/Const は必ず 4 バイト幅（`Mov4`/`Const4`/`Mov4x2`）。8 バイト書き込みは構造体フィールド配置で隣のフィールドやフレーム外を壊す。`Mov4x2` 化で .NET Fib 3.9ms → 2.1ms（副次効果）。
+
+## C# 相互運用（M4）
+
+- 生成ラッパー ABI: `static void W(byte* frame, object?[] refs, int* operands)`、VM は `CallW lo hi n ops...` で関数ポインタを直接 calli。未登録メンバーは `CallR`（リフレクション + ボクシング）にフォールバック。
+- 構造体 receiver はアドレス渡し（ローカルへの mutating 呼び出しが反映される、コピー不要）。
+- 構造体のサイズ・オフセットは `Marshal.SizeOf/OffsetOf` だと bool が 4 バイト扱いで狂う → ジェネレーターが `sizeof(T)` と実オフセットを登録する。
+- 構造体コピー/ゼロ埋めは **正確なサイズ**（`Vector3` = 12 バイト）。8 バイト切り上げで書くと構造体内構造体（`Bounds.center` など）の隣を壊す。
+- bool(1B)/char(2B) の構造体フィールドは直接オペランドにせず `LdU8/StU8/LdU16/StU16` 経由。
+- .NET: `Vector3` 演算ループ（生成ラッパー経由）はネイティブ比 12.5x。
+
 ## C# → スクリプト呼び出し（Delegate）
 
 - `Interlocked.Exchange` によるフレームプールは 1 呼び出しあたりの支配的コストだった。プログラムごとに固定フレーム + 非アトミックな busy フラグ（再入時のみ新フレーム）で IL2CPP Call 20.2ms → 6.3ms（1M 回）。代わりにマルチスレッド同時呼び出しは非サポート。
@@ -27,10 +39,19 @@
 - `fixed` は IL2CPP（Boehm, 非移動 GC）ではほぼ無料。効果は小さいが、コード/フレームをアンマネージドメモリに置けば不要になる。
 - `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` / `Unsafe.SizeOf<T>()` は IL2CPP の値型インスタンスで定数分岐に展開される（生成 C++ で確認）。
 
+## 落とし穴（正しさ）
+
+- VM は生ポインタで動くので、`ScriptProgram`/`Frame` のファイナライザ（アンマネージドメモリ解放）が実行中に走らないよう `GC.KeepAlive(this/f)` が必要（CoreCLR は `this` を早期に dead 扱いする）。IL2CPP（保守的 Boehm）では問題化しにくいが必要。
+- CoreCLR は `&((T*)null)->field` でも null チェックする → オフセット計算は `T v = default; &v.f - &v`。
+- `SlimBindings` 登録はスレッドセーフでない。コンパイルより前（起動時 / ModuleInitializer）に済ませる。並列テストで登録とコンパイルが競合するとクラッシュした。
+- 生成コードで `(Enum)*(int*)p` は乗算として構文解析される → `((Enum)(*(int*)p))`。
+
 ## IL2CPP / Unity の落とし穴
 
 - Unity には `System.Runtime.CompilerServices.Unsafe` が標準で入っていない → DLL を同梱。
 - Unity 6000.3 の IL2CPP は **関数ポインタ配列のフィールド**（`delegate*<...>[]`）で変換時に NullReferenceException で落ちる。`IntPtr[]` で持ち、呼び出し時にキャストする。
+- Source Generator は netstandard2.0 + Microsoft.CodeAnalysis 3.8 で作り、DLL の .meta に `labels: [RoslynAnalyzer]`（全プラットフォーム無効）を付けて Assets に置く。
+- YukataScript 同梱の生成済みラッパーは旧 UnityEngine 向けで、Unity 6 に存在しないメンバー登録で NRE → 存在しないものを飛ばすパッチ。
 - RuntimeUnitTestToolkit を Unity 6 で使う場合、`BuildPlayerOptions.subtarget` を `Player` に明示しないと Dedicated Server 扱いになる。
 
 ## 他エンジン比較で分かったこと

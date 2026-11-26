@@ -20,6 +20,12 @@ namespace SlimCs
         internal static readonly Dictionary<Type, (int Size, Dictionary<string, int> Offsets)> Layouts = new Dictionary<Type, (int, Dictionary<string, int>)>();
         internal static readonly Dictionary<string, Type> Types = new Dictionary<string, Type>();
 
+        /// <summary>Use generated wrappers when registered (default). Turn off to force the delegate strategy.</summary>
+        public static bool UseGeneratedWrappers = true;
+
+        /// <summary>Methods without a generated wrapper: typed delegate invoker (default) instead of reflection.</summary>
+        public static bool UseDelegateInvokers = true;
+
         public static void Register(MethodBase method, delegate*<byte*, object?[], int*, void> wrapper)
         {
             if (method == null) throw new ArgumentNullException(nameof(method));

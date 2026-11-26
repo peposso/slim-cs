@@ -7,7 +7,8 @@
         "YS.Runtime",
         "XLua",
         "com.tencent.puerts.core",
-        "com.tencent.puerts.quickjs"
+        "com.tencent.puerts.quickjs",
+        "YS.Generated"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

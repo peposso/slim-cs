@@ -354,10 +354,14 @@ namespace SlimCs
                 recvType = method.DeclaringType!.IsValueType ? recvType : method.DeclaringType;
             }
             ops.AddRange(argOps);
-            if (SlimBindings.Wrappers.TryGetValue(method, out var fn))
+            if (SlimBindings.UseGeneratedWrappers && SlimBindings.Wrappers.TryGetValue(method, out var fn))
             {
                 long p = (long)fn;
                 _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);
+            }
+            else if (SlimBindings.UseDelegateInvokers && method is MethodInfo dm && DelegateInvokers.Get(dm) is Invoker inv)
+            {
+                _code.Add(Op.CallD); _code.Add(PoolIndex(inv)); _code.Add(ops.Count);
             }
             else
             {
@@ -394,7 +398,7 @@ namespace SlimCs
                 ReceiverType = recvType,
                 ArgTypes = kind == SiteKind.FieldSet ? new[] { field.FieldType } : Type.EmptyTypes,
             };
-            if (SlimBindings.FieldWrappers.TryGetValue((field, kind == SiteKind.FieldSet), out var fn))
+            if (SlimBindings.UseGeneratedWrappers && SlimBindings.FieldWrappers.TryGetValue((field, kind == SiteKind.FieldSet), out var fn))
             {
                 long p = (long)fn;
                 _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);

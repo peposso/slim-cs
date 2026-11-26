@@ -1,4 +1,4 @@
-﻿#if !UNITY_EDITOR&&ENABLE_IL2CPP
+#if !UNITY_EDITOR&&ENABLE_IL2CPP
 #define AOT
 #endif
 using System;
@@ -99,7 +99,14 @@ namespace YS {
                 _methodsDictionary[name] = info;
             }
         }
+        // SlimCs patch: the prebuilt wrappers target an older UnityEngine; skip members that no longer exist
+        static MethodData MD(MethodInfo m, IntPtr p) => m == null ? null : new MethodData(m, p);
+        static MethodData MD(ConstructorInfo c, IntPtr p) => c == null ? null : new MethodData(c, p);
+#if AOT
+        static MethodData MD(MethodInfo m, delegate*<void> p) => m == null ? null : new MethodData(m, p);
+#endif
         public void Register(MethodData function) {
+            if (function == null) return;
             if (IsStatic && function.MethodType == MethodType.Extension) {
                 NameSpace.RegisterExtensionMethod(function);
             }
@@ -151,19 +158,19 @@ namespace YS {
        ConstructorInfo GetConstructorInfo(Type[] types) => DeclaringType.GetConstructor(types);
 #if !AOT
        public void RegisterConstructor(Action<Variable> action) {
-           Register(new MethodData(GetConstructorInfo(Array.Empty<Type>()),GetFunctionPtr(action)));
+           Register(MD(GetConstructorInfo(Array.Empty<Type>()),GetFunctionPtr(action)));
        }
        public void RegisterConstructor(Type type,Action<Variable,Variable>  action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(type)),GetFunctionPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(type)),GetFunctionPtr(action)));
        }
        public void RegisterConstructor(Type arg1,Type arg2,Action<Variable,Variable,Variable> action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(arg1,arg2)),GetFunctionPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(arg1,arg2)),GetFunctionPtr(action)));
        }
        public void RegisterConstructor(Type arg1,Type arg2,Type arg3,Action<Variable,Variable,Variable,Variable> action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(arg1,arg2,arg3)),GetFunctionPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(arg1,arg2,arg3)),GetFunctionPtr(action)));
        }
        public void RegisterConstructor(Type arg1,Type arg2,Type arg3,Type arg4,Action<Variable,Variable,Variable,Variable,Variable> action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(arg1,arg2,arg3,arg4)),GetFunctionPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(arg1,arg2,arg3,arg4)),GetFunctionPtr(action)));
        }
        
        public void RegisterFieldSetter(string name,Action<Variable,Variable>  action) {
@@ -179,34 +186,34 @@ namespace YS {
            Register(name, MethodData.New(DeclaringType.GetField(name),FieldType.StaticGetter,GetFunctionPtr(action)));
        }
        public void RegisterPropertySetter(string name,Action<Variable,Variable>  action) {
-           Register(name, new MethodData(GetMethodInfo("set_"+name),GetFunctionPtr(action)));
+           Register(name, MD(GetMethodInfo("set_"+name),GetFunctionPtr(action)));
        }
        
        public void RegisterPropertyGetter(string name,Action<Variable,Variable>  action) {
-           Register(name,new MethodData(GetMethodInfo("get_"+name),GetFunctionPtr(action)));
+           Register(name,MD(GetMethodInfo("get_"+name),GetFunctionPtr(action)));
        }
        public void RegisterPropertySetter(string name,Action<Variable>  action) {
-           Register(name,new MethodData(GetMethodInfo("set_"+name),GetFunctionPtr(action)));
+           Register(name,MD(GetMethodInfo("set_"+name),GetFunctionPtr(action)));
        }
 
        public void RegisterPropertyGetter(string name, Action<Variable> action) {
-           Register(name, new MethodData(GetMethodInfo("get_" + name), GetFunctionPtr(action)));
+           Register(name, MD(GetMethodInfo("get_" + name), GetFunctionPtr(action)));
        }
 #else
         public void RegisterConstructor(delegate*<Variable,void> action) {
-           Register(new MethodData(GetConstructorInfo(Array.Empty<Type>()),ToPtr(action)));
+           Register(MD(GetConstructorInfo(Array.Empty<Type>()),ToPtr(action)));
        }
        public void RegisterConstructor(Type type,delegate*<Variable,Variable,void>  action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(type)),ToPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(type)),ToPtr(action)));
        }
        public void RegisterConstructor(Type arg1,Type arg2,delegate*<Variable,Variable,Variable,void> action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(arg1,arg2)),ToPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(arg1,arg2)),ToPtr(action)));
        }
        public void RegisterConstructor(Type arg1,Type arg2,Type arg3,delegate*<Variable,Variable,Variable,Variable,void> action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(arg1,arg2,arg3)),ToPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(arg1,arg2,arg3)),ToPtr(action)));
        }
        public void RegisterConstructor(Type arg1,Type arg2,Type arg3,Type arg4,delegate*<Variable,Variable,Variable,Variable,Variable,void> action) {
-           Register(new MethodData(GetConstructorInfo(Util.Types(arg1,arg2,arg3,arg4)),ToPtr(action)));
+           Register(MD(GetConstructorInfo(Util.Types(arg1,arg2,arg3,arg4)),ToPtr(action)));
        }
        
        public void RegisterFieldSetter(string name,delegate*<Variable,Variable,void>  action) {
@@ -222,18 +229,18 @@ namespace YS {
            Register(name, MethodData.New(DeclaringType.GetField(name),FieldType.StaticGetter,ToPtr(action)));
        }
        public void RegisterPropertySetter(string name,delegate*<Variable,Variable,void>  action) {
-           Register(name, new MethodData(GetMethodInfo("set_"+name),ToPtr(action)));
+           Register(name, MD(GetMethodInfo("set_"+name),ToPtr(action)));
        }
        
        public void RegisterPropertyGetter(string name,delegate*<Variable,Variable,void>  action) {
-           Register(name,new MethodData(GetMethodInfo("get_"+name),ToPtr(action)));
+           Register(name,MD(GetMethodInfo("get_"+name),ToPtr(action)));
        }
        public void RegisterPropertySetter(string name,delegate*<Variable,void>  action) {
-           Register(name,new MethodData(GetMethodInfo("set_"+name),ToPtr(action)));
+           Register(name,MD(GetMethodInfo("set_"+name),ToPtr(action)));
        }
 
        public void RegisterPropertyGetter(string name, delegate*<Variable,void> action) {
-           Register(name, new MethodData(GetMethodInfo("get_" + name), ToPtr(action)));
+           Register(name, MD(GetMethodInfo("get_" + name), ToPtr(action)));
        }
 
 #endif
@@ -270,43 +277,43 @@ namespace YS {
             Register(new MethodData(DeclaringType,MethodType.Static,name,null,null,GetFunctionPtr(action)));
         }
         public void RegisterMethod1(string name,Action<Variable> action) {
-            Register(new MethodData(GetMethodInfo(name),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name),GetFunctionPtr(action)));
         }
         public void RegisterMethod2(string name,Action<Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name),GetFunctionPtr(action)));
         }
         public void RegisterMethod3(string name,Action<Variable,Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name),GetFunctionPtr(action)));
         }
         public void RegisterMethod4(string name,Action<Variable,Variable,Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name),GetFunctionPtr(action)));
         }
         public void RegisterMethod5(string name,Action<Variable,Variable,Variable,Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name),GetFunctionPtr(action)));
         }
        
         
         public void RegisterMethod0(string name,Type[] types,Action action) {
-            Register(new MethodData(GetMethodInfo(name,types),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name,types),GetFunctionPtr(action)));
         }
         public void RegisterMethod1(string name,Type[] types,Action<Variable> action) {
-            Register(new MethodData(GetMethodInfo(name,types),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name,types),GetFunctionPtr(action)));
         }
         public void RegisterMethod2(string name,Type[] type,Action<Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name,type),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name,type),GetFunctionPtr(action)));
         }
         
         public void RegisterMethod3(string name,Type[] type,Action<Variable,Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name,type),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name,type),GetFunctionPtr(action)));
         }
         public void RegisterMethod4(string name,Type[] type,Action<Variable,Variable,Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name,type),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name,type),GetFunctionPtr(action)));
         }
         public void RegisterMethod5(string name,Type[] type,Action<Variable,Variable,Variable,Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name,type),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name,type),GetFunctionPtr(action)));
         }
         public void RegisterMethod6(string name,Type[] type,Action<Variable,Variable,Variable,Variable,Variable,Variable> action) {
-            Register(new MethodData(GetMethodInfo(name,type),GetFunctionPtr(action)));
+            Register(MD(GetMethodInfo(name,type),GetFunctionPtr(action)));
         }
         
         public void RegisterMethod(MethodInfo methodInfo) {
@@ -350,46 +357,46 @@ namespace YS {
             Register(new MethodData(DeclaringType,MethodType.Static,name,null,null,action));
         }
         public void RegisterMethod1(string name,delegate*<Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name),ToPtr(action)));
+            Register(MD(GetMethodInfo(name),ToPtr(action)));
         }
      
         public void RegisterMethod2(string name,delegate*<Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name),ToPtr(action)));
+            Register(MD(GetMethodInfo(name),ToPtr(action)));
         }
        
         public void RegisterMethod3(string name,delegate*<Variable,Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name),ToPtr(action)));
+            Register(MD(GetMethodInfo(name),ToPtr(action)));
         }
        
         public void RegisterMethod4(string name,delegate*<Variable,Variable,Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name),ToPtr(action)));
+            Register(MD(GetMethodInfo(name),ToPtr(action)));
         }
         public void RegisterMethod5(string name,delegate*<Variable,Variable,Variable,Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name),ToPtr(action)));
+            Register(MD(GetMethodInfo(name),ToPtr(action)));
         }
        
         
         public void RegisterMethod0(string name,Type[] types,delegate*<void>  action) {
-            Register(new MethodData(GetMethodInfo(name,types),action));
+            Register(MD(GetMethodInfo(name,types),action));
         }
         public void RegisterMethod1(string name,Type[] types,delegate*<Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name,types),ToPtr(action)));
+            Register(MD(GetMethodInfo(name,types),ToPtr(action)));
         }
         public void RegisterMethod2(string name,Type[] type,delegate*<Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name,type),ToPtr(action)));
+            Register(MD(GetMethodInfo(name,type),ToPtr(action)));
         }
         
         public void RegisterMethod3(string name,Type[] type,delegate*<Variable,Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name,type),ToPtr(action)));
+            Register(MD(GetMethodInfo(name,type),ToPtr(action)));
         }
         public void RegisterMethod4(string name,Type[] type,delegate*<Variable,Variable,Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name,type),ToPtr(action)));
+            Register(MD(GetMethodInfo(name,type),ToPtr(action)));
         }
         public void RegisterMethod5(string name,Type[] type,delegate*<Variable,Variable,Variable,Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name,type),ToPtr(action)));
+            Register(MD(GetMethodInfo(name,type),ToPtr(action)));
         }
         public void RegisterMethod6(string name,Type[] type,delegate*<Variable,Variable,Variable,Variable,Variable,Variable,void> action) {
-            Register(new MethodData(GetMethodInfo(name,type),ToPtr(action)));
+            Register(MD(GetMethodInfo(name,type),ToPtr(action)));
         }
         
         public void RegisterMethod(MethodInfo methodInfo) {
