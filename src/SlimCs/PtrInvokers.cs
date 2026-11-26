@@ -13,10 +13,12 @@ namespace SlimCs
     /// </summary>
     internal abstract unsafe class PtrInvoker : Invoker
     {
-        protected readonly IntPtr Fn, Mi;
+        // void*, not IntPtr: IntPtr -> function pointer goes through IntPtr.op_Explicit (a cross-TU call on IL2CPP)
+        protected readonly void* Fn;
+        protected readonly IntPtr Mi;
         protected readonly Type? Class; // PN (class ctor) only
 
-        protected PtrInvoker(IntPtr fn, IntPtr mi, Type? cls) { Fn = fn; Mi = mi; Class = cls; }
+        protected PtrInvoker(IntPtr fn, IntPtr mi, Type? cls) { Fn = (void*)fn; Mi = mi; Class = cls; }
     }
 
     internal static class P
