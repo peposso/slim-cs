@@ -75,6 +75,8 @@ add('ToStrChar', 2, f'refs[ip[1]] = ((char){r("int",2)}).ToString();')
 # element access by storage width; the array is reinterpreted (Unsafe.As) so one op serves int[]/float[]/enum[]...
 U = 'System.Runtime.CompilerServices.Unsafe'
 add('LdAddr', 2, '*(long*)(s + ip[1]) = (long)(s + ip[2]);')
+# lambdas: refs[ip[3]] caches the delegate (one per frame); pool[ip[2]] is the LambdaInfo
+add('MkLambda', 3, 'refs[ip[1]] = refs[ip[3]] ?? (refs[ip[3]] = ((LambdaInfo)pool[ip[2]]!).Create(code, s, refs, pool));')
 add('NewArr', 3, 'refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3]));')
 add('ArrLen', 2, f'*(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length;')
 def chk(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)*(int*)(s + ip[{a + 1}]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); '
@@ -106,9 +108,9 @@ namespace SlimCs
     {
         [Il2CppSetOption(Option.NullChecks, false)]
         [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
-        public static void Exec(int* code, byte* s, object?[] refs, object?[] pool)
+        public static void Exec(int* code, byte* s, object?[] refs, object?[] pool, int entry = 0)
         {
-            int* ip = code;
+            int* ip = code + entry;
             while (true)
             {
                 switch (*ip)

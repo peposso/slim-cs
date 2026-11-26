@@ -108,6 +108,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 1 次元配列: `T[]` 型、`new T[n]` / `new T[] { ... }`、`a[i]`（代入・複合代入・`++`）、`a.Length`
 - インデクサ（`list[i]`、`s[i]` など。get/set）
 - `foreach`: 配列・string・`Count`/`Length` + int インデクサを持つ型（`List<T>` 等）を添字ループに展開
+- ラムダ（`x => e` / `(a, b) => { ... }` / `(int x) => e`）を C# のデリゲート型引数に渡す（`list.Sort((a, b) => b - a)` 等）。外側の変数は参照キャプチャ。デリゲート値の呼び出し `f(x)`
 - C# メソッド呼び出しの `ref` / `out` / `in` 引数、`out var x` / `out T x`（変数・配列要素・構造体変数のフィールド。`in` は値渡しも可）
 
 ### 次に対応
@@ -117,7 +118,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 参照を含む構造体
 
 ### 後回し
-- ラムダ式（C# へのデリゲート渡し）
+- ラムダの自然型（`var f = x => ...`）・ジェネリック型名（`Func<int, int>`）
 - `async/await`・コルーチン（中断と再開）
 - 文字列補間、`switch` 文 / 式、`out var`、タプル
 
@@ -155,6 +156,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
   - IL2CPP Vector3 演算 100k 回: Native 0.29 / **生成 0.78** / **メソッドポインタ 1.66** / delegate+ヒント 2.4 / YukataScript 3.3 / delegate（ヒントなし）15.6 ms。`new Vector3` ループ: Native 0.29 / 生成 0.56 / メソッドポインタ 1.12 ms。
   - メソッドポインタ Invoker の **ABI 形状共有**（構造体 → `SlimCs.Abi.F3` / `B8` 等、整数・参照 → long）。ヒントなし DLC 風 3-float 構造体で 1.74ms（ヒント付き Vector3 と同等）。未ヒントの形状は作成時の試し呼びで検出してフォールバック（以前は実行時例外）。よく使う形状 1921 個を同梱（引数 4 個まで、+0.55MB）。範囲外は `SlimBindings.MissingAotHint` で修正用のヒント行を報告。
   - ref / out / in 引数: 生成ラッパーは型付きローカル経由で書き戻し、メソッドポインタは値型のフレームアドレス（`LdAddr`）を直接渡す、リフレクションは引数配列から書き戻し。参照型の ref/out はメソッドポインタ対象外（GC が見えないメモリにオブジェクトポインタが書かれるため）。IL2CPP で約 4.3ns/呼び出し。
+  - ラムダ: 本体は同じコード列にインライン（Jmp で飛び越し）、同じフレームで実行（キャプチャはスロット直参照）。各ラムダ専用のフレーム領域を 2 パス目で外側より上に配置。デリゲートはフレームにキャッシュ（2 回目以降割り当てゼロ）。IL2CPP で C#→ラムダ 約 4ns/呼び出し（同梱ヒント、なしだと 28ns）。
   - 配列（`LdElem*/StElem*/NewArr/ArrLen`、明示的 null/範囲チェック）、インデクサ、foreach（添字ループ展開）。CoreCLR で約 0.8ns/命令。
   - 未着手: ARM64 実機での ABI 形状共有の検証、AotHint の自動生成、拡張メソッド、ジェネリックメソッド。
 - [x] **M5 の基盤**: Unity 6000.3 プロジェクト（SlimCs.dll / SlimCs.Generator.dll を Plugins に配置）、RuntimeUnitTestToolkit / Performance Testing の 2 系統。

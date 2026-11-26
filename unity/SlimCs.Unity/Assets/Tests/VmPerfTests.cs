@@ -204,6 +204,14 @@ namespace SlimCs.PerfTests
             ["Dlc.Native"] = () => () => _sinkD = NativeDlc(VecN),
             ["Dlc.SlimCsPtr"] = () => WithDlc(true),
             ["Dlc.SlimCsPtrNoShare"] = () => WithDlc(false),
+            ["Lambda.Native"] = () => { var l = Ints(N); return () => { int s = 0; l.ForEach(x => s += x & 7); _sinkI = s; }; },
+            ["Lambda.SlimCs"] = () =>
+            {
+                var l = Ints(N);
+                var f = SlimScript.Compile<List<int>, int>("l", "int s = 0; l.ForEach(x => s += x & 7); s");
+                Assert.AreEqual(NativeLoop(N), f(l));
+                return () => _sinkI = f(l);
+            },
             ["Ref.Native"] = () => () => _sinkD = NativeRef(VecN),
             ["Ref.SlimCsPtr"] = () => WithPtrF(RefSrc, NativeRef(VecN)),
             ["Dlc4.Native"] = () => () => _sinkD = NativeDlc4(VecN),
@@ -229,6 +237,8 @@ namespace SlimCs.PerfTests
                 return () => { float s = 0; for (int i = 0; i < 1_000_000; i++) s += f(i); _sinkD = s; };
             },
         };
+
+        static List<int> Ints(int n) { var l = new List<int>(n); for (int i = 0; i < n; i++) l.Add(i); return l; }
 
         static int NativeLoop(int n)
         {

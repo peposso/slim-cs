@@ -234,6 +234,7 @@ namespace SlimCs
 
         Expr Assignment()
         {
+            if (IsLambdaStart()) return Lambda();
             var left = Conditional();
             if (Cur.Kind == Tk.Punct && AssignOps.Contains(Cur.Text))
             {
@@ -243,6 +244,56 @@ namespace SlimCs
                 return new AssignExpr { Pos = op.Pos, Op = op.Text, Target = left, Value = value };
             }
             return left;
+        }
+
+        bool IsPunct(int k, string t) => Peek(k).Kind == Tk.Punct && Peek(k).Text == t;
+
+        /// <summary>`x =>` or `( ... ) =>` where the parentheses hold nothing, names, or typed names.</summary>
+        bool IsLambdaStart()
+        {
+            if (Cur.Kind == Tk.Ident && IsPunct(1, "=>")) return true;
+            if (!Is("(")) return false;
+            int k = 1, depth = 1;
+            while (depth > 0)
+            {
+                var t = Peek(k);
+                if (t.Kind == Tk.Eof) return false;
+                if (t.Kind == Tk.Punct)
+                {
+                    if (t.Text == "(") depth++;
+                    else if (t.Text == ")") depth--;
+                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]") return false;
+                }
+                else if (t.Kind != Tk.Ident && !(t.Kind == Tk.Keyword && TypeKeyword(t.Text) != null)) return false;
+                k++;
+            }
+            return IsPunct(k, "=>");
+        }
+
+        Expr Lambda()
+        {
+            var lam = new LambdaExpr { Pos = Cur.Pos };
+            if (Cur.Kind == Tk.Ident) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); }
+            else
+            {
+                Expect("(");
+                if (!Is(")"))
+                    do
+                    {
+                        if (Cur.Kind == Tk.Ident && (IsPunct(1, ",") || IsPunct(1, ")"))) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); continue; }
+                        Type? kt = null; string? tn = null;
+                        if (Cur.Kind == Tk.Keyword) kt = ArraySuffix(TypeKeyword(Next().Text)!);
+                        else tn = QualifiedName() + ArraySuffixName();
+                        var id = Next();
+                        if (id.Kind != Tk.Ident) throw new SlimCsException("expected a parameter name", id.Pos);
+                        lam.Params.Add((id.Text, tn, kt, id.Pos));
+                    } while (Accept(","));
+                Expect(")");
+            }
+            Expect("=>");
+            if (Is("{")) lam.Block = Statement();
+            else lam.Body = Expression();
+            return lam;
         }
 
         Expr Conditional()

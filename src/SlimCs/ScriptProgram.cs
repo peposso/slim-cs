@@ -9,12 +9,15 @@ namespace SlimCs
     {
         public readonly byte* S;
         public readonly object?[] Refs;
-        public Frame(int vals, int refs, long[] constInit)
+        readonly ScriptProgram _owner; // a frame (via its last refs slot) keeps its program's code alive for lambdas
+        public Frame(ScriptProgram owner, int vals, int refs, long[] constInit)
         {
+            _owner = owner;
             S = (byte*)Marshal.AllocHGlobal(vals); // vals: frame size in bytes
             new Span<byte>(S, vals).Clear();
             constInit.AsSpan().CopyTo(new Span<long>(S, constInit.Length));
-            Refs = new object?[refs];
+            Refs = new object?[refs + 1];
+            Refs[refs] = this; // lambda delegates hold Refs: this keeps S (and the program) alive as long as they live
         }
         ~Frame() => Marshal.FreeHGlobal((IntPtr)S);
     }
@@ -67,8 +70,8 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.NoInlining)]
         Frame RentSlow()
         {
-            if (_frame == null) { _frame = new Frame(_valCount, _refCount, _constInit); _busy = true; return _frame; }
-            return new Frame(_valCount, _refCount, _constInit);
+            if (_frame == null) { _frame = new Frame(this, _valCount, _refCount, _constInit); _busy = true; return _frame; }
+            return new Frame(this, _valCount, _refCount, _constInit);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

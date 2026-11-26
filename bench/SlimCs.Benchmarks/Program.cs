@@ -26,6 +26,9 @@ static class Quick
         var arr = new int[1000];
         var arrS = SlimScript.Compile<int[], int>("a", "int s = 0; for (int k = 0; k < 1000; k++) { for (int i = 0; i < a.Length; i++) a[i] = a[i] + i; foreach (var x in a) s += x & 7; } s");
         Row("Array", () => NativeArr(arr), () => arrS(arr));
+        var list = new System.Collections.Generic.List<int>(); for (int i = 0; i < n; i++) list.Add(i);
+        var lamS = SlimScript.Compile<System.Collections.Generic.List<int>, int>("l", "int s = 0; l.ForEach(x => s += x & 7); s");
+        Row("Lambda", () => { int s = 0; list.ForEach(x => s += x & 7); return s; }, () => lamS(list));
         SlimCs.Generated.SlimCsBindings.Register();
         var vec = SlimScript.Compile<System.Numerics.Vector3, int, System.Numerics.Vector3>("v", "n",
             "var p = Vector3.Zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; } p");

@@ -8,9 +8,9 @@ namespace SlimCs
     {
         [Il2CppSetOption(Option.NullChecks, false)]
         [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
-        public static void Exec(int* code, byte* s, object?[] refs, object?[] pool)
+        public static void Exec(int* code, byte* s, object?[] refs, object?[] pool, int entry = 0)
         {
-            int* ip = code;
+            int* ip = code + entry;
             while (true)
             {
                 switch (*ip)
@@ -149,6 +149,7 @@ namespace SlimCs
                     case Op.ToStrBool: refs[ip[1]] = VmHelpers.BoolToString(*(int*)(s + ip[2])); ip += 3; continue;
                     case Op.ToStrChar: refs[ip[1]] = ((char)*(int*)(s + ip[2])).ToString(); ip += 3; continue;
                     case Op.LdAddr: *(long*)(s + ip[1]) = (long)(s + ip[2]); ip += 3; continue;
+                    case Op.MkLambda: refs[ip[1]] = refs[ip[3]] ?? (refs[ip[3]] = ((LambdaInfo)pool[ip[2]]!).Create(code, s, refs, pool)); ip += 4; continue;
                     case Op.NewArr: refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3])); ip += 4; continue;
                     case Op.ArrLen: *(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length; ip += 3; continue;
                     case Op.LdElem4: { var a = System.Runtime.CompilerServices.Unsafe.As<int[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); *(int*)(s + ip[1]) = a[i]; } ip += 4; continue;

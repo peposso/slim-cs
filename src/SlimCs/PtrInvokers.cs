@@ -168,6 +168,7 @@ namespace SlimCs
             var dt = m.DeclaringType;
             if (dt == null || m.IsGenericMethodDefinition || m.ContainsGenericParameters || dt.ContainsGenericParameters) return null;
             if (dt.IsInterface || m.IsAbstract) return null;
+            if (typeof(Delegate).IsAssignableFrom(dt)) return null; // Invoke is runtime-implemented
             // a direct call would bypass virtual dispatch
             if (m is MethodInfo vm && vm.IsVirtual && !vm.IsFinal && !dt.IsSealed && !dt.IsValueType) return null;
             bool isCtor = m is ConstructorInfo;

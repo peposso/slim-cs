@@ -35,6 +35,13 @@ namespace SlimCs
         public string? DeclTypeName; public Type? DeclType; public bool DeclVar;
         public bool Finalized;
     }
+    /// <summary>`x => e`, `(a, b) => { ... }`, `(int x) => e`. Typed by the delegate parameter it is passed to.</summary>
+    internal sealed class LambdaExpr : Expr
+    {
+        public List<(string Name, string? TypeName, Type? Type, int Pos)> Params = new List<(string, string?, Type?, int)>();
+        public Expr? Body; public Stmt? Block;
+        public Type? DelegateType;
+    }
     internal sealed class CastExpr : Expr { public Type To = null!; public Expr Operand = null!; }
 
     internal abstract class Stmt { public int Pos; }

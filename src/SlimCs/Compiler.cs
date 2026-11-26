@@ -16,7 +16,7 @@ namespace SlimCs
         readonly List<object?> _pool = new List<object?>();
         readonly Dictionary<string, Local> _locals = new Dictionary<string, Local>();
         readonly List<string> _scopeNames = new List<string>();
-        readonly List<(Label Break, Label Continue)> _loops = new List<(Label, Label)>();
+        List<(Label Break, Label Continue)> _loops = new List<(Label, Label)>();
 
         // slot 0 of each array is the result slot
         // value slots are byte offsets into the frame (8-byte aligned); ref slots are indices into refs[]
@@ -25,9 +25,18 @@ namespace SlimCs
         int _maxVal = 8, _maxRef = 1;
 
         Type? _result;      // result type, null = infer (Run)
-        readonly bool _void;
+        bool _void;
         bool _sawVoidReturn;
-        readonly Label _end = new Label();
+        Label _end = new Label();
+        int _resVal, _resRef; // where `return` writes (0 for the script; a lambda has its own slots)
+
+        // lambdas get frame regions above everything the script itself uses (pass 1 measures that: _outerMax*)
+        int _lamDepth;
+        int _outerMaxVal, _outerMaxRef;
+        int _lamVal = -1, _lamRef = -1; // next free lambda region at the current level (pass 2)
+        // own size of each lambda (pre-order), measured in pass 1 so pass 2 can place nested lambdas after their parent's own slots
+        List<(int Val, int Ref)> _lamSizes = new List<(int, int)>();
+        List<(int Val, int Ref)>? _lamSizesIn;
 
         sealed class Label
         {
@@ -49,16 +58,19 @@ namespace SlimCs
             _final = consts != null;
             _consts = consts ?? new Dictionary<long, int>();
             _resBytes = result != null ? Math.Max(8, SlotBytes(result)) : isVoid ? 8 : 64;
-            _localVal = _val = _maxVal = _resBytes + (_final ? 8 * _consts.Count : 0);
+            _localVal = _val = _maxVal = _outerMaxVal = _resBytes + (_final ? 8 * _consts.Count : 0);
+            _outerMaxRef = 1;
         }
 
         public static ScriptProgram Compile(string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
         {
             var stmts = Parser.Parse(source);
             // pass 1 discovers the constants, pass 2 emits with the constant slots reserved
-            var consts = Compile(stmts, source, paramNames, paramTypes, result, isVoid, null)._consts;
+            var c1 = Compile(stmts, source, paramNames, paramTypes, result, isVoid, null, -1, -1);
+            var consts = c1._consts;
             stmts = Parser.Parse(source); // the binder annotates the AST, so start fresh
-            var c = Compile(stmts, source, paramNames, paramTypes, result, isVoid, consts);
+            // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
+            var c = Compile(stmts, source, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, c1._lamSizes);
             var constInit = new long[c._resBytes / 8 + consts.Count];
             foreach (var kv in consts) constInit[kv.Value / 8] = kv.Key;
             var resType = isVoid ? typeof(void) : c._result ?? typeof(void);
@@ -67,9 +79,11 @@ namespace SlimCs
 
         int[] _paramSlots = Array.Empty<int>();
 
-        static Compiler Compile(List<Stmt> stmts, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts)
+        static Compiler Compile(List<Stmt> stmts, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, List<(int Val, int Ref)>? lamSizes = null)
         {
             var c = new Compiler(result, isVoid, consts);
+            c._lamVal = lamVal; c._lamRef = lamRef;
+            if (lamSizes != null) c._lamSizesIn = lamSizes;
             // types the host passes in are nameable without a `using`
             foreach (var t in paramTypes) if (t.Namespace != null && !c._usings.Contains(t.Namespace)) c._usings.Add(t.Namespace);
             if (result?.Namespace != null && !c._usings.Contains(result.Namespace)) c._usings.Add(result.Namespace);
@@ -244,8 +258,8 @@ namespace SlimCs
 
         int Temp(Type t)
         {
-            if (IsRef(t)) { int r = _ref++; if (_ref > _maxRef) _maxRef = _ref; return r; }
-            int v = _val; _val += SlotBytes(t); if (_val > _maxVal) _maxVal = _val; return v;
+            if (IsRef(t)) { int r = _ref++; if (_ref > _maxRef) _maxRef = _ref; if (_ref > _outerMaxRef) _outerMaxRef = _ref; return r; }
+            int v = _val; _val += SlotBytes(t); if (_val > _maxVal) _maxVal = _val; if (_val > _outerMaxVal) _outerMaxVal = _val; return v;
         }
 
         Local Declare(string name, Type t, int pos)
@@ -255,6 +269,7 @@ namespace SlimCs
             if (IsRef(t)) { l.Slot = _localRef++; if (_localRef > _maxRef) _maxRef = _localRef; }
             else { l.Slot = _localVal; l.Size = SlotBytes(t); _localVal += l.Size; if (_localVal > _maxVal) _maxVal = _localVal; }
             _val = Math.Max(_val, _localVal); _ref = Math.Max(_ref, _localRef);
+            _outerMaxVal = Math.Max(_outerMaxVal, _localVal); _outerMaxRef = Math.Max(_outerMaxRef, _localRef);
             _locals.Add(name, l);
             _scopeNames.Add(name);
             return l;
@@ -364,6 +379,8 @@ namespace SlimCs
                     return BindNew(ne);
                 case IndexExpr ix:
                     return BindIndex(ix);
+                case LambdaExpr lam:
+                    return lam.Type = lam.DelegateType ?? throw new SlimCsException("a lambda can only be passed to a delegate-typed parameter", lam.Pos);
                 case RefArgExpr ra:
                     if (ra.Operand == null) throw new SlimCsException("'out' variable declaration is only allowed as a method argument", ra.Pos);
                     return ra.Type = Bind(ra.Operand);
@@ -561,6 +578,9 @@ namespace SlimCs
                     return;
                 case NewArrayExpr na:
                     IntoNewArray(na, dst);
+                    return;
+                case LambdaExpr lam:
+                    IntoLambda(lam, dst);
                     return;
                 case UnaryExpr u:
                     Unary(u, dst);
@@ -977,7 +997,7 @@ namespace SlimCs
             if (_result == null && SlotBytes(t) > _resBytes) throw new SlimCsException($"result struct '{t.Name}' is too large for Run()", e.Pos);
             if (_result == null) _result = t;
             if (!ImplicitlyConvertible(t, _result)) throw new SlimCsException($"cannot convert {Name(t)} to {Name(_result)}", e.Pos);
-            IntoAs(e, 0, _result);
+            IntoAs(e, IsRef(_result) ? _resRef : _resVal, _result);
         }
 
         int PushScope() => _scopeNames.Count;

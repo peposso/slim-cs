@@ -56,6 +56,7 @@ namespace SlimCs
         {
             if (m.IsGenericMethodDefinition || m.ContainsGenericParameters || m.DeclaringType == null) return null;
             var ps = m.GetParameters();
+            if (typeof(Delegate).IsAssignableFrom(m.DeclaringType)) return null;
             foreach (var p in ps) if (p.ParameterType.IsByRef || p.ParameterType.IsPointer) return null;
             if (m.ReturnType.IsByRef || m.ReturnType.IsPointer) return null;
             bool ret = m.ReturnType != typeof(void);

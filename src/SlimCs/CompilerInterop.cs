@@ -203,6 +203,7 @@ namespace SlimCs
                 return Bind(ra.Operand) == et ? 3 : -1;
             }
             if (arg is RefArgExpr) return -1;
+            if (arg is LambdaExpr lam) return LambdaFits(lam, param) ? 2 : -1;
             return ArgScore(arg, param);
         }
 
@@ -239,7 +240,19 @@ namespace SlimCs
         Type BindCall(CallExpr c)
         {
             if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup)
-                throw new SlimCsException("only methods can be called", c.Pos);
+            {
+                // invoking a delegate value: d(args) == d.Invoke(args)
+                var dt = Bind(c.Callee);
+                if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
+                    throw new SlimCsException("only methods and delegates can be called", c.Pos);
+                var inv = dt.GetMethod("Invoke")!;
+                if (PickOverload(new[] { inv }, c.Args) == null) throw new SlimCsException("the arguments do not match the delegate", c.Pos);
+                if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"return type '{inv.ReturnType}' is not supported", c.Pos);
+                FinalizeRefArgs(inv, c.Args);
+                c.Method = inv;
+                c.Receiver = c.Callee;
+                return c.Type = inv.ReturnType;
+            }
             var g = callee.M!;
             var flags = BindingFlags.Public | (g.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
             var method = PickOverload(g.DeclaringType!.GetMethods(flags).Where(x => x.Name == callee.Name), c.Args)
@@ -268,6 +281,7 @@ namespace SlimCs
             var ps = m.GetParameters();
             for (int i = 0; i < args.Count; i++)
             {
+                if (args[i] is LambdaExpr lam) { lam.DelegateType = ps[i].ParameterType; continue; }
                 if (!(args[i] is RefArgExpr ra) || ra.Finalized) continue;
                 ra.Finalized = true;
                 var et = ps[i].ParameterType.GetElementType()!;
