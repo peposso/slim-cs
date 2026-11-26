@@ -31,6 +31,9 @@
 - 構造体コピー/ゼロ埋めは **正確なサイズ**（`Vector3` = 12 バイト）。8 バイト切り上げで書くと構造体内構造体（`Bounds.center` など）の隣を壊す。
 - bool(1B)/char(2B) の構造体フィールドは直接オペランドにせず `LdU8/StU8/LdU16/StU16` 経由。
 - .NET: `Vector3` 演算ループ（生成ラッパー経由）はネイティブ比 12.5x。
+- IL2CPP `Vector3` ループ 100k 回: Native 0.30ms / **生成ラッパー 0.77ms (2.6x)** / YukataScript 3.3ms / **reflection+CreateDelegate 16.4ms (55x)**。
+  - CreateDelegate 方式は `MakeGenericType` した Invoker が IL2CPP では fully-shared generic で動き、`Unsafe.Read<T>`/`W<T>`・delegate 呼び出しが rgctx 参照 + 実行時サイズ memcpy になるため遅い（.NET では生成比 1.75x 程度）。
+  - コンストラクタは CreateDelegate できないのでリフレクションに落ちる。
 
 ## C# → スクリプト呼び出し（Delegate）
 

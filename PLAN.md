@@ -129,6 +129,8 @@ SlimCs は **連続フレーム** にする。
   - 追加: PuerTS(QuickJS, IL2CPP backend) Loop 50 / Fib 61 / Float 67 / Call 69。Call のみ: DynamicExpresso 293、Expression(interpret) 242。
   - Call 高速化: フレームをプログラムごとに固定（Interlocked 廃止、再入時のみ新フレーム）、コード/フレームをアンマネージドメモリへ、VM から文字列リテラル排除。**マルチスレッド同時呼び出しは非サポート**。
   - 未対応: HybridCLR, Okojo(.NET 10 専用)。
+- [~] M4: C# 相互運用。構造体インライン配置（バイトオフセット、フィールドは直接オペランド）、メンバー/呼び出し/new/演算子/using/enum、
+  3 方式: Source Generator ラッパー（`CallW`）/ reflection+CreateDelegate（`CallD`）/ リフレクション（`CallR`）。IL2CPP Vector3: 生成 2.6x、Delegate 55x、YS 11x（対ネイティブ）。
 - [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
 - [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
 - [x] M2: ベンチ基盤とディスパッチ方式の確定。
