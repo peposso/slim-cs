@@ -14,6 +14,7 @@ namespace SlimCs.PerfTests
         public static DlcVec zero => default;
         public static DlcVec operator +(DlcVec a, DlcVec b) => new DlcVec(a.x + b.x, a.y + b.y, a.z + b.z);
         public static DlcVec operator *(DlcVec a, float k) => new DlcVec(a.x * k, a.y * k, a.z * k);
+        public static float Mix(float a, float b, float t, int sign) => sign * (a + (b - a) * t);
     }
 
     /// <summary>Same workloads as bench/SlimCs.Benchmarks. Each pair: X.Native (baseline) vs X.SlimCs.</summary>
@@ -77,6 +78,32 @@ namespace SlimCs.PerfTests
                 return () => _sinkD = f(VecN);
             }
             finally { SlimBindings.UseIl2CppMethodPointers = false; SlimBindings.ShareInvokerShapes = true; }
+#else
+            Assert.Ignore("IL2CPP only");
+            return null;
+#endif
+        }
+
+        const string Dlc4Src = "using SlimCs.PerfTests; float s = 0; for (int i = 0; i < n; i++) { s += DlcVec.Mix(1, 2, 0.5f, 1); } s";
+
+        static float NativeDlc4(int n)
+        {
+            float s = 0;
+            for (int i = 0; i < n; i++) { s += DlcVec.Mix(1, 2, 0.5f, 1); }
+            return s;
+        }
+
+        static Action WithDlc4()
+        {
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+            SlimBindings.UseIl2CppMethodPointers = true;
+            try
+            {
+                var f = SlimScript.Compile<int, float>("n", Dlc4Src);
+                Assert.AreEqual(NativeDlc4(VecN), f(VecN));
+                return () => _sinkD = f(VecN);
+            }
+            finally { SlimBindings.UseIl2CppMethodPointers = false; }
 #else
             Assert.Ignore("IL2CPP only");
             return null;
@@ -147,6 +174,8 @@ namespace SlimCs.PerfTests
             ["Dlc.Native"] = () => () => _sinkD = NativeDlc(VecN),
             ["Dlc.SlimCsPtr"] = () => WithDlc(true),
             ["Dlc.SlimCsPtrNoShare"] = () => WithDlc(false),
+            ["Dlc4.Native"] = () => () => _sinkD = NativeDlc4(VecN),
+            ["Dlc4.SlimCsPtr"] = () => WithDlc4(),
             ["Ctor.Native"] = () => () => _sinkV = NativeCtor(CtorN),
             ["Ctor.SlimCs"] = () => Vec(CtorSrc, CtorN, NativeCtor(CtorN)),
             ["Ctor.SlimCsPtr"] = () => WithPtr(CtorSrc, CtorN),

@@ -91,3 +91,7 @@
   - Nop は第 1 引数を返す必要がある: MSVC x64 / SysV は構造体戻り値（sret）のアドレスを RAX で返す規約で、呼び出し側がそれを読む。`void Nop()` にしたら落ちた。
 - IL2CPP Win x64 100k ループ: DLC 風 3-float 構造体（専用ヒントなし）共有あり **1.74ms**（ヒント付き Vector3 1.73ms と同等）／共有なし 17.9ms（フォールバック、以前は例外）。
 - 未検証: ARM64 実機（HFA 判定、試し呼び）。
+- **同梱ヒント**（`tools/gen_builtin_hints.py` → `BuiltinHints.g.cs`、1921 個）: 引数 0〜2 個 = {long, float, double, F2, F3, F4}、3 個 = {long, float, F3}、4 個 = {long, float}。戻り値は void / byte / int / long / float / double / F2〜F4（引数 3〜4 個はやや絞る）。PS / PV / PC / PN（class ctor）全種。
+  - `PtrInvokers.Probe` から到達不能な分岐で参照して linker に残す。
+  - コスト: GameAssembly.dll 33.87 → 34.42MB（**+0.55MB, +1.6%**）。
+  - 効果: Unity 側の手書き形状ヒントを消しても Vector3 / DLC 風構造体は 1.70ms のまま。4 引数 `Mix(float, float, float, int)` は 100k 回 0.395ms（約 4ns/呼び出し）。

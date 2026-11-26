@@ -36,6 +36,7 @@ namespace SlimCs
         // other extra arguments are harmless under the C ABIs (caller cleans up).
         [MethodImpl(MethodImplOptions.NoInlining)] static IntPtr Nop(IntPtr p) => p;
         static IntPtr _nopFn, _nopMi;
+        static readonly bool BuiltinHintsNever = false;
 
         /// <summary>
         /// An invoker instantiation IL2CPP did not pre-compile (no AotHint for its shape) runs as fully-shared generic
@@ -45,6 +46,7 @@ namespace SlimCs
         {
             if (_nopFn == IntPtr.Zero)
             {
+                if (BuiltinHintsNever) BuiltinHints.All(); // keeps the common shapes compiled into players
                 Nop(IntPtr.Zero);
                 _nopMi = typeof(PtrInvokers).GetMethod(nameof(Nop), BindingFlags.NonPublic | BindingFlags.Static)!.MethodHandle.Value;
                 _nopFn = *(IntPtr*)_nopMi;
