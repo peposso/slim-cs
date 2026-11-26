@@ -1,0 +1,304 @@
+using System;
+using System.Collections.Generic;
+
+namespace SlimCs
+{
+    internal sealed class Parser
+    {
+        readonly List<Token> _t;
+        int _p;
+
+        Parser(List<Token> tokens) { _t = tokens; }
+
+        public static List<Stmt> Parse(string src)
+        {
+            var p = new Parser(Lexer.Lex(src));
+            var list = new List<Stmt>();
+            while (p.Cur.Kind != Tk.Eof)
+            {
+                var s = p.Statement(topLevel: true);
+                list.Add(s);
+            }
+            return list;
+        }
+
+        Token Cur => _t[_p];
+        Token Peek(int k) => _t[Math.Min(_p + k, _t.Count - 1)];
+        Token Next() => _t[_p++];
+        bool Is(string text) => (Cur.Kind == Tk.Punct || Cur.Kind == Tk.Keyword) && Cur.Text == text;
+        bool Accept(string text) { if (Is(text)) { _p++; return true; } return false; }
+        Token Expect(string text)
+        {
+            if (!Is(text)) throw new SlimCsException($"expected '{text}' but got '{Cur.Text}'", Cur.Pos);
+            return Next();
+        }
+
+        internal static Type? TypeKeyword(string kw) => kw switch
+        {
+            "int" => typeof(int),
+            "long" => typeof(long),
+            "float" => typeof(float),
+            "double" => typeof(double),
+            "bool" => typeof(bool),
+            "char" => typeof(char),
+            "string" => typeof(string),
+            _ => null,
+        };
+
+        // ---- statements ----
+
+        Stmt Statement(bool topLevel = false)
+        {
+            var tok = Cur;
+            int pos = tok.Pos;
+            if (tok.Kind == Tk.Punct)
+            {
+                if (tok.Text == "{")
+                {
+                    Next();
+                    var b = new BlockStmt { Pos = pos };
+                    while (!Is("}"))
+                    {
+                        if (Cur.Kind == Tk.Eof) throw new SlimCsException("expected '}'", Cur.Pos);
+                        b.Body.Add(Statement());
+                    }
+                    Next();
+                    return b;
+                }
+                if (tok.Text == ";") { Next(); return new EmptyStmt { Pos = pos }; }
+            }
+            if (tok.Kind == Tk.Keyword)
+            {
+                switch (tok.Text)
+                {
+                    case "if":
+                    {
+                        Next(); Expect("(");
+                        var c = Expression(); Expect(")");
+                        var then = Statement();
+                        Stmt? els = Accept("else") ? Statement() : null;
+                        return new IfStmt { Pos = pos, Cond = c, Then = then, Else = els };
+                    }
+                    case "while":
+                    {
+                        Next(); Expect("(");
+                        var c = Expression(); Expect(")");
+                        return new WhileStmt { Pos = pos, Cond = c, Body = Statement() };
+                    }
+                    case "do":
+                    {
+                        Next();
+                        var body = Statement();
+                        Expect("while"); Expect("(");
+                        var c = Expression(); Expect(")"); Expect(";");
+                        return new WhileStmt { Pos = pos, Cond = c, Body = body, DoWhile = true };
+                    }
+                    case "for":
+                    {
+                        Next(); Expect("(");
+                        var f = new ForStmt { Pos = pos };
+                        if (!Is(";"))
+                        {
+                            if (IsDeclStart()) f.Init.Add(Declaration());
+                            else
+                                do f.Init.Add(new ExprStmt { Pos = Cur.Pos, E = Expression() }); while (Accept(","));
+                        }
+                        Expect(";");
+                        if (!Is(";")) f.Cond = Expression();
+                        Expect(";");
+                        if (!Is(")"))
+                            do f.Iter.Add(Expression()); while (Accept(","));
+                        Expect(")");
+                        f.Body = Statement();
+                        return f;
+                    }
+                    case "break": Next(); Expect(";"); return new BreakStmt { Pos = pos };
+                    case "continue": Next(); Expect(";"); return new ContinueStmt { Pos = pos };
+                    case "return":
+                    {
+                        Next();
+                        Expr? v = null;
+                        if (!Is(";") && !(topLevel && Cur.Kind == Tk.Eof)) v = Expression();
+                        EndStatement(topLevel);
+                        return new ReturnStmt { Pos = pos, Value = v };
+                    }
+                }
+            }
+            if (IsDeclStart())
+            {
+                var d = Declaration();
+                EndStatement(topLevel);
+                return d;
+            }
+            var e = Expression();
+            EndStatement(topLevel);
+            return new ExprStmt { Pos = pos, E = e };
+        }
+
+        // the final top-level statement may omit ';'
+        void EndStatement(bool topLevel)
+        {
+            if (topLevel && Cur.Kind == Tk.Eof) return;
+            Expect(";");
+        }
+
+        bool IsDeclStart()
+        {
+            if (Cur.Kind != Tk.Keyword) return false;
+            return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(1).Kind == Tk.Ident;
+        }
+
+        DeclStmt Declaration()
+        {
+            var kw = Next();
+            var d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : TypeKeyword(kw.Text) };
+            do
+            {
+                var name = Next();
+                if (name.Kind != Tk.Ident) throw new SlimCsException("expected identifier", name.Pos);
+                Expr? init = Accept("=") ? Expression() : null;
+                d.Vars.Add((name.Text, init, name.Pos));
+            } while (Accept(","));
+            return d;
+        }
+
+        // ---- expressions ----
+
+        Expr Expression() => Assignment();
+
+        static readonly HashSet<string> AssignOps = new HashSet<string> { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+
+        Expr Assignment()
+        {
+            var left = Conditional();
+            if (Cur.Kind == Tk.Punct && AssignOps.Contains(Cur.Text))
+            {
+                var op = Next();
+                if (!(left is NameExpr target)) throw new SlimCsException("left side of assignment must be a variable", op.Pos);
+                var value = Assignment();
+                return new AssignExpr { Pos = op.Pos, Op = op.Text, Target = target, Value = value };
+            }
+            return left;
+        }
+
+        Expr Conditional()
+        {
+            var c = Binary(0);
+            if (Is("?"))
+            {
+                int pos = Next().Pos;
+                var a = Assignment();
+                Expect(":");
+                var b = Assignment();
+                return new CondExpr { Pos = pos, Cond = c, Then = a, Else = b };
+            }
+            return c;
+        }
+
+        static int Prec(string op) => op switch
+        {
+            "||" => 1,
+            "&&" => 2,
+            "|" => 3,
+            "^" => 4,
+            "&" => 5,
+            "==" or "!=" => 6,
+            "<" or ">" or "<=" or ">=" => 7,
+            "<<" or ">>" => 8,
+            "+" or "-" => 9,
+            "*" or "/" or "%" => 10,
+            _ => -1,
+        };
+
+        Expr Binary(int minPrec)
+        {
+            var left = Unary();
+            while (Cur.Kind == Tk.Punct)
+            {
+                int p = Prec(Cur.Text);
+                if (p < 0 || p <= minPrec) break;
+                var op = Next();
+                var right = Binary(p);
+                left = new BinaryExpr { Pos = op.Pos, Op = op.Text, Left = left, Right = right };
+            }
+            return left;
+        }
+
+        Expr Unary()
+        {
+            var tok = Cur;
+            if (tok.Kind == Tk.Punct)
+            {
+                switch (tok.Text)
+                {
+                    case "-":
+                    {
+                        Next();
+                        var operand = Unary();
+                        // fold negative literals (also makes -2147483648 an int)
+                        if (operand is LitExpr lit)
+                        {
+                            switch (lit.Value)
+                            {
+                                case int i: lit.Value = -i; lit.Pos = tok.Pos; return lit;
+                                case long l when l == 2147483648L: lit.Value = int.MinValue; lit.Type = typeof(int); lit.Pos = tok.Pos; return lit;
+                                case long l: lit.Value = -l; lit.Pos = tok.Pos; return lit;
+                                case float f: lit.Value = -f; lit.Pos = tok.Pos; return lit;
+                                case double d: lit.Value = -d; lit.Pos = tok.Pos; return lit;
+                            }
+                        }
+                        return new UnaryExpr { Pos = tok.Pos, Op = "-", Operand = operand };
+                    }
+                    case "+":
+                    case "!":
+                    case "~":
+                    case "++":
+                    case "--":
+                        Next();
+                        return new UnaryExpr { Pos = tok.Pos, Op = tok.Text, Operand = Unary() };
+                    case "(":
+                        // cast: '(' type-keyword ')'
+                        if (Peek(1).Kind == Tk.Keyword && TypeKeyword(Peek(1).Text) is Type ct && Peek(2).Kind == Tk.Punct && Peek(2).Text == ")")
+                        {
+                            _p += 3;
+                            return new CastExpr { Pos = tok.Pos, To = ct, Operand = Unary() };
+                        }
+                        break;
+                }
+            }
+            return Postfix(Primary());
+        }
+
+        Expr Postfix(Expr e)
+        {
+            while (Cur.Kind == Tk.Punct && (Cur.Text == "++" || Cur.Text == "--"))
+            {
+                var op = Next();
+                e = new UnaryExpr { Pos = op.Pos, Op = op.Text, Operand = e, Postfix = true };
+            }
+            return e;
+        }
+
+        Expr Primary()
+        {
+            var tok = Next();
+            switch (tok.Kind)
+            {
+                case Tk.Literal:
+                    return new LitExpr { Pos = tok.Pos, Value = tok.Value, Type = tok.Value?.GetType() ?? typeof(NullType) };
+                case Tk.Ident:
+                    return new NameExpr { Pos = tok.Pos, Name = tok.Text };
+                case Tk.Punct when tok.Text == "(":
+                {
+                    var e = Expression();
+                    Expect(")");
+                    return e;
+                }
+            }
+            throw new SlimCsException($"unexpected '{tok.Text}'", tok.Pos);
+        }
+    }
+
+    /// <summary>Type of the <c>null</c> literal.</summary>
+    internal sealed class NullType { }
+}

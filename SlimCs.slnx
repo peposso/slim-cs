@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/SlimCs.Benchmarks/SlimCs.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/SlimCs.Repl/SlimCs.Repl.csproj" />
+    <Project Path="src/SlimCs/SlimCs.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SlimCs.Tests/SlimCs.Tests.csproj" />
+  </Folder>
+</Solution>

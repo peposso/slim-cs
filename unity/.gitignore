@@ -1,0 +1,17 @@
+# re-include what the root .gitignore drops (*.meta, **/Packages/*)
+!*.meta
+!SlimCs.Unity/Packages/*
+
+SlimCs.Unity/[Ll]ibrary/
+SlimCs.Unity/[Tt]emp/
+SlimCs.Unity/[Ll]ogs/
+SlimCs.Unity/[Uu]ser[Ss]ettings/
+SlimCs.Unity/bin/
+SlimCs.Unity/Assets/TempRuntimeUnitTestScene_*
+SlimCs.Unity/*.csproj
+SlimCs.Unity/*.sln*
+results/
+SlimCs.Unity/Assets/Plugins/SlimCs/
+SlimCs.Unity/Assets/Plugins/SlimCs.meta
+SlimCs.Unity/Assets/Resources/
+SlimCs.Unity/Assets/Resources.meta

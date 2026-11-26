@@ -1,0 +1,165 @@
+<#
+.SYNOPSIS
+  SlimCs performance tests on an IL2CPP player (StandaloneWindows64).
+
+.DESCRIPTION
+  rutt (default):
+    1. dotnet build SlimCs (Release) and copy the DLLs into Assets/Plugins/SlimCs.
+    2. Keep the previous player as bin/Perf/prev, build the new one into bin/Perf/cur
+       (scripts-only build when a player already exists; -Full forces a full build).
+    3. Extract Vm.Exec from the generated C++ to results/Vm_Exec.cpp.
+    4. Run prev and cur alternately (ABBA order) for -Rounds rounds, so machine-state drift hits both equally.
+       Per workload: median over rounds; prints cur vs prev and SlimCs vs Native.
+    5. Appends to results/history.csv.
+  utf: Unity Test Framework -runTests -testPlatform StandaloneWindows64 with Performance Testing (single run).
+
+.EXAMPLE
+  ./unity/run-perf.ps1                 # build + A/B 5 rounds
+  ./unity/run-perf.ps1 -SkipBuild      # re-measure the existing prev/cur
+  ./unity/run-perf.ps1 -Rounds 10 -Full
+#>
+param(
+    [ValidateSet('rutt', 'utf')] [string] $Mode = 'rutt',
+    [int] $Rounds = 5,
+    [string] $Filter = '',
+    [switch] $SkipBuild,
+    [switch] $Full
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$proj = Join-Path $PSScriptRoot 'SlimCs.Unity'
+$results = Join-Path $PSScriptRoot 'results'
+$players = Join-Path $proj 'bin/Perf'
+New-Item -ItemType Directory -Force $results | Out-Null
+
+function Get-EditorPath {
+    $ver = ((Get-Content (Join-Path $proj 'ProjectSettings/ProjectVersion.txt') | Select-String 'm_EditorVersion:') -split ':\s*')[1].Trim()
+    return "C:/Program Files/Unity/Hub/Editor/$ver/Editor/Unity.exe"
+}
+
+function Update-SlimCsDll {
+    dotnet build (Join-Path $root 'src/SlimCs') -c Release --nologo -v q | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
+    $out = Join-Path $root 'src/SlimCs/bin/Release/netstandard2.1'
+    $dst = Join-Path $proj 'Assets/Plugins/SlimCs'
+    New-Item -ItemType Directory -Force $dst | Out-Null
+    foreach ($f in 'SlimCs.dll', 'SlimCs.pdb', 'System.Runtime.CompilerServices.Unsafe.dll') {
+        Copy-Item (Join-Path $out $f) $dst -Force
+    }
+}
+
+function Export-VmCpp {
+    $cppDir = Get-ChildItem (Join-Path $proj 'Library/Bee/artifacts') -Recurse -Directory -Filter il2cppOutput -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $cppDir) { Write-Warning 'il2cppOutput not found'; return }
+    foreach ($file in Get-ChildItem $cppDir.FullName -Recurse -Filter *.cpp | Select-String -Pattern '\bVm_Exec_m[0-9A-F]+ \(' -List) {
+        $lines = Get-Content $file.Path
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '\bVm_Exec_m[0-9A-F]+ \(' -and $lines[$i] -notmatch ';\s*$' -and $lines[$i] -notmatch '^\s') {
+                $end = $i
+                while ($end -lt $lines.Count -and $lines[$end] -ne '}') { $end++ }
+                $lines[$i..$end] | Set-Content (Join-Path $results 'Vm_Exec.cpp')
+                Write-Host "C++: results/Vm_Exec.cpp ($($end - $i + 1) lines, from $($file.Filename))"
+                return
+            }
+        }
+    }
+    Write-Warning 'Vm_Exec not found in il2cppOutput'
+}
+
+function Invoke-Player([string] $dir, [string] $log) {
+    $p = Start-Process (Join-Path $dir 'test.exe') -ArgumentList '-batchmode', '-nographics', '-logFile', "`"$log`"" -PassThru -Wait
+    $r = @{}
+    foreach ($m in (Get-Content $log | Select-String '^\[PERF\] (\S+) median=([\d.]+)ms')) {
+        $r[$m.Matches[0].Groups[1].Value] = [double]$m.Matches[0].Groups[2].Value
+    }
+    if ($p.ExitCode -ne 0) {
+        Get-Content $log | Select-String '^\[NG\]' | ForEach-Object { Write-Warning $_.Line }
+        throw "player failed: $dir (log: $log)"
+    }
+    return $r
+}
+
+function Get-Median([double[]] $xs) {
+    $s = @($xs | Sort-Object)
+    return $s[[int][math]::Floor($s.Count / 2)]
+}
+
+if ($Mode -eq 'rutt') {
+    $cur = Join-Path $players 'cur'
+    $prev = Join-Path $players 'prev'
+    if (-not $SkipBuild) {
+        Update-SlimCsDll
+        $exists = Test-Path (Join-Path $cur 'test.exe')
+        $scriptsOnly = $exists -and -not $Full
+        if ($exists) {
+            if (Test-Path $prev) { Remove-Item -Recurse -Force $prev }
+            Copy-Item -Recurse $cur $prev
+        }
+        $extra = if ($scriptsOnly) { @('--args', '-scriptsOnly') } else { @() }
+        Write-Host ('build: ' + $(if ($scriptsOnly) { 'scripts only' } else { 'full' }))
+        unity build $proj --target StandaloneWindows64 --execute-method PerfBuild.BuildRutt -o (Join-Path $cur 'test.exe') @extra `
+            --allow-dirty-build --no-provenance --no-tail --log-file (Join-Path $results 'build.log') --non-interactive | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "build failed (see $results/build.log)" }
+        Export-VmCpp
+    }
+
+    $hasPrev = Test-Path (Join-Path $prev 'test.exe')
+    $samples = @{ cur = @{}; prev = @{} }
+    for ($round = 0; $round -lt $Rounds; $round++) {
+        # ABBA: alternate which player goes first
+        $order = if (-not $hasPrev) { @('cur') } elseif ($round % 2 -eq 0) { @('prev', 'cur') } else { @('cur', 'prev') }
+        foreach ($which in $order) {
+            $dir = if ($which -eq 'cur') { $cur } else { $prev }
+            $r = Invoke-Player $dir (Join-Path $results "player-$which.log")
+            foreach ($k in $r.Keys) {
+                if (-not $samples[$which].ContainsKey($k)) { $samples[$which][$k] = [System.Collections.Generic.List[double]]::new() }
+                $samples[$which][$k].Add($r[$k])
+            }
+        }
+        Write-Host "round $($round + 1)/$Rounds done"
+    }
+
+    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $commit = (git -C $root rev-parse --short HEAD 2>$null)
+    $history = Join-Path $results 'history.csv'
+    if (-not (Test-Path $history)) { 'time,commit,workload,cur_ms,prev_ms' | Set-Content $history }
+    $rows = foreach ($k in ($samples.cur.Keys | Sort-Object)) {
+        $c = Get-Median $samples.cur[$k]
+        $p = if ($hasPrev -and $samples.prev.ContainsKey($k)) { Get-Median $samples.prev[$k] } else { $null }
+        $native = $k -replace '\.SlimCs$', '.Native'
+        $vsNative = if ($k -like '*.SlimCs' -and $samples.cur.ContainsKey($native)) { '{0:F1}x' -f ($c / (Get-Median $samples.cur[$native])) } else { '' }
+        "$stamp,$commit,$k,$c,$p" | Add-Content $history
+        [pscustomobject]@{
+            Workload    = $k
+            'cur ms'    = '{0:F3}' -f $c
+            'prev ms'   = if ($p) { '{0:F3}' -f $p } else { '-' }
+            'cur/prev'  = if ($p) { '{0:+0.0;-0.0}%' -f (($c / $p - 1) * 100) } else { '-' }
+            'vs Native' = $vsNative
+        }
+    }
+    $rows | Format-Table -AutoSize | Out-Host
+    Write-Host "rounds=$Rounds  history: $history"
+    exit 0
+}
+
+# utf
+Update-SlimCsDll
+$unityExe = Get-EditorPath
+& $unityExe -batchmode -quit -projectPath $proj -executeMethod PerfBuild.ConfigureIl2Cpp -logFile (Join-Path $results 'configure.log') | Out-Null
+$argsList = @('-batchmode', '-projectPath', $proj, '-runTests', '-testPlatform', 'StandaloneWindows64',
+    '-testResults', (Join-Path $results 'tests.xml'), '-perfTestResults', (Join-Path $results 'perf.json'),
+    '-logFile', (Join-Path $results 'utf.log'), '-testCategory', '!Rutt')
+if ($Filter) { $argsList += @('-testFilter', $Filter) }
+$p = Start-Process $unityExe -ArgumentList $argsList -PassThru -Wait
+$json = Join-Path $results 'perf.json'
+if (Test-Path $json) {
+    $r = Get-Content $json -Raw | ConvertFrom-Json
+    $r.Results | ForEach-Object {
+        foreach ($g in $_.SampleGroups) {
+            '{0,-16} median={1,10:F3}ms min={2,10:F3}ms max={3,10:F3}ms' -f $g.Name, $g.Median, $g.Min, $g.Max
+        }
+    }
+}
+Write-Host "exit code: $($p.ExitCode)  (logs: $results)"
+exit $p.ExitCode

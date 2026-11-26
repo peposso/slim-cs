@@ -1,0 +1,95 @@
+using System;
+using System.Collections.Generic;
+using NUnit.Framework;
+using Unity.PerformanceTesting;
+
+namespace SlimCs.PerfTests
+{
+    /// <summary>Same workloads as bench/SlimCs.Benchmarks. Each pair: X.Native (baseline) vs X.SlimCs.</summary>
+    public static class Workloads
+    {
+        const int N = 1_000_000;
+        static int _sinkI;
+        static double _sinkD;
+
+        public static IEnumerable<string> Names => Map.Keys;
+
+        public static Action Get(string name) => Map[name]();
+
+        static readonly Dictionary<string, Func<Action>> Map = new Dictionary<string, Func<Action>>
+        {
+            ["Loop.Native"] = () => () => _sinkI = NativeLoop(N),
+            ["Loop.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, int>("n", "int sum = 0; for (int i = 0; i < n; i++) sum += i & 7; sum");
+                Assert.AreEqual(NativeLoop(N), f(N));
+                return () => _sinkI = f(N);
+            },
+            ["Fib.Native"] = () => () => _sinkI = NativeFib(N),
+            ["Fib.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, int>("n", "int a = 0, b = 1; for (int i = 0; i < n; i++) { int t = a + b; a = b; b = t; } a");
+                Assert.AreEqual(NativeFib(N), f(N));
+                return () => _sinkI = f(N);
+            },
+            ["Float.Native"] = () => () => _sinkD = NativeFloat(N),
+            ["Float.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, double>("n", "double s = 0; for (int i = 1; i <= n; i++) { double x = i; s += 1.0 / (x * x); } s");
+                Assert.AreEqual(NativeFloat(N), f(N), 1e-9);
+                return () => _sinkD = f(N);
+            },
+            // delegate call overhead: many short calls
+            ["Call.Native"] = () =>
+            {
+                Func<float, float> f = x => x * x + 1;
+                return () => { float s = 0; for (int i = 0; i < 100_000; i++) s += f(i); _sinkD = s; };
+            },
+            ["Call.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<float, float>("x", "x * x + 1");
+                return () => { float s = 0; for (int i = 0; i < 100_000; i++) s += f(i); _sinkD = s; };
+            },
+        };
+
+        static int NativeLoop(int n)
+        {
+            int sum = 0;
+            for (int i = 0; i < n; i++) sum += i & 7;
+            return sum;
+        }
+
+        static int NativeFib(int n)
+        {
+            int a = 0, b = 1;
+            for (int i = 0; i < n; i++) { int t = a + b; a = b; b = t; }
+            return a;
+        }
+
+        static double NativeFloat(int n)
+        {
+            double s = 0;
+            for (int i = 1; i <= n; i++) { double x = i; s += 1.0 / (x * x); }
+            return s;
+        }
+    }
+
+    /// <summary>Unity Test Framework + Performance Testing (results in perf JSON).</summary>
+    public class VmPerfTests
+    {
+        static IEnumerable<object[]> Cases() { foreach (var n in Workloads.Names) yield return new object[] { n }; }
+
+        [Test, Performance, TestCaseSource(nameof(Cases))]
+        public void Perf(string name) => Bench.Run(name, Workloads.Get(name));
+    }
+
+    /// <summary>RuntimeUnitTestToolkit skips [Performance] tests, so this fixture runs the same workloads with a Stopwatch.</summary>
+    [Category("Rutt")]
+    public class VmBenchRutt
+    {
+        static IEnumerable<object[]> Cases() { foreach (var n in Workloads.Names) yield return new object[] { n }; }
+
+        [Test, TestCaseSource(nameof(Cases))]
+        public void Bench_(string name) => Bench.Run(name, Workloads.Get(name));
+    }
+}
