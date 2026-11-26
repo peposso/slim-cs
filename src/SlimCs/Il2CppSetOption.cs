@@ -18,6 +18,11 @@ namespace SlimCs
     internal static class VmHelpers
     {
         public static string BoolToString(int v) => v != 0 ? "True" : "False";
+        // the VM runs without IL2CPP null/bounds checks: arrays are checked explicitly
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public static byte[] Arr(object? o) => o != null ? System.Runtime.CompilerServices.Unsafe.As<byte[]>(o) : throw new System.NullReferenceException();
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        public static void ThrowIndex(object? a) => throw (a == null ? new System.NullReferenceException() : (System.Exception)new System.IndexOutOfRangeException());
         public static void BadOpcode(int op) => throw new System.InvalidOperationException("bad opcode " + op);
     }
 }

@@ -112,6 +112,21 @@ namespace SlimCs
                         f.Body = Statement();
                         return f;
                     }
+                    case "foreach":
+                    {
+                        Next(); Expect("(");
+                        var fe = new ForeachStmt { Pos = pos };
+                        if (Cur.Kind == Tk.Keyword && Cur.Text == "var") Next();
+                        else if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); fe.DeclType = ArraySuffix(kt); }
+                        else fe.DeclTypeName = QualifiedName() + ArraySuffixName();
+                        var id = Next();
+                        if (id.Kind != Tk.Ident) throw new SlimCsException("expected identifier", id.Pos);
+                        fe.Name = id.Text;
+                        Expect("in");
+                        fe.Coll = Expression(); Expect(")");
+                        fe.Body = Statement();
+                        return fe;
+                    }
                     case "break": Next(); Expect(";"); return new BreakStmt { Pos = pos };
                     case "continue": Next(); Expect(";"); return new ContinueStmt { Pos = pos };
                     case "return":
@@ -152,14 +167,34 @@ namespace SlimCs
         bool IsDeclStart()
         {
             if (Cur.Kind == Tk.Keyword)
-                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(1).Kind == Tk.Ident;
+                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipBrackets(1)).Kind == Tk.Ident;
             if (Cur.Kind != Tk.Ident) return false;
-            // TypeName(.Ident)* Ident ( '=' | ';' | ',' )
+            // TypeName(.Ident)*([])* Ident ( '=' | ';' | ',' )
             int k = 0;
             while (Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "." && Peek(k + 2).Kind == Tk.Ident) k += 2;
+            k = SkipBrackets(k + 1) - 1;
             if (Peek(k + 1).Kind != Tk.Ident) return false;
             var after = Peek(k + 2);
             return after.Kind == Tk.Eof || (after.Kind == Tk.Punct && (after.Text == "=" || after.Text == ";" || after.Text == ","));
+        }
+
+        int SkipBrackets(int k)
+        {
+            while (Peek(k).Kind == Tk.Punct && Peek(k).Text == "[" && Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "]") k += 2;
+            return k;
+        }
+
+        Type ArraySuffix(Type t)
+        {
+            while (Is("[") && Peek(1).Kind == Tk.Punct && Peek(1).Text == "]") { _p += 2; t = t.MakeArrayType(); }
+            return t;
+        }
+
+        string ArraySuffixName()
+        {
+            var s = "";
+            while (Is("[") && Peek(1).Kind == Tk.Punct && Peek(1).Text == "]") { _p += 2; s += "[]"; }
+            return s;
         }
 
         string QualifiedName()
@@ -178,9 +213,9 @@ namespace SlimCs
             if (Cur.Kind == Tk.Keyword)
             {
                 var kw = Next();
-                d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : TypeKeyword(kw.Text) };
+                d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(TypeKeyword(kw.Text)!) };
             }
-            else d = new DeclStmt { Pos = pos, DeclTypeName = QualifiedName() };
+            else d = new DeclStmt { Pos = pos, DeclTypeName = QualifiedName() + ArraySuffixName() };
             do
             {
                 var name = Next();
@@ -203,7 +238,7 @@ namespace SlimCs
             if (Cur.Kind == Tk.Punct && AssignOps.Contains(Cur.Text))
             {
                 var op = Next();
-                if (!(left is NameExpr || left is MemberExpr)) throw new SlimCsException("left side of assignment must be a variable, field or property", op.Pos);
+                if (!(left is NameExpr || left is MemberExpr || left is IndexExpr)) throw new SlimCsException("left side of assignment must be a variable, field or property", op.Pos);
                 var value = Assignment();
                 return new AssignExpr { Pos = op.Pos, Op = op.Text, Target = left, Value = value };
             }
@@ -314,6 +349,13 @@ namespace SlimCs
                     if (name.Kind != Tk.Ident) throw new SlimCsException("expected a member name", name.Pos);
                     e = new MemberExpr { Pos = dot.Pos, Target = e, Name = name.Text };
                 }
+                else if (Cur.Text == "[")
+                {
+                    var ix = new IndexExpr { Pos = Next().Pos, Target = e };
+                    do ix.Args.Add(Expression()); while (Accept(","));
+                    Expect("]");
+                    e = ix;
+                }
                 else if (Cur.Text == "(")
                 {
                     var call = new CallExpr { Pos = Cur.Pos, Callee = e };
@@ -344,7 +386,28 @@ namespace SlimCs
                     return new NameExpr { Pos = tok.Pos, Name = tok.Text };
                 case Tk.Keyword when tok.Text == "new":
                 {
-                    var n = new NewExpr { Pos = tok.Pos, TypeName = QualifiedName() };
+                    string tn = Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : QualifiedName();
+                    if (Is("["))
+                    {
+                        Next();
+                        var na = new NewArrayExpr { Pos = tok.Pos };
+                        if (!Is("]")) na.Size = Expression();
+                        Expect("]");
+                        na.ElemTypeName = tn + ArraySuffixName();
+                        if (Accept("{"))
+                        {
+                            na.Init = new List<Expr>();
+                            while (!Is("}"))
+                            {
+                                na.Init.Add(Expression());
+                                if (!Accept(",")) break;
+                            }
+                            Expect("}");
+                        }
+                        else if (na.Size == null) throw new SlimCsException("array creation needs a size or an initializer", tok.Pos);
+                        return na;
+                    }
+                    var n = new NewExpr { Pos = tok.Pos, TypeName = tn };
                     Arguments(n.Args);
                     return n;
                 }

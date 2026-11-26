@@ -71,3 +71,10 @@
 - xLua（ネイティブ Lua 5.3）は C API 直叩きでも 1 呼び出しあたり約 80ns（P/Invoke + pcall）。数値ループは SlimCs の 1.5〜2x 遅い。
 - C# 製インタプリタ（Lua-CSharp, Jint）は IL2CPP で SlimCs の 20〜70x 遅い。async/ValueTask や汎用値表現（LuaValue / JsValue）のコストが大きい。
 - YukataScript は `Variable<T>` ヒープオブジェクト経由で 5〜7x 遅いが、Call（Process 1 回）は軽い。
+
+## 配列
+
+- 要素アクセスは格納幅ごとの命令（`LdElem4/8/U8/U16/Ref/S`）。配列は `Unsafe.As<int[]>` 等で再解釈するので float[] / enum[] も同じ命令。構造体配列は `byte[]` として `ref a[0] + i*size` をコピー（SZ 配列のデータ開始位置は要素型によらず同じ）。
+- VM は IL2CPP の null / 範囲チェックを切っているので、`a == null || (uint)i >= (uint)a.Length` を明示。CoreCLR ではこの形で JIT 側のチェックが消える。
+- CoreCLR quick: 1000 要素 × (読み+書き ループ + foreach) × 1000 回 = 8M 命令で 6.6ms（約 0.8ns/命令、Loop と同水準でディスパッチ律速）。native 比 13x。
+- foreach は列挙子を使わず添字ループに展開（長さは 1 回だけ読む）。末尾は `IncJLtI32` に融合。

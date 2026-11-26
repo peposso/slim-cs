@@ -148,6 +148,20 @@ namespace SlimCs
                     case Op.ToStrF64: refs[ip[1]] = (*(double*)(s + ip[2])).ToString(); ip += 3; continue;
                     case Op.ToStrBool: refs[ip[1]] = VmHelpers.BoolToString(*(int*)(s + ip[2])); ip += 3; continue;
                     case Op.ToStrChar: refs[ip[1]] = ((char)*(int*)(s + ip[2])).ToString(); ip += 3; continue;
+                    case Op.NewArr: refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3])); ip += 4; continue;
+                    case Op.ArrLen: *(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length; ip += 3; continue;
+                    case Op.LdElem4: { var a = System.Runtime.CompilerServices.Unsafe.As<int[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); *(int*)(s + ip[1]) = a[i]; } ip += 4; continue;
+                    case Op.StElem4: { var a = System.Runtime.CompilerServices.Unsafe.As<int[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); a[i] = *(int*)(s + ip[3]); } ip += 4; continue;
+                    case Op.LdElem8: { var a = System.Runtime.CompilerServices.Unsafe.As<long[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); *(long*)(s + ip[1]) = a[i]; } ip += 4; continue;
+                    case Op.StElem8: { var a = System.Runtime.CompilerServices.Unsafe.As<long[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); a[i] = *(long*)(s + ip[3]); } ip += 4; continue;
+                    case Op.LdElemU8: { var a = System.Runtime.CompilerServices.Unsafe.As<byte[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); *(int*)(s + ip[1]) = a[i]; } ip += 4; continue;
+                    case Op.StElemU8: { var a = System.Runtime.CompilerServices.Unsafe.As<byte[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); a[i] = (byte)*(int*)(s + ip[3]); } ip += 4; continue;
+                    case Op.LdElemU16: { var a = System.Runtime.CompilerServices.Unsafe.As<ushort[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); *(int*)(s + ip[1]) = a[i]; } ip += 4; continue;
+                    case Op.StElemU16: { var a = System.Runtime.CompilerServices.Unsafe.As<ushort[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); a[i] = (ushort)*(int*)(s + ip[3]); } ip += 4; continue;
+                    case Op.LdElemRef: { var a = System.Runtime.CompilerServices.Unsafe.As<object?[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); refs[ip[1]] = a[i]; } ip += 4; continue;
+                    case Op.StElemRef: { var a = System.Runtime.CompilerServices.Unsafe.As<object?[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); a[i] = refs[ip[3]]; } ip += 4; continue;
+                    case Op.LdElemS: { var a = System.Runtime.CompilerServices.Unsafe.As<byte[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref *(s + ip[1]), ref System.Runtime.CompilerServices.Unsafe.Add(ref a[0], (int)i * ip[4]), (uint)ip[4]); } ip += 5; continue;
+                    case Op.StElemS: { var a = System.Runtime.CompilerServices.Unsafe.As<byte[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref System.Runtime.CompilerServices.Unsafe.Add(ref a[0], (int)i * ip[4]), ref *(s + ip[3]), (uint)ip[4]); } ip += 5; continue;
                     default: VmHelpers.BadOpcode(*ip); return;
                 }
             }

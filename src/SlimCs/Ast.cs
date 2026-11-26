@@ -18,6 +18,14 @@ namespace SlimCs
     internal sealed class CallExpr : Expr { public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; }
     internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
+    internal sealed class IndexExpr : Expr
+    {
+        public Expr Target = null!; public List<Expr> Args = new List<Expr>();
+        public Type? Elem;                                  // array element type (null: indexer property)
+        public System.Reflection.PropertyInfo? Indexer;
+        public int CachedArr = -1, CachedIdx = -1;          // set while compiling a compound assignment / ++
+    }
+    internal sealed class NewArrayExpr : Expr { public string ElemTypeName = ""; public Type? Elem; public Expr? Size; public List<Expr>? Init; }
     internal sealed class CastExpr : Expr { public Type To = null!; public Expr Operand = null!; }
 
     internal abstract class Stmt { public int Pos; }
@@ -28,6 +36,7 @@ namespace SlimCs
     internal sealed class IfStmt : Stmt { public Expr Cond = null!; public Stmt Then = null!; public Stmt? Else; }
     internal sealed class WhileStmt : Stmt { public Expr Cond = null!; public Stmt Body = null!; public bool DoWhile; }
     internal sealed class ForStmt : Stmt { public List<Stmt> Init = new List<Stmt>(); public Expr? Cond; public List<Expr> Iter = new List<Expr>(); public Stmt Body = null!; }
+    internal sealed class ForeachStmt : Stmt { public string? DeclTypeName; public Type? DeclType; public string Name = ""; public Expr Coll = null!; public Stmt Body = null!; }
     internal sealed class BreakStmt : Stmt { }
     internal sealed class ContinueStmt : Stmt { }
     internal sealed class ReturnStmt : Stmt { public Expr? Value; }
@@ -41,7 +50,7 @@ namespace SlimCs
         public int Size; // bytes reserved in the value area (0 for ref locals)
     }
 
-    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup }
+    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup, ArrayLength }
 
     /// <summary>What a NameExpr / MemberExpr resolved to (when it is not a local).</summary>
     internal sealed class Member

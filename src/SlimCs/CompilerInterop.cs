@@ -97,6 +97,7 @@ namespace SlimCs
 
         Type? ResolveType(string name)
         {
+            if (name.EndsWith("[]")) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
             var kw = Parser.TypeKeyword(name);
             if (kw != null) return kw;
             if (SlimBindings.Types.TryGetValue(name, out var reg)) return reg;
@@ -147,6 +148,11 @@ namespace SlimCs
             var owner = isStatic ? tm!.StaticType! : tt;
             var flags = BindingFlags.Public | (isStatic ? BindingFlags.Static : BindingFlags.Instance);
 
+            if (!isStatic && owner.IsArray && m.Name == "Length")
+            {
+                m.M = new Member { Kind = MemberKind.ArrayLength };
+                return m.Type = TInt;
+            }
             var field = owner.GetField(m.Name, flags);
             if (field != null)
             {
@@ -285,6 +291,9 @@ namespace SlimCs
             {
                 case MemberKind.Const:
                     if (dst >= 0) EmitConst(dst, ConstOf(mm.ConstValue, m.Type!), m.Type!);
+                    return;
+                case MemberKind.ArrayLength:
+                    Emit(Op.ArrLen, dst < 0 ? Temp(TInt) : dst, Any(m.Target));
                     return;
                 case MemberKind.StructField:
                     if (dst < 0) return;

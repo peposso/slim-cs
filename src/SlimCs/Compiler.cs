@@ -362,6 +362,10 @@ namespace SlimCs
                     return BindCall(ce2);
                 case NewExpr ne:
                     return BindNew(ne);
+                case IndexExpr ix:
+                    return BindIndex(ix);
+                case NewArrayExpr na:
+                    return BindNewArray(na);
                 case UnaryExpr u:
                 {
                     var t = Bind(u.Operand);
@@ -379,7 +383,7 @@ namespace SlimCs
                             return u.Type = t == TChar ? TInt : t;
                         case "++":
                         case "--":
-                            if (!TryPlace(u.Operand, out _)) throw new SlimCsException($"operand of '{u.Op}' must be a variable or a field of a struct variable", u.Pos);
+                            if (!TryPlace(u.Operand, out _) && !(u.Operand is IndexExpr)) throw new SlimCsException($"operand of '{u.Op}' must be a variable or a field of a struct variable", u.Pos);
                             if (!IsNumeric(t)) break;
                             return u.Type = t;
                     }
@@ -549,6 +553,12 @@ namespace SlimCs
                 case NewExpr ne:
                     IntoNew(ne, dst);
                     return;
+                case IndexExpr ix:
+                    IntoIndex(ix, dst);
+                    return;
+                case NewArrayExpr na:
+                    IntoNewArray(na, dst);
+                    return;
                 case UnaryExpr u:
                     Unary(u, dst);
                     return;
@@ -558,6 +568,7 @@ namespace SlimCs
                 case AssignExpr a:
                 {
                     int slot;
+                    if (a.Target is IndexExpr tix) { AssignIndex(a, tix, dst); return; }
                     if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
                     else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
                     var lt = a.Target.Type!;
@@ -602,6 +613,7 @@ namespace SlimCs
             var t = u.Type!;
             if (u.Op == "++" || u.Op == "--")
             {
+                if (u.Operand is IndexExpr uix) { IncrementIndex(u, uix, dst); return; }
                 TryPlace(u.Operand, out int place);
                 int delta = u.Op == "++" ? 1 : -1;
                 if (u.Postfix && dst >= 0) EmitMove(dst, place, t);
@@ -914,6 +926,9 @@ namespace SlimCs
                     PopScope(mark);
                     return;
                 }
+                case ForeachStmt fe:
+                    Foreach(fe);
+                    return;
                 case BreakStmt br:
                     if (_loops.Count == 0) throw new SlimCsException("break outside of loop", br.Pos);
                     EmitJump(Op.Jmp, _loops[_loops.Count - 1].Break);

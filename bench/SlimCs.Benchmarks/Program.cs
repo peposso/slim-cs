@@ -23,6 +23,9 @@ static class Quick
         Row("Fib", () => fib.NativeCs(), () => fib.SlimCs());
         Row("Float", () => flt.NativeCs(), () => flt.SlimCs());
         Row("Call", () => Calls(nativeCall), () => Calls(call));
+        var arr = new int[1000];
+        var arrS = SlimScript.Compile<int[], int>("a", "int s = 0; for (int k = 0; k < 1000; k++) { for (int i = 0; i < a.Length; i++) a[i] = a[i] + i; foreach (var x in a) s += x & 7; } s");
+        Row("Array", () => NativeArr(arr), () => arrS(arr));
         SlimCs.Generated.SlimCsBindings.Register();
         var vec = SlimScript.Compile<System.Numerics.Vector3, int, System.Numerics.Vector3>("v", "n",
             "var p = Vector3.Zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; } p");
@@ -39,6 +42,13 @@ static class Quick
         var p = System.Numerics.Vector3.Zero; var d = v;
         for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; }
         return p;
+    }
+
+    static int NativeArr(int[] a)
+    {
+        int s = 0;
+        for (int k = 0; k < 1000; k++) { for (int i = 0; i < a.Length; i++) a[i] = a[i] + i; foreach (var x in a) s += x & 7; }
+        return s;
     }
 
     static float Calls(Func<float, float> f) { float s = 0; for (int i = 0; i < 1_000_000; i++) s += f(i); return s; }

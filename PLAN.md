@@ -104,10 +104,13 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 外部引数（Compile 時の引数名）
 - `using`、型名・名前空間の解決、`a.b`（フィールド/プロパティ/const/enum）、`a.M(x)` / `T.M(x)`、`new T(...)`
 - ユーザー定義演算子（二項 + 単項マイナス）、参照型の `==` / `!=`（参照比較）、構造体フィールドへの代入・複合代入・`++`
+- 1 次元配列: `T[]` 型、`new T[n]` / `new T[] { ... }`、`a[i]`（代入・複合代入・`++`）、`a.Length`
+- インデクサ（`list[i]`、`s[i]` など。get/set）
+- `foreach`: 配列・string・`Count`/`Length` + int インデクサを持つ型（`List<T>` 等）を添字ループに展開
 
 ### 次に対応
-- ref / out / in 引数、インデクサ、配列（生成・要素アクセス）
-- `foreach`（配列 / List / 範囲は特化）
+- ref / out / in 引数
+- `foreach`（IEnumerable 一般）、配列要素の構造体フィールドへの直接代入（`a[i].x = 1`）、多次元配列
 - `is` / `as`、参照型キャスト、ボクシング（`object` への代入）
 - 拡張メソッド、ジェネリックメソッド（登録済み具体型のみ）
 - 参照を含む構造体
@@ -125,9 +128,9 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 1. **M1 最小 VM** — 完了
 2. **M2 ベンチ基盤・ディスパッチ方式確定** — 完了（switch）
 3. **M3 Delegate 出力** — 完了
-4. **M4 C# 相互運用** — 進行中（ref/out、インデクサ、配列、DLC 型対応が残り）
+4. **M4 C# 相互運用** — 進行中（ref/out、DLC 型対応が残り）
 5. **M5 Unity / IL2CPP 検証** — 基盤完了。AotHint 自動生成、HybridCLR 比較、モバイル実機（ARM64）計測が残り
-6. **M6 言語拡張** — foreach 特化、拡張メソッド、文字列補間など
+6. **M6 言語拡張** — 拡張メソッド、文字列補間など（foreach 特化は済み）
 
 ## 進捗
 
@@ -149,7 +152,8 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
     3. **reflection + CreateDelegate**（`CallD`、`AotHint.SF2<...>()` で高速化）。ctor 非対応。
     4. **リフレクション**（`CallR`、ボクシングあり）。
   - IL2CPP Vector3 演算 100k 回: Native 0.29 / **生成 0.78** / **メソッドポインタ 1.66** / delegate+ヒント 2.4 / YukataScript 3.3 / delegate（ヒントなし）15.6 ms。`new Vector3` ループ: Native 0.29 / 生成 0.56 / メソッドポインタ 1.12 ms。
-  - 未着手: DLC 型の扱い（同サイズのダミー構造体で Invoker を汎用化する案、ARM64 の HFA 要検証）、AotHint の自動生成、ref/out 引数、インデクサ、配列、拡張メソッド、ジェネリックメソッド、foreach。
+  - 配列（`LdElem*/StElem*/NewArr/ArrLen`、明示的 null/範囲チェック）、インデクサ、foreach（添字ループ展開）。CoreCLR で約 0.8ns/命令。
+  - 未着手: DLC 型の扱い（同サイズのダミー構造体で Invoker を汎用化する案、ARM64 の HFA 要検証）、AotHint の自動生成、ref/out 引数、拡張メソッド、ジェネリックメソッド。
 - [x] **M5 の基盤**: Unity 6000.3 プロジェクト（SlimCs.dll / SlimCs.Generator.dll を Plugins に配置）、RuntimeUnitTestToolkit / Performance Testing の 2 系統。
 - [x] **他エンジン比較**（`unity/SlimCs.Unity/Assets/Tests/Engines.cs`、N=1M、ms）
 
@@ -190,7 +194,8 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 
 1. **純粋計算**: Loop（`sum += i & 7`）、Fib（反復）、Float（`1/x²` 総和）。N = 1M。
 2. **C# 相互運用**: Call（C# → スクリプト 1M 回）、Vector3（`p = p + d * 0.5f; d.y -= 0.01f`、100k 回）、Ctor（`p = p + new Vector3(i, 0, 1)`、100k 回）。
-3. 未: `Transform` 操作相当、配列操作、C# メソッド大量呼び出し。
+3. 配列: Array（1000 要素の読み書き + foreach、quick のみ）。
+4. 未: `Transform` 操作相当、C# メソッド大量呼び出し、IL2CPP での配列計測。
 
 ### 計測の運用
 
