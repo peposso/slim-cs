@@ -87,13 +87,13 @@ namespace SlimCs.PerfTests
 #endif
         }
 
-        const string RefSrc = "using SlimCs.PerfTests; float s = 0; int c = 0; var v = DlcVec.zero; for (int i = 0; i < n; i++) { DlcVec.Accum(ref s, 0.5f); if (DlcVec.TryHalf(i, out var h)) c += h; DlcVec.Nudge(ref v, 1); } s + c + v.y";
+        const string RefSrc = "using SlimCs.PerfTests; float s = 0; int c = 0; var v = DlcVec.zero; var a = new float[4]; for (int i = 0; i < n; i++) { DlcVec.Accum(ref s, 0.5f); if (DlcVec.TryHalf(i, out var h)) c += h; DlcVec.Nudge(ref v, 1); DlcVec.Accum(ref a[i & 3], 1); } s + c + v.y + a[1]";
 
         static float NativeRef(int n)
         {
-            float s = 0; int c = 0; var v = DlcVec.zero;
-            for (int i = 0; i < n; i++) { DlcVec.Accum(ref s, 0.5f); if (DlcVec.TryHalf(i, out var h)) c += h; DlcVec.Nudge(ref v, 1); }
-            return s + c + v.y;
+            float s = 0; int c = 0; var v = DlcVec.zero; var a = new float[4];
+            for (int i = 0; i < n; i++) { DlcVec.Accum(ref s, 0.5f); if (DlcVec.TryHalf(i, out var h)) c += h; DlcVec.Nudge(ref v, 1); DlcVec.Accum(ref a[i & 3], 1); }
+            return s + c + v.y + a[1];
         }
 
         static Action WithPtrF(string src, float expected)

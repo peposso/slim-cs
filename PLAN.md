@@ -108,7 +108,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 1 次元配列: `T[]` 型、`new T[n]` / `new T[] { ... }`、`a[i]`（代入・複合代入・`++`）、`a.Length`
 - インデクサ（`list[i]`、`s[i]` など。get/set）
 - `foreach`: 配列・string・`Count`/`Length` + int インデクサを持つ型（`List<T>` 等）を添字ループに展開
-- C# メソッド呼び出しの `ref` / `out` / `in` 引数、`out var x` / `out T x`（変数・構造体変数のフィールドのみ。`in` は値渡しも可）
+- C# メソッド呼び出しの `ref` / `out` / `in` 引数、`out var x` / `out T x`（変数・配列要素・構造体変数のフィールド。`in` は値渡しも可）
 
 ### 次に対応
 - `foreach`（IEnumerable 一般）、配列要素の構造体フィールドへの直接代入（`a[i].x = 1`）、多次元配列

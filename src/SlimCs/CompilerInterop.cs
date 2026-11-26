@@ -279,8 +279,8 @@ namespace SlimCs
                     ra.Operand = new NameExpr { Pos = ra.Pos, Name = ra.DeclName! };
                 }
                 Bind(ra.Operand);
-                bool ok = ra.Operand is NameExpr { Local: { } } || TryPlace(ra.Operand, out _);
-                if (!ok) throw new SlimCsException($"a '{ra.Mod}' argument must be a variable or a field of a struct variable", ra.Pos);
+                bool ok = ra.Operand is NameExpr { Local: { } } || ra.Operand is IndexExpr { Elem: { } } || TryPlace(ra.Operand, out _);
+                if (!ok) throw new SlimCsException($"a '{ra.Mod}' argument must be a variable, an array element or a field of a struct variable", ra.Pos);
                 Bind(ra);
             }
         }
@@ -402,9 +402,27 @@ namespace SlimCs
         {
             var ps = method.GetParameters();
             var argOps = new int[args.Count];
+            List<(IndexExpr Ix, int Arr, int Idx, int Tmp)>? writeBack = null;
             for (int i = 0; i < args.Count; i++)
-                argOps[i] = ps[i].ParameterType.IsByRef ? RefOperand(args[i], ps[i].ParameterType.GetElementType()!) : AnyAs(args[i], ps[i].ParameterType);
+            {
+                var pt = ps[i].ParameterType;
+                if (!pt.IsByRef) { argOps[i] = AnyAs(args[i], pt); continue; }
+                var et = pt.GetElementType()!;
+                if (args[i] is RefArgExpr { Operand: IndexExpr { Elem: { } } ix } ra)
+                {
+                    // array element: copy in, pass the copy by reference, copy back after the call
+                    var (arr, idx) = ArrIdx(ix);
+                    int tmp = Temp(et);
+                    var ops = ElemOps(et);
+                    if (ra.Mod != "out") EmitElem(ops.Ld, tmp, arr, idx, et);
+                    if (ra.Mod != "in") (writeBack ??= new List<(IndexExpr, int, int, int)>()).Add((ix, arr, idx, tmp));
+                    argOps[i] = tmp;
+                }
+                else argOps[i] = RefOperand(args[i], et);
+            }
             EmitCallRaw(method, receiver, argOps, dst);
+            if (writeBack != null)
+                foreach (var (ix, arr, idx, tmp) in writeBack) EmitElem(ElemOps(ix.Type!).St, arr, idx, tmp, ix.Type!);
         }
 
         void EmitCallRaw(MethodBase method, Expr? receiver, int[] argOps, int dst)

@@ -17,6 +17,7 @@ public static class RefApi
     public static void Name(out string s) => s = "named";
     public static void Append(ref string s) => s += "!";
     public static double Half(ref double d) { d /= 2; return d; }
+    public static void Swap(ref int a, ref int b) { int t = a; a = b; b = t; }
 }
 
 /// <summary>Not exported: calls go through reflection (CallR).</summary>
@@ -27,6 +28,7 @@ public static class RefApiR
     public static void Scale(ref Vector3 v, float k) => v *= k;
     public static float Sum(in Vector3 v) => v.X + v.Y + v.Z;
     public static void Append(ref string s) => s += "!";
+    public static void Swap(ref int a, ref int b) { int t = a; a = b; b = t; }
 }
 
 [Collection("bindings")]
@@ -53,6 +55,18 @@ public class RefArgTests
         Assert.Equal(6f, SlimScript.Run(U + $"var v = new Vector3(1, 2, 3); {api}.Sum(in v)"));
         Assert.Equal(6f, SlimScript.Run(U + $"{api}.Sum(new Vector3(1, 2, 3))")); // `in` by value
         Assert.Equal("a!!", SlimScript.Run(U + $"var s = \"a\"; {api}.Append(ref s); {api}.Append(ref s); s"));
+    }
+
+    [Theory]
+    [InlineData("RefApi")]
+    [InlineData("RefApiR")]
+    public void ArrayElements(string api)
+    {
+        Assert.Equal(321, SlimScript.Run(U + $"var a = new int[] {{ 1, 2, 3 }}; {api}.Swap(ref a[0], ref a[2]); {api}.Inc(ref a[1]); {api}.Inc(ref a[1]); a[0] * 100 + (a[1] - 2) * 10 + a[2]"));
+        Assert.Equal(new Vector3(2, 0, 0), SlimScript.Run(U + $"var a = new Vector3[2]; a[1] = new Vector3(1, 0, 0); {api}.Scale(ref a[1], 2); a[1]"));
+        Assert.Equal("x!", SlimScript.Run(U + $"var a = new string[] {{ \"x\" }}; {api}.Append(ref a[0]); a[0]"));
+        Assert.Equal(47, SlimScript.Run(U + $"var a = new int[2]; int i = 0; {api}.Split(47, out a[i], out a[i + 1]); a[0] * 10 + a[1]"));
+        Assert.Throws<System.IndexOutOfRangeException>(() => SlimScript.Run(U + $"var a = new int[1]; {api}.Inc(ref a[1]); 0"));
     }
 
     [Fact]
