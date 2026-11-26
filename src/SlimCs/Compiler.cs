@@ -4,10 +4,10 @@ using System.Collections.Generic;
 namespace SlimCs
 {
     /// <summary>Storage class of a value: which slot array and which width.</summary>
-    internal enum Kind { I32, I64, F32, F64, Ref }
+    internal enum Kind { I32, I64, F32, F64, Ref, Struct }
 
     /// <summary>Binds and compiles an AST to register bytecode in a single pass.</summary>
-    internal sealed class Compiler
+    internal sealed partial class Compiler
     {
         static readonly Type TInt = typeof(int), TLong = typeof(long), TFloat = typeof(float), TDouble = typeof(double),
             TBool = typeof(bool), TChar = typeof(char), TString = typeof(string), TNull = typeof(NullType);
@@ -19,9 +19,10 @@ namespace SlimCs
         readonly List<(Label Break, Label Continue)> _loops = new List<(Label, Label)>();
 
         // slot 0 of each array is the result slot
-        int _localVal = 1, _localRef = 1; // tops of locals
-        int _val = 1, _ref = 1;           // tops including temps
-        int _maxVal = 1, _maxRef = 1;
+        // value slots are byte offsets into the frame (8-byte aligned); ref slots are indices into refs[]
+        int _localVal = 8, _localRef = 1; // tops of locals
+        int _val = 8, _ref = 1;           // tops including temps
+        int _maxVal = 8, _maxRef = 1;
 
         Type? _result;      // result type, null = infer (Run)
         readonly bool _void;
@@ -38,13 +39,17 @@ namespace SlimCs
         readonly Dictionary<long, int> _consts;
         readonly bool _final;
 
+        // bytes reserved at offset 0 for the result (Run(): room for small structs)
+        readonly int _resBytes;
+
         Compiler(Type? result, bool isVoid, Dictionary<long, int>? consts)
         {
             _result = result;
             _void = isVoid;
             _final = consts != null;
             _consts = consts ?? new Dictionary<long, int>();
-            if (_final) _localVal = _val = _maxVal = 1 + _consts.Count;
+            _resBytes = result != null ? Math.Max(8, SlotBytes(result)) : isVoid ? 8 : 64;
+            _localVal = _val = _maxVal = _resBytes + (_final ? 8 * _consts.Count : 0);
         }
 
         public static ScriptProgram Compile(string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
@@ -54,8 +59,8 @@ namespace SlimCs
             var consts = Compile(stmts, source, paramNames, paramTypes, result, isVoid, null)._consts;
             stmts = Parser.Parse(source); // the binder annotates the AST, so start fresh
             var c = Compile(stmts, source, paramNames, paramTypes, result, isVoid, consts);
-            var constInit = new long[1 + consts.Count];
-            foreach (var kv in consts) constInit[kv.Value] = kv.Key;
+            var constInit = new long[c._resBytes / 8 + consts.Count];
+            foreach (var kv in consts) constInit[kv.Value / 8] = kv.Key;
             var resType = isVoid ? typeof(void) : c._result ?? typeof(void);
             return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit);
         }
@@ -65,6 +70,9 @@ namespace SlimCs
         static Compiler Compile(List<Stmt> stmts, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts)
         {
             var c = new Compiler(result, isVoid, consts);
+            // types the host passes in are nameable without a `using`
+            foreach (var t in paramTypes) if (t.Namespace != null && !c._usings.Contains(t.Namespace)) c._usings.Add(t.Namespace);
+            if (result?.Namespace != null && !c._usings.Contains(result.Namespace)) c._usings.Add(result.Namespace);
             var paramSlots = new int[paramNames.Length];
             for (int i = 0; i < paramNames.Length; i++)
             {
@@ -111,15 +119,22 @@ namespace SlimCs
             long bits = Bits(v);
             if (_consts.TryGetValue(bits, out int slot)) return slot;
             if (_final) throw new InvalidOperationException("constant set changed between passes");
-            slot = 1 + _consts.Count;
+            slot = _resBytes + 8 * _consts.Count;
             _consts.Add(bits, slot);
             return slot;
         }
 
         // ---- types ----
 
-        internal static bool IsSupported(Type t) =>
-            t == TInt || t == TLong || t == TFloat || t == TDouble || t == TBool || t == TChar || t == TString;
+        /// <summary>Types a script value can have: int/long/float/double/bool/char (+ int/long enums), unmanaged structs, reference types.</summary>
+        internal static bool IsSupported(Type t)
+        {
+            if (t == TInt || t == TLong || t == TFloat || t == TDouble || t == TBool || t == TChar) return true;
+            if (t.IsByRef || t.IsPointer || t == typeof(void) || t.ContainsGenericParameters) return false;
+            if (t.IsEnum) { var u = Enum.GetUnderlyingType(t); return u == TInt || u == TLong; }
+            if (t.IsValueType) return IsUnmanagedStruct(t);
+            return true;
+        }
 
         static Kind KindOf(Type t)
         {
@@ -127,6 +142,8 @@ namespace SlimCs
             if (t == TLong) return Kind.I64;
             if (t == TFloat) return Kind.F32;
             if (t == TDouble) return Kind.F64;
+            if (t.IsEnum) return Enum.GetUnderlyingType(t) == TLong ? Kind.I64 : Kind.I32;
+            if (t.IsValueType && !t.IsPrimitive && t != TNull) return Kind.Struct;
             return Kind.Ref;
         }
 
@@ -149,11 +166,13 @@ namespace SlimCs
             if (from == to) return true;
             if (from == TNull) return IsRef(to);
             if (IsNumeric(from) && IsNumeric(to)) return to != TChar && Rank(from) < Rank(to);
+            if (IsRef(from) && IsRef(to) && !IsMarker(from)) return to.IsAssignableFrom(from); // reference upcast
             return false;
         }
 
         static bool ExplicitlyConvertible(Type from, Type to) =>
-            ImplicitlyConvertible(from, to) || (IsNumeric(from) && IsNumeric(to));
+            ImplicitlyConvertible(from, to) || (IsNumeric(from) && IsNumeric(to))
+            || (from.IsEnum && IsIntegral(to)) || (IsIntegral(from) && to.IsEnum) || (from.IsEnum && to.IsEnum);
 
         static string Name(Type t) => t == TNull ? "null" : t.Name;
 
@@ -226,7 +245,7 @@ namespace SlimCs
         int Temp(Type t)
         {
             if (IsRef(t)) { int r = _ref++; if (_ref > _maxRef) _maxRef = _ref; return r; }
-            int v = _val++; if (_val > _maxVal) _maxVal = _val; return v;
+            int v = _val; _val += SlotBytes(t); if (_val > _maxVal) _maxVal = _val; return v;
         }
 
         Local Declare(string name, Type t, int pos)
@@ -234,7 +253,7 @@ namespace SlimCs
             if (_locals.ContainsKey(name)) throw new SlimCsException($"variable '{name}' is already defined", pos);
             var l = new Local { Name = name, Type = t };
             if (IsRef(t)) { l.Slot = _localRef++; if (_localRef > _maxRef) _maxRef = _localRef; }
-            else { l.Slot = _localVal++; if (_localVal > _maxVal) _maxVal = _localVal; }
+            else { l.Slot = _localVal; l.Size = SlotBytes(t); _localVal += l.Size; if (_localVal > _maxVal) _maxVal = _localVal; }
             _val = Math.Max(_val, _localVal); _ref = Math.Max(_ref, _localRef);
             _locals.Add(name, l);
             _scopeNames.Add(name);
@@ -246,6 +265,7 @@ namespace SlimCs
         void EmitConst(int dst, object? v, Type t)
         {
             if (IsRef(t)) { Emit(Op.ConstRef, dst, PoolIndex(v)); return; }
+            if (IsStruct(t)) { Emit(Op.ZeroBytes, dst, SlotBytes(t)); return; } // only default(T) constants
             long bits = Bits(v!);
             Emit(Op.Const, dst, (int)bits, (int)(bits >> 32));
         }
@@ -293,7 +313,11 @@ namespace SlimCs
         void EmitMove(int dst, int src, Type t)
         {
             if (dst == src) return;
-            Emit(IsRef(t) ? Op.MovRef : Op.Mov, dst, src);
+            if (IsRef(t)) { Emit(Op.MovRef, dst, src); return; }
+            int n = SlotBytes(t);
+            if (n == 8) Emit(Op.Mov, dst, src);
+            else if (n == 16) { Emit(Op.Mov2, dst, src); _code.Add(dst + 8); _code.Add(src + 8); _lastMov = -1; }
+            else Emit(Op.MovBytes, dst, src, n);
         }
 
         /// <summary>dst(to) = (to)src(from)</summary>
@@ -314,7 +338,7 @@ namespace SlimCs
                 return;
             }
             Kind kf = KindOf(from), kt = KindOf(to);
-            if (kf == kt) EmitMove(dst, src, to);
+            if (kf == kt || IsRef(to)) EmitMove(dst, src, to);
             else Emit(ConvOp(kf, kt), dst, src);
             if (to == TChar) Emit(Op.ToChar, dst, dst);
         }
@@ -327,9 +351,15 @@ namespace SlimCs
             switch (e)
             {
                 case NameExpr n:
-                    if (!_locals.TryGetValue(n.Name, out var l)) throw new SlimCsException($"undefined variable '{n.Name}'", n.Pos);
+                    if (!_locals.TryGetValue(n.Name, out var l)) return BindNonLocalName(n);
                     n.Local = l;
                     return n.Type = l.Type;
+                case MemberExpr me:
+                    return BindMember(me);
+                case CallExpr ce2:
+                    return BindCall(ce2);
+                case NewExpr ne:
+                    return BindNew(ne);
                 case UnaryExpr u:
                 {
                     var t = Bind(u.Operand);
@@ -347,10 +377,11 @@ namespace SlimCs
                             return u.Type = t == TChar ? TInt : t;
                         case "++":
                         case "--":
-                            if (!(u.Operand is NameExpr)) throw new SlimCsException($"operand of '{u.Op}' must be a variable", u.Pos);
+                            if (!TryPlace(u.Operand, out _)) throw new SlimCsException($"operand of '{u.Op}' must be a variable or a field of a struct variable", u.Pos);
                             if (!IsNumeric(t)) break;
                             return u.Type = t;
                     }
+                    if (u.Op == "-" && t.GetMethod("op_UnaryNegation", new[] { t }) is System.Reflection.MethodInfo neg) { u.OpMethod = neg; return u.Type = neg.ReturnType; }
                     throw new SlimCsException($"operator '{u.Op}' cannot be applied to {Name(t)}", u.Pos);
                 }
                 case BinaryExpr b:
@@ -358,6 +389,9 @@ namespace SlimCs
                 case AssignExpr a:
                 {
                     var tt = Bind(a.Target);
+                    if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.Property))
+                        throw new SlimCsException($"cannot assign to '{tm.Name}'", a.Pos);
+                    if (a.Target is NameExpr tn && tn.Local == null) throw new SlimCsException($"cannot assign to '{tn.Name}'", a.Pos);
                     if (a.Op == "=")
                     {
                         var vt = Bind(a.Value);
@@ -367,7 +401,7 @@ namespace SlimCs
                     {
                         var bin = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = a.Target, Right = a.Value };
                         var bt = BindBinary(bin);
-                        if (!ExplicitlyConvertible(bt, tt) || (bt == TString) != (tt == TString))
+                        if (!ExplicitlyConvertible(bt, tt) || (bt == TString) != (tt == TString) || (IsStruct(tt) && bt != tt))
                             throw new SlimCsException($"cannot convert {Name(bt)} to {Name(tt)}", a.Pos);
                         a.Compound = bin;
                     }
@@ -396,6 +430,16 @@ namespace SlimCs
         {
             var l = Bind(b.Left);
             var r = Bind(b.Right);
+            if (b.Op != "&&" && b.Op != "||" && (IsStruct(l) || IsStruct(r) || (IsRef(l) && l != TString && l != TNull) || (IsRef(r) && r != TString && r != TNull)))
+            {
+                if (FindOperator(b.Op, b.Left, b.Right) is System.Reflection.MethodInfo op) { b.OpMethod = op; return b.Type = op.ReturnType; }
+                if ((b.Op == "==" || b.Op == "!=") && IsRef(l) && IsRef(r)) { b.OpType = typeof(object); return b.Type = TBool; }
+            }
+            if (l.IsEnum || r.IsEnum)
+            {
+                if (l == r && (b.Op == "==" || b.Op == "!=")) { b.OpType = KindOf(l) == Kind.I64 ? TLong : TInt; return b.Type = TBool; }
+                if (l == r && (b.Op == "&" || b.Op == "|" || b.Op == "^")) { b.OpType = KindOf(l) == Kind.I64 ? TLong : TInt; return b.Type = l; }
+            }
             switch (b.Op)
             {
                 case "+" when l == TString || r == TString:
@@ -451,6 +495,7 @@ namespace SlimCs
         {
             Bind(e);
             if (e is NameExpr n) return n.Local!.Slot;
+            if (e is MemberExpr me) return AnyMember(me);
             if (e is LitExpr lit && lit.Value != null && !IsRef(e.Type!)) return ConstSlot(lit.Value);
             int t = Temp(e.Type!);
             Into(e, t);
@@ -493,6 +538,15 @@ namespace SlimCs
                 case NameExpr n:
                     if (dst >= 0) EmitMove(dst, n.Local!.Slot, type);
                     return;
+                case MemberExpr me:
+                    IntoMember(me, dst);
+                    return;
+                case CallExpr call:
+                    EmitCall(call.Method!, call.Receiver, call.Args, call.Type == TVoid ? -1 : dst);
+                    return;
+                case NewExpr ne:
+                    IntoNew(ne, dst);
+                    return;
                 case UnaryExpr u:
                     Unary(u, dst);
                     return;
@@ -501,20 +555,23 @@ namespace SlimCs
                     return;
                 case AssignExpr a:
                 {
-                    var local = a.Target.Local!;
-                    if (a.Compound == null) IntoAs(a.Value, local.Slot, local.Type);
+                    int slot;
+                    if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
+                    else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
+                    var lt = a.Target.Type!;
+                    if (a.Compound == null) IntoAs(a.Value, slot, lt);
                     else
                     {
                         var bt = a.Compound.Type!;
-                        if (bt == local.Type) Binary(a.Compound, local.Slot);
+                        if (bt == lt) Binary(a.Compound, slot);
                         else
                         {
                             int tmp = Temp(bt);
                             Binary(a.Compound, tmp);
-                            EmitConvert(local.Slot, tmp, bt, local.Type);
+                            EmitConvert(slot, tmp, bt, lt);
                         }
                     }
-                    if (dst >= 0) EmitMove(dst, local.Slot, type);
+                    if (dst >= 0) EmitMove(dst, slot, type);
                     return;
                 }
                 case CondExpr c:
@@ -543,14 +600,15 @@ namespace SlimCs
             var t = u.Type!;
             if (u.Op == "++" || u.Op == "--")
             {
-                var local = ((NameExpr)u.Operand).Local!;
+                TryPlace(u.Operand, out int place);
                 int delta = u.Op == "++" ? 1 : -1;
-                if (u.Postfix && dst >= 0) EmitMove(dst, local.Slot, t);
-                Increment(local, delta);
-                if (!u.Postfix && dst >= 0) EmitMove(dst, local.Slot, t);
+                if (u.Postfix && dst >= 0) EmitMove(dst, place, t);
+                Increment(place, t, delta);
+                if (!u.Postfix && dst >= 0) EmitMove(dst, place, t);
                 return;
             }
             if (dst < 0) dst = Temp(t);
+            if (u.OpMethod != null) { EmitCall(u.OpMethod, null, new[] { u.Operand }, dst); return; }
             switch (u.Op)
             {
                 case "+": IntoAs(u.Operand, dst, t); return;
@@ -570,18 +628,17 @@ namespace SlimCs
             }
         }
 
-        void Increment(Local local, int delta)
+        void Increment(int slot, Type t, int delta)
         {
-            var t = local.Type;
             if (t == TInt || t == TChar)
             {
-                if (delta == 1) { _lastInc = t == TInt ? _code.Count : -1; Emit(Op.IncI32, local.Slot); }
-                else Emit(Op.AddI32Imm, local.Slot, local.Slot, delta);
-                if (t == TChar) Emit(Op.ToChar, local.Slot, local.Slot);
+                if (delta == 1) { _lastInc = t == TInt ? _code.Count : -1; Emit(Op.IncI32, slot); }
+                else Emit(Op.AddI32Imm, slot, slot, delta);
+                if (t == TChar) Emit(Op.ToChar, slot, slot);
                 return;
             }
             int one = ConstSlot(ConvertConst(delta, t));
-            Emit(ArithOp("+", KindOf(t)), local.Slot, local.Slot, one);
+            Emit(ArithOp("+", KindOf(t)), slot, slot, one);
         }
 
         static int ArithOp(string op, Kind k)
@@ -625,6 +682,8 @@ namespace SlimCs
             var t = b.Type!;
             if (dst < 0) dst = Temp(t);
             var ot = b.OpType;
+            if (b.OpMethod != null) { EmitCall(b.OpMethod, null, new[] { b.Left, b.Right }, dst); return; }
+            if (ot == typeof(object)) { Emit(b.Op == "==" ? Op.RefEq : Op.RefNe, dst, Any(b.Left), Any(b.Right)); return; }
             switch (b.Op)
             {
                 case "&&":
@@ -760,13 +819,17 @@ namespace SlimCs
                 }
                 case EmptyStmt _:
                     return;
+                case UsingStmt us:
+                    _usings.Add(us.Namespace);
+                    return;
                 case ExprStmt es:
                     Bind(es.E);
-                    if (es.E is AssignExpr || es.E is UnaryExpr { Op: "++" } || es.E is UnaryExpr { Op: "--" }) Into(es.E, -1);
+                    if (es.E is AssignExpr || es.E is UnaryExpr { Op: "++" } || es.E is UnaryExpr { Op: "--" } || es.E is CallExpr) Into(es.E, -1);
                     else Any(es.E);
                     EndStatement();
                     return;
                 case DeclStmt d:
+                    if (d.DeclTypeName != null && d.DeclType == null) d.DeclType = ResolveTypeOrThrow(d.DeclTypeName, d.Pos);
                     foreach (var (name, init, pos) in d.Vars)
                     {
                         Type t;
@@ -775,6 +838,7 @@ namespace SlimCs
                             if (init == null) throw new SlimCsException("implicitly-typed variable must be initialized", pos);
                             t = Bind(init);
                             if (t == TNull) throw new SlimCsException("cannot assign null to an implicitly-typed variable", pos);
+                            if (t == TVoid || IsMarker(t)) throw new SlimCsException("cannot assign a void or non-value expression to a variable", pos);
                         }
                         else
                         {
@@ -888,6 +952,9 @@ namespace SlimCs
         void ReturnValue(Expr e)
         {
             var t = Bind(e);
+            if (t == TVoid && _result == null) { Into(e, -1); return; }
+            if (t == TVoid || IsMarker(t)) throw new SlimCsException("expression has no value", e.Pos);
+            if (_result == null && SlotBytes(t) > _resBytes) throw new SlimCsException($"result struct '{t.Name}' is too large for Run()", e.Pos);
             if (_result == null) _result = t;
             if (!ImplicitlyConvertible(t, _result)) throw new SlimCsException($"cannot convert {Name(t)} to {Name(_result)}", e.Pos);
             IntoAs(e, 0, _result);
@@ -901,7 +968,7 @@ namespace SlimCs
             {
                 var l = _locals[_scopeNames[i]];
                 _locals.Remove(l.Name);
-                if (IsRef(l.Type)) _localRef--; else _localVal--;
+                if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
             }
             _scopeNames.RemoveRange(mark, _scopeNames.Count - mark);
             EndStatement();

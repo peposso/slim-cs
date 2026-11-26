@@ -124,6 +124,13 @@ namespace SlimCs
                     }
                 }
             }
+            if (topLevel && tok.Kind == Tk.Keyword && tok.Text == "using")
+            {
+                Next();
+                var ns = QualifiedName();
+                EndStatement(topLevel);
+                return new UsingStmt { Pos = pos, Namespace = ns };
+            }
             if (IsDeclStart())
             {
                 var d = Declaration();
@@ -144,14 +151,36 @@ namespace SlimCs
 
         bool IsDeclStart()
         {
-            if (Cur.Kind != Tk.Keyword) return false;
-            return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(1).Kind == Tk.Ident;
+            if (Cur.Kind == Tk.Keyword)
+                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(1).Kind == Tk.Ident;
+            if (Cur.Kind != Tk.Ident) return false;
+            // TypeName(.Ident)* Ident ( '=' | ';' | ',' )
+            int k = 0;
+            while (Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "." && Peek(k + 2).Kind == Tk.Ident) k += 2;
+            if (Peek(k + 1).Kind != Tk.Ident) return false;
+            var after = Peek(k + 2);
+            return after.Kind == Tk.Eof || (after.Kind == Tk.Punct && (after.Text == "=" || after.Text == ";" || after.Text == ","));
+        }
+
+        string QualifiedName()
+        {
+            var t = Next();
+            if (t.Kind != Tk.Ident) throw new SlimCsException("expected a name", t.Pos);
+            var name = t.Text;
+            while (Is(".") && Peek(1).Kind == Tk.Ident) { Next(); name += "." + Next().Text; }
+            return name;
         }
 
         DeclStmt Declaration()
         {
-            var kw = Next();
-            var d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : TypeKeyword(kw.Text) };
+            int pos = Cur.Pos;
+            DeclStmt d;
+            if (Cur.Kind == Tk.Keyword)
+            {
+                var kw = Next();
+                d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : TypeKeyword(kw.Text) };
+            }
+            else d = new DeclStmt { Pos = pos, DeclTypeName = QualifiedName() };
             do
             {
                 var name = Next();
@@ -174,9 +203,9 @@ namespace SlimCs
             if (Cur.Kind == Tk.Punct && AssignOps.Contains(Cur.Text))
             {
                 var op = Next();
-                if (!(left is NameExpr target)) throw new SlimCsException("left side of assignment must be a variable", op.Pos);
+                if (!(left is NameExpr || left is MemberExpr)) throw new SlimCsException("left side of assignment must be a variable, field or property", op.Pos);
                 var value = Assignment();
-                return new AssignExpr { Pos = op.Pos, Op = op.Text, Target = target, Value = value };
+                return new AssignExpr { Pos = op.Pos, Op = op.Text, Target = left, Value = value };
             }
             return left;
         }
@@ -271,12 +300,37 @@ namespace SlimCs
 
         Expr Postfix(Expr e)
         {
-            while (Cur.Kind == Tk.Punct && (Cur.Text == "++" || Cur.Text == "--"))
+            while (Cur.Kind == Tk.Punct)
             {
-                var op = Next();
-                e = new UnaryExpr { Pos = op.Pos, Op = op.Text, Operand = e, Postfix = true };
+                if (Cur.Text == "++" || Cur.Text == "--")
+                {
+                    var op = Next();
+                    e = new UnaryExpr { Pos = op.Pos, Op = op.Text, Operand = e, Postfix = true };
+                }
+                else if (Cur.Text == ".")
+                {
+                    var dot = Next();
+                    var name = Next();
+                    if (name.Kind != Tk.Ident) throw new SlimCsException("expected a member name", name.Pos);
+                    e = new MemberExpr { Pos = dot.Pos, Target = e, Name = name.Text };
+                }
+                else if (Cur.Text == "(")
+                {
+                    var call = new CallExpr { Pos = Cur.Pos, Callee = e };
+                    Arguments(call.Args);
+                    e = call;
+                }
+                else break;
             }
             return e;
+        }
+
+        void Arguments(List<Expr> args)
+        {
+            Expect("(");
+            if (!Is(")"))
+                do args.Add(Expression()); while (Accept(","));
+            Expect(")");
         }
 
         Expr Primary()
@@ -288,6 +342,15 @@ namespace SlimCs
                     return new LitExpr { Pos = tok.Pos, Value = tok.Value, Type = tok.Value?.GetType() ?? typeof(NullType) };
                 case Tk.Ident:
                     return new NameExpr { Pos = tok.Pos, Name = tok.Text };
+                case Tk.Keyword when tok.Text == "new":
+                {
+                    var n = new NewExpr { Pos = tok.Pos, TypeName = QualifiedName() };
+                    Arguments(n.Args);
+                    return n;
+                }
+                case Tk.Keyword when TypeKeyword(tok.Text) != null && Is("."):
+                    // int.MaxValue, float.Parse(...)
+                    return new NameExpr { Pos = tok.Pos, Name = TypeKeyword(tok.Text)!.FullName! };
                 case Tk.Punct when tok.Text == "(":
                 {
                     var e = Expression();

@@ -187,22 +187,8 @@ public class DelegateTests
     }
 }
 
-public class CalliVmTests
+public class PeepholeTests
 {
-    [Fact]
-    public void MatchesSwitchVm()
-    {
-        const string fib = "int a = 0, b = 1; for (int i = 0; i < n; i++) { int t = a + b; a = b; b = t; } a";
-        const string loop = "int sum = 0; for (int i = 0; i < n; i++) sum += i & 7; sum";
-        const string flt = "double s = 0; for (int i = 1; i <= n; i++) { double x = i; s += 1.0 / (x * x); } s";
-        foreach (var n in new[] { 0, 1, 2, 30, 1000 })
-        {
-            Assert.Equal(SlimScript.Compile<int, int>("n", fib)(n), SlimCs.Experimental.CalliVm.CompileInt("n", fib)(n));
-            Assert.Equal(SlimScript.Compile<int, int>("n", loop)(n), SlimCs.Experimental.CalliVm.CompileInt("n", loop)(n));
-            Assert.Equal(SlimScript.Compile<int, double>("n", flt)(n), SlimCs.Experimental.CalliVm.CompileDouble("n", flt)(n));
-        }
-    }
-
     [Fact]
     public void Mov2KeepsOrder() => Assert.Equal(21, SlimScript.Run("int a = 1, b = 2; int t = 0; t = a; a = b; b = t; a * 10 + b"));
 }

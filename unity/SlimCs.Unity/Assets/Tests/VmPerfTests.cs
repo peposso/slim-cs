@@ -34,12 +34,6 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeLoop(N), f(N));
                 return () => _sinkI = f(N);
             },
-            ["Loop.Calli"] = () =>
-            {
-                var f = SlimCs.Experimental.CalliVm.CompileInt("n", LoopSrc);
-                Assert.AreEqual(NativeLoop(N), f(N));
-                return () => _sinkI = f(N);
-            },
             ["Fib.Native"] = () => () => _sinkI = NativeFib(N),
             ["Fib.SlimCs"] = () =>
             {
@@ -47,22 +41,10 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeFib(N), f(N));
                 return () => _sinkI = f(N);
             },
-            ["Fib.Calli"] = () =>
-            {
-                var f = SlimCs.Experimental.CalliVm.CompileInt("n", FibSrc);
-                Assert.AreEqual(NativeFib(N), f(N));
-                return () => _sinkI = f(N);
-            },
             ["Float.Native"] = () => () => _sinkD = NativeFloat(N),
             ["Float.SlimCs"] = () =>
             {
                 var f = SlimScript.Compile<int, double>("n", FloatSrc);
-                Assert.AreEqual(NativeFloat(N), f(N), 1e-9);
-                return () => _sinkD = f(N);
-            },
-            ["Float.Calli"] = () =>
-            {
-                var f = SlimCs.Experimental.CalliVm.CompileDouble("n", FloatSrc);
                 Assert.AreEqual(NativeFloat(N), f(N), 1e-9);
                 return () => _sinkD = f(N);
             },

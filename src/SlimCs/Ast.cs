@@ -10,17 +10,21 @@ namespace SlimCs
     }
 
     internal sealed class LitExpr : Expr { public object? Value; }
-    internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; }
-    internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; }
-    internal sealed class BinaryExpr : Expr { public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; }
-    internal sealed class AssignExpr : Expr { public string Op = ""; public NameExpr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; }
+    internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; }
+    internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; }
+    internal sealed class BinaryExpr : Expr { public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod; }
+    internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; }
+    internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; }
+    internal sealed class CallExpr : Expr { public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; }
+    internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
     internal sealed class CastExpr : Expr { public Type To = null!; public Expr Operand = null!; }
 
     internal abstract class Stmt { public int Pos; }
     internal sealed class BlockStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     internal sealed class ExprStmt : Stmt { public Expr E = null!; }
-    internal sealed class DeclStmt : Stmt { public Type? DeclType; public List<(string Name, Expr? Init, int Pos)> Vars = new List<(string, Expr?, int)>(); }
+    internal sealed class UsingStmt : Stmt { public string Namespace = ""; }
+    internal sealed class DeclStmt : Stmt { public string? DeclTypeName; public Type? DeclType; public List<(string Name, Expr? Init, int Pos)> Vars = new List<(string, Expr?, int)>(); }
     internal sealed class IfStmt : Stmt { public Expr Cond = null!; public Stmt Then = null!; public Stmt? Else; }
     internal sealed class WhileStmt : Stmt { public Expr Cond = null!; public Stmt Body = null!; public bool DoWhile; }
     internal sealed class ForStmt : Stmt { public List<Stmt> Init = new List<Stmt>(); public Expr? Cond; public List<Expr> Iter = new List<Expr>(); public Stmt Body = null!; }
@@ -34,5 +38,22 @@ namespace SlimCs
         public string Name = "";
         public Type Type = null!;
         public int Slot;
+        public int Size; // bytes reserved in the value area (0 for ref locals)
+    }
+
+    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup }
+
+    /// <summary>What a NameExpr / MemberExpr resolved to (when it is not a local).</summary>
+    internal sealed class Member
+    {
+        public MemberKind Kind;
+        public Type? StaticType;                   // Type: the type itself
+        public string? Namespace;                  // Namespace: dotted prefix
+        public int Offset;                         // StructField: byte offset in the struct
+        public object? ConstValue;                 // Const: enum member / const field value
+        public System.Reflection.FieldInfo? Field;
+        public System.Reflection.PropertyInfo? Property;
+        public Type? DeclaringType;                // MethodGroup / static access
+        public bool IsStatic;
     }
 }

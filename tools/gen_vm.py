@@ -7,13 +7,20 @@ def r(t, i): return f'*({t}*)(s + ip[{i}])'
 def add(name, n, body): ops.append((name, n, body))
 
 add('Ret', 0, 'return;')
+# C# calls: CallW lo hi n ops... (wrapper fn pointer), CallR site n ops... (reflection CallSite in pool)
+add('CallW', 3, '((delegate*<byte*, object?[], int*, void>)(void*)((ulong)(uint)ip[1] | ((ulong)(uint)ip[2] << 32)))(s, refs, ip + 4); ip += 4 + ip[3]; continue;')
+add('CallR', 2, 'Interop.Invoke((CallSite)pool[ip[1]]!, s, refs, ip + 3); ip += 3 + ip[2]; continue;')
+add('ZeroBytes', 2, 'System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(s + ip[1], 0, (uint)ip[2]);')
+add('RefEq', 3, '*(int*)(s + ip[1]) = ReferenceEquals(refs[ip[2]], refs[ip[3]]) ? 1 : 0;')
+add('RefNe', 3, '*(int*)(s + ip[1]) = ReferenceEquals(refs[ip[2]], refs[ip[3]]) ? 0 : 1;')
 add('Jmp', 1, 'ip = code + ip[1]; continue;')
 add('JmpIf', 2, f'if ({r("int",1)} != 0) {{ ip = code + ip[2]; continue; }}')
 add('JmpIfNot', 2, f'if ({r("int",1)} == 0) {{ ip = code + ip[2]; continue; }}')
-add('Mov', 2, '*(s + ip[1]) = *(s + ip[2]);')
-add('Mov2', 4, '*(s + ip[1]) = *(s + ip[2]); *(s + ip[3]) = *(s + ip[4]);')
+add('Mov', 2, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]);')
+add('Mov2', 4, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(long*)(s + ip[3]) = *(long*)(s + ip[4]);')
+add('MovBytes', 3, 'System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + ip[1], s + ip[2], (uint)ip[3]);')
 add('MovRef', 2, 'refs[ip[1]] = refs[ip[2]];')
-add('Const', 3, '*(s + ip[1]) = (long)(uint)ip[2] | ((long)ip[3] << 32);')
+add('Const', 3, '*(long*)(s + ip[1]) = (long)(uint)ip[2] | ((long)ip[3] << 32);')
 add('ConstRef', 2, 'refs[ip[1]] = pool[ip[2]];')
 for k, t in K.items():
     for name, o in [('Add', '+'), ('Sub', '-'), ('Mul', '*'), ('Div', '/'), ('Rem', '%')]:
@@ -70,7 +77,7 @@ namespace SlimCs
     {
         [Il2CppSetOption(Option.NullChecks, false)]
         [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
-        public static void Exec(int* code, long* s, object?[] refs, object?[] pool)
+        public static void Exec(int* code, byte* s, object?[] refs, object?[] pool)
         {
             int* ip = code;
             while (true)
@@ -82,7 +89,7 @@ namespace SlimCs
         f.write(f'                    case Op.{n}: {body}')
         if not body.endswith('return;') and not body.endswith('continue;'):
             pass
-        f.write(f' ip += {c + 1}; continue;\n' if not body.startswith('return') and not body.startswith('ip = ') else '\n')
+        f.write(f' ip += {c + 1}; continue;\n' if not body.startswith('return') and not body.startswith('ip = ') and not body.endswith('continue;') else '\n')
     f.write('''                    default: VmHelpers.BadOpcode(*ip); return;
                 }
             }

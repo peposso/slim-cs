@@ -7,12 +7,12 @@ namespace SlimCs
     /// <summary>Value slots live in unmanaged memory so the hot path needs no pinning.</summary>
     internal sealed unsafe class Frame
     {
-        public readonly long* S;
+        public readonly byte* S;
         public readonly object?[] Refs;
         public Frame(int vals, int refs, long[] constInit)
         {
-            S = (long*)Marshal.AllocHGlobal(vals * sizeof(long));
-            new Span<long>(S, vals).Clear();
+            S = (byte*)Marshal.AllocHGlobal(vals); // vals: frame size in bytes
+            new Span<byte>(S, vals).Clear();
             constInit.AsSpan().CopyTo(new Span<long>(S, constInit.Length));
             Refs = new object?[refs];
         }
@@ -90,7 +90,7 @@ namespace SlimCs
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) f.Refs[slot] = value;
             else
             {
-                if (Unsafe.SizeOf<T>() < sizeof(int)) f.S[slot] = 0; // bool/char are read as int
+                if (Unsafe.SizeOf<T>() < sizeof(int)) *(long*)(f.S + slot) = 0; // bool/char are read as int
                 Unsafe.Write(f.S + slot, value);
             }
         }
@@ -115,14 +115,17 @@ namespace SlimCs
         object? BoxResult(Frame f)
         {
             var t = ResultType;
-            if (t == typeof(int)) return (int)f.S[0];
-            if (t == typeof(long)) return f.S[0];
+            if (t == typeof(int)) return *(int*)f.S;
+            if (t == typeof(long)) return *(long*)f.S;
             if (t == typeof(float)) return *(float*)f.S;
             if (t == typeof(double)) return *(double*)f.S;
-            if (t == typeof(bool)) return (int)f.S[0] != 0;
-            if (t == typeof(char)) return (char)f.S[0];
+            if (t == typeof(bool)) return *(int*)f.S != 0;
+            if (t == typeof(char)) return (char)*(int*)f.S;
             if (t == typeof(string)) return f.Refs[0];
-            return null;
+            if (t == typeof(void)) return null;
+            if (t.IsEnum) return Enum.ToObject(t, Enum.GetUnderlyingType(t) == typeof(long) ? *(long*)f.S : *(int*)f.S);
+            if (t.IsValueType) return Marshal.PtrToStructure((IntPtr)f.S, t);
+            return f.Refs[0];
         }
 
         // ---- delegate targets (instantiated per call-site type arguments; AOT safe) ----
@@ -235,9 +238,10 @@ namespace SlimCs
             {
                 int op = _code[i];
                 sb.Append(i.ToString().PadLeft(4)).Append(": ").Append(Op.Names[op]);
-                for (int k = 1; k <= Op.Arity[op]; k++) sb.Append(' ').Append(_code[i + k]);
+                int len = Op.Arity[op] + (op == Op.CallW ? _code[i + 3] : op == Op.CallR ? _code[i + 2] : 0);
+                for (int k = 1; k <= len; k++) sb.Append(' ').Append(_code[i + k]);
                 sb.AppendLine();
-                i += Op.Arity[op] + 1;
+                i += len + 1;
             }
             return sb.ToString();
         }

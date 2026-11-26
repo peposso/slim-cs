@@ -1,0 +1,426 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+
+namespace SlimCs
+{
+    /// <summary>C# interop: type/member resolution, struct places, calls (generated wrapper or reflection).</summary>
+    internal sealed partial class Compiler
+    {
+        sealed class TypeMarker { }
+        sealed class NamespaceMarker { }
+        sealed class MethodGroupMarker { }
+        sealed class VoidMarker { }
+
+        static readonly Type TTypeRef = typeof(TypeMarker), TNamespace = typeof(NamespaceMarker),
+            TMethodGroup = typeof(MethodGroupMarker), TVoid = typeof(void);
+
+        const BindingFlags PublicAll = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+
+        readonly List<string> _usings = new List<string> { "System" };
+
+        // ---------------- type model ----------------
+
+        static readonly Dictionary<Type, bool> UnmanagedCache = new Dictionary<Type, bool>();
+
+        static bool IsUnmanagedStruct(Type t)
+        {
+            if (!t.IsValueType || t.IsPrimitive || t.IsEnum || t.IsPointer) return false;
+            lock (UnmanagedCache)
+            {
+                if (UnmanagedCache.TryGetValue(t, out var r)) return r;
+                r = t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .All(f => f.FieldType.IsPrimitive || f.FieldType.IsEnum || f.FieldType.IsPointer || IsUnmanagedStruct(f.FieldType));
+                UnmanagedCache[t] = r;
+                return r;
+            }
+        }
+
+        static bool IsStruct(Type t) => KindOf(t) == Kind.Struct;
+
+        /// <summary>Bytes a value of t occupies in the value area (multiple of 8).</summary>
+        static int SlotBytes(Type t) => IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8;
+
+        static bool IsMarker(Type t) => t == TTypeRef || t == TNamespace || t == TMethodGroup;
+
+        // ---------------- name resolution ----------------
+
+        static readonly Dictionary<string, Type?> TypeCache = new Dictionary<string, Type?>();
+        static HashSet<string>? _namespaces;
+
+        static Type? FindType(string fullName)
+        {
+            lock (TypeCache)
+            {
+                if (TypeCache.TryGetValue(fullName, out var t)) return t;
+                t = Type.GetType(fullName);
+                if (t == null)
+                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        if (asm.IsDynamic) continue;
+                        t = asm.GetType(fullName);
+                        if (t != null) break;
+                    }
+                if (t != null && (!t.IsPublic && !t.IsNestedPublic)) t = null;
+                TypeCache[fullName] = t;
+                return t;
+            }
+        }
+
+        static bool IsNamespace(string ns)
+        {
+            lock (TypeCache)
+            {
+                if (_namespaces == null)
+                {
+                    _namespaces = new HashSet<string>();
+                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        if (asm.IsDynamic) continue;
+                        Type[] types;
+                        try { types = asm.GetExportedTypes(); } catch { continue; }
+                        foreach (var t in types)
+                            for (var n = t.Namespace; !string.IsNullOrEmpty(n); n = n!.Contains('.') ? n.Substring(0, n.LastIndexOf('.')) : null)
+                                _namespaces.Add(n!);
+                    }
+                }
+                return _namespaces.Contains(ns);
+            }
+        }
+
+        Type? ResolveType(string name)
+        {
+            var kw = Parser.TypeKeyword(name);
+            if (kw != null) return kw;
+            if (SlimBindings.Types.TryGetValue(name, out var reg)) return reg;
+            if (name.IndexOf('.') >= 0 && FindType(name) is Type full) return full;
+            foreach (var ns in _usings)
+                if (FindType(ns + "." + name) is Type t) return t;
+            return null;
+        }
+
+        Type ResolveTypeOrThrow(string name, int pos)
+        {
+            var t = ResolveType(name) ?? throw new SlimCsException($"unknown type '{name}'", pos);
+            if (!IsSupported(t)) throw new SlimCsException($"type '{t}' is not supported", pos);
+            return t;
+        }
+
+        /// <summary>A name that is not a local: a type or a namespace prefix.</summary>
+        Type BindNonLocalName(NameExpr n)
+        {
+            if (ResolveType(n.Name) is Type t)
+            {
+                n.M = new Member { Kind = MemberKind.Type, StaticType = t };
+                return n.Type = TTypeRef;
+            }
+            if (IsNamespace(n.Name))
+            {
+                n.M = new Member { Kind = MemberKind.Namespace, Namespace = n.Name };
+                return n.Type = TNamespace;
+            }
+            throw new SlimCsException($"undefined variable '{n.Name}'", n.Pos);
+        }
+
+        static Member? MemberOf(Expr e) => e is NameExpr n ? n.M : e is MemberExpr m ? m.M : null;
+
+        Type BindMember(MemberExpr m)
+        {
+            var tt = Bind(m.Target);
+            var tm = MemberOf(m.Target);
+            if (tt == TNamespace)
+            {
+                var full = tm!.Namespace + "." + m.Name;
+                if (FindType(full) is Type t) { m.M = new Member { Kind = MemberKind.Type, StaticType = t }; return m.Type = TTypeRef; }
+                if (IsNamespace(full)) { m.M = new Member { Kind = MemberKind.Namespace, Namespace = full }; return m.Type = TNamespace; }
+                throw new SlimCsException($"'{m.Name}' does not exist in namespace '{tm.Namespace}'", m.Pos);
+            }
+            bool isStatic = tt == TTypeRef;
+            if (tt == TMethodGroup) throw new SlimCsException("method group has no members", m.Pos);
+            var owner = isStatic ? tm!.StaticType! : tt;
+            var flags = BindingFlags.Public | (isStatic ? BindingFlags.Static : BindingFlags.Instance);
+
+            var field = owner.GetField(m.Name, flags);
+            if (field != null)
+            {
+                if (field.IsLiteral)
+                {
+                    m.M = new Member { Kind = MemberKind.Const, ConstValue = field.GetRawConstantValue() };
+                    return m.Type = field.FieldType.IsEnum ? field.FieldType : field.FieldType;
+                }
+                if (!IsSupported(field.FieldType)) throw new SlimCsException($"field type '{field.FieldType}' is not supported", m.Pos);
+                if (!isStatic && IsStruct(owner))
+                    m.M = new Member { Kind = MemberKind.StructField, Field = field, Offset = SlimBindings.OffsetOf(owner, field) };
+                else
+                    m.M = new Member { Kind = MemberKind.Field, Field = field, IsStatic = isStatic };
+                return m.Type = field.FieldType;
+            }
+            var prop = owner.GetProperty(m.Name, flags);
+            if (prop != null && prop.GetIndexParameters().Length == 0)
+            {
+                if (!IsSupported(prop.PropertyType)) throw new SlimCsException($"property type '{prop.PropertyType}' is not supported", m.Pos);
+                m.M = new Member { Kind = MemberKind.Property, Property = prop, IsStatic = isStatic };
+                return m.Type = prop.PropertyType;
+            }
+            if (owner.GetMethods(flags).Any(x => x.Name == m.Name))
+            {
+                m.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = owner, IsStatic = isStatic };
+                return m.Type = TMethodGroup;
+            }
+            throw new SlimCsException($"'{owner.Name}' has no public {(isStatic ? "static " : "")}member '{m.Name}'", m.Pos);
+        }
+
+        // ---------------- overload resolution ----------------
+
+        int ArgScore(Expr arg, Type param)
+        {
+            var at = Bind(arg);
+            if (at == param) return 3;
+            if (ImplicitlyConvertible(at, param)) return 1;
+            return -1;
+        }
+
+        T? PickOverload<T>(IEnumerable<T> candidates, List<Expr> args) where T : MethodBase
+        {
+            T? best = null;
+            int bestScore = -1;
+            foreach (var c in candidates)
+            {
+                if (c.IsGenericMethodDefinition) continue;
+                var ps = c.GetParameters();
+                if (ps.Length != args.Count) continue;
+                int score = 0;
+                foreach (var (p, a) in ps.Zip(args, (p, a) => (p, a)))
+                {
+                    if (p.ParameterType.IsByRef || p.ParameterType.IsPointer || !IsSupported(p.ParameterType)) { score = -1; break; }
+                    int s = ArgScore(a, p.ParameterType);
+                    if (s < 0) { score = -1; break; }
+                    score += s;
+                }
+                if (score > bestScore) { best = c; bestScore = score; }
+            }
+            return best;
+        }
+
+        Type BindCall(CallExpr c)
+        {
+            if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup)
+                throw new SlimCsException("only methods can be called", c.Pos);
+            var g = callee.M!;
+            var flags = BindingFlags.Public | (g.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
+            var method = PickOverload(g.DeclaringType!.GetMethods(flags).Where(x => x.Name == callee.Name), c.Args)
+                ?? throw new SlimCsException($"no overload of '{callee.Name}' matches the arguments", c.Pos);
+            if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
+                throw new SlimCsException($"return type '{method.ReturnType}' is not supported", c.Pos);
+            c.Method = method;
+            c.Receiver = g.IsStatic ? null : callee.Target;
+            return c.Type = method.ReturnType;
+        }
+
+        Type BindNew(NewExpr n)
+        {
+            var t = ResolveTypeOrThrow(n.TypeName, n.Pos);
+            if (IsStruct(t) && n.Args.Count == 0) return n.Type = t; // zero-init
+            n.Ctor = PickOverload(t.GetConstructors(), n.Args)
+                ?? throw new SlimCsException($"no constructor of '{t.Name}' matches the arguments", n.Pos);
+            return n.Type = t;
+        }
+
+        static readonly Dictionary<string, string> OpNames = new Dictionary<string, string>
+        {
+            ["+"] = "op_Addition", ["-"] = "op_Subtraction", ["*"] = "op_Multiply", ["/"] = "op_Division", ["%"] = "op_Modulus",
+            ["&"] = "op_BitwiseAnd", ["|"] = "op_BitwiseOr", ["^"] = "op_ExclusiveOr",
+            ["=="] = "op_Equality", ["!="] = "op_Inequality", ["<"] = "op_LessThan", [">"] = "op_GreaterThan",
+            ["<="] = "op_LessThanOrEqual", [">="] = "op_GreaterThanOrEqual",
+        };
+
+        /// <summary>User-defined operator on either operand type (C# rules, simplified).</summary>
+        MethodInfo? FindOperator(string op, Expr l, Expr r)
+        {
+            if (!OpNames.TryGetValue(op, out var name)) return null;
+            var lt = Bind(l); var rt = Bind(r);
+            var cands = new List<MethodInfo>();
+            foreach (var t in new[] { lt, rt }.Distinct())
+                if (!t.IsPrimitive && t != TString && t != TNull && !IsMarker(t))
+                    cands.AddRange(t.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(m => m.Name == name));
+            return cands.Count == 0 ? null : PickOverload(cands, new List<Expr> { l, r });
+        }
+
+        // ---------------- places (addressable value-type storage in the frame) ----------------
+
+        /// <summary>Address of a value-type local or a field of one (no copy).</summary>
+        bool TryPlace(Expr e, out int addr)
+        {
+            Bind(e);
+            if (e is NameExpr n && n.Local != null && !IsRef(n.Local.Type)) { addr = n.Local.Slot; return true; }
+            if (e is MemberExpr m && m.M!.Kind == MemberKind.StructField && TryPlace(m.Target, out var a)) { addr = a + m.M.Offset; return true; }
+            addr = -1;
+            return false;
+        }
+
+        /// <summary>Address of a struct value: its place, or a temp holding it.</summary>
+        int StructAddr(Expr e) => TryPlace(e, out var a) ? a : Any(e);
+
+        // ---------------- emission ----------------
+
+        int AnyMember(MemberExpr m)
+        {
+            if (m.M!.Kind == MemberKind.StructField) return StructAddr(m.Target) + m.M.Offset;
+            int t = Temp(m.Type!);
+            IntoMember(m, t);
+            return t;
+        }
+
+        void IntoMember(MemberExpr m, int dst)
+        {
+            var mm = m.M!;
+            switch (mm.Kind)
+            {
+                case MemberKind.Const:
+                    if (dst >= 0) EmitConst(dst, ConstOf(mm.ConstValue, m.Type!), m.Type!);
+                    return;
+                case MemberKind.StructField:
+                    if (dst >= 0) EmitMove(dst, StructAddr(m.Target) + mm.Offset, m.Type!);
+                    return;
+                case MemberKind.Field:
+                    EmitMemberAccess(SiteKind.FieldGet, mm.Field!, null, mm.IsStatic ? null : m.Target, null, dst < 0 ? Temp(m.Type!) : dst, m.Type!);
+                    return;
+                case MemberKind.Property:
+                    var getter = mm.Property!.GetGetMethod() ?? throw new SlimCsException($"property '{m.Name}' has no getter", m.Pos);
+                    EmitCall(getter, mm.IsStatic ? null : m.Target, Array.Empty<Expr>(), dst < 0 ? Temp(m.Type!) : dst);
+                    return;
+            }
+            throw new SlimCsException($"'{m.Name}' is not a value", m.Pos);
+        }
+
+        static object ConstOf(object? v, Type t)
+        {
+            if (t.IsEnum) return Convert.ToInt64(v) is var l && (Type.GetTypeCode(t) == TypeCode.Int64 || Type.GetTypeCode(t) == TypeCode.UInt64) ? (object)l : (int)l;
+            return v!;
+        }
+
+        /// <summary>Stores the value of `value` (already of the member's type) into a non-local target.</summary>
+        void StoreToMember(MemberExpr m, int src)
+        {
+            var mm = m.M!;
+            switch (mm.Kind)
+            {
+                case MemberKind.StructField:
+                    if (!TryPlace(m.Target, out var a))
+                        throw new SlimCsException($"cannot modify '{m.Name}': the containing struct is not a variable", m.Pos);
+                    EmitMove(a + mm.Offset, src, m.Type!);
+                    return;
+                case MemberKind.Field:
+                    EmitMemberAccess(SiteKind.FieldSet, mm.Field!, src, mm.IsStatic ? null : m.Target, null, -1, null);
+                    return;
+                case MemberKind.Property:
+                    var setter = mm.Property!.GetSetMethod() ?? throw new SlimCsException($"property '{m.Name}' is read-only", m.Pos);
+                    EmitCallRaw(setter, mm.IsStatic ? null : m.Target, new[] { src }, -1);
+                    return;
+            }
+            throw new SlimCsException($"cannot assign to '{m.Name}'", m.Pos);
+        }
+
+        void EmitCall(MethodBase method, Expr? receiver, IList<Expr> args, int dst)
+        {
+            var ps = method.GetParameters();
+            var argOps = new int[args.Count];
+            for (int i = 0; i < args.Count; i++) argOps[i] = AnyAs(args[i], ps[i].ParameterType);
+            EmitCallRaw(method, receiver, argOps, dst);
+        }
+
+        void EmitCallRaw(MethodBase method, Expr? receiver, int[] argOps, int dst)
+        {
+            var ret = method is MethodInfo mi ? mi.ReturnType : method is ConstructorInfo ci ? ci.DeclaringType! : TVoid;
+            bool hasRet = ret != TVoid;
+            if (hasRet && dst < 0) dst = Temp(ret);
+            var ops = new List<int>();
+            if (hasRet) ops.Add(dst);
+            Type? recvType = null;
+            if (receiver != null && !(method is ConstructorInfo))
+            {
+                recvType = Bind(receiver);
+                ops.Add(IsStruct(recvType) ? StructAddr(receiver) : Any(receiver));
+                recvType = method.DeclaringType!.IsValueType ? recvType : method.DeclaringType;
+            }
+            ops.AddRange(argOps);
+            if (SlimBindings.Wrappers.TryGetValue(method, out var fn))
+            {
+                long p = (long)fn;
+                _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);
+            }
+            else
+            {
+                var site = new CallSite
+                {
+                    Kind = method is ConstructorInfo ? SiteKind.Ctor : SiteKind.Method,
+                    Method = method,
+                    ResultType = hasRet ? ret : null,
+                    ReceiverType = recvType,
+                    ArgTypes = method.GetParameters().Select(x => x.ParameterType).ToArray(),
+                };
+                _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
+            }
+            _code.AddRange(ops);
+            _lastInc = _lastMov = -1;
+        }
+
+        void EmitMemberAccess(SiteKind kind, FieldInfo field, int? valueOp, Expr? receiver, object? _, int dst, Type? resultType)
+        {
+            var ops = new List<int>();
+            if (kind == SiteKind.FieldGet) ops.Add(dst);
+            Type? recvType = null;
+            if (receiver != null)
+            {
+                recvType = Bind(receiver);
+                ops.Add(IsStruct(recvType) ? StructAddr(receiver) : Any(receiver));
+            }
+            if (kind == SiteKind.FieldSet) ops.Add(valueOp!.Value);
+            var site = new CallSite
+            {
+                Kind = kind,
+                Field = field,
+                ResultType = kind == SiteKind.FieldGet ? field.FieldType : null,
+                ReceiverType = recvType,
+                ArgTypes = kind == SiteKind.FieldSet ? new[] { field.FieldType } : Type.EmptyTypes,
+            };
+            if (SlimBindings.FieldWrappers.TryGetValue((field, kind == SiteKind.FieldSet), out var fn))
+            {
+                long p = (long)fn;
+                _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);
+            }
+            else
+            {
+                _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
+            }
+            _code.AddRange(ops);
+            _lastInc = _lastMov = -1;
+        }
+
+        void IntoNew(NewExpr n, int dst)
+        {
+            if (dst < 0) dst = Temp(n.Type!);
+            if (n.Ctor == null) { Emit(Op.ZeroBytes, dst, SlotBytes(n.Type!)); return; }
+            EmitCall(n.Ctor, null, n.Args, dst);
+        }
+
+        /// <summary>Assignment to a field/property target (locals and struct places are handled by the caller).</summary>
+        void AssignMember(AssignExpr a, MemberExpr target, int dst)
+        {
+            var tt = target.Type!;
+            int src;
+            if (a.Compound == null) src = AnyAs(a.Value, tt);
+            else
+            {
+                var bt = a.Compound.Type!;
+                int tmp = Temp(bt);
+                Into(a.Compound, tmp);
+                if (bt == tt) src = tmp;
+                else { src = Temp(tt); EmitConvert(src, tmp, bt, tt); }
+            }
+            StoreToMember(target, src);
+            if (dst >= 0) EmitMove(dst, src, tt);
+        }
+    }
+}

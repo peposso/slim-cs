@@ -65,9 +65,6 @@ public class LoopBench
 
     [Benchmark] public int SlimCs() => _slim(N);
 
-    Func<int, int> _calli = null!;
-    [GlobalSetup(Target = nameof(Calli))] public void SetupCalli() => _calli = global::SlimCs.Experimental.CalliVm.CompileInt("n", Src);
-    [Benchmark] public int Calli() => _calli(N);
 }
 
 [MemoryDiagnoser]
@@ -93,9 +90,6 @@ public class FibBench
 
     [Benchmark] public int SlimCs() => _slim(N);
 
-    Func<int, int> _calli = null!;
-    [GlobalSetup(Target = nameof(Calli))] public void SetupCalli() => _calli = global::SlimCs.Experimental.CalliVm.CompileInt("n", Src);
-    [Benchmark] public int Calli() => _calli(N);
 }
 
 [MemoryDiagnoser]
@@ -121,7 +115,4 @@ public class FloatBench
 
     [Benchmark] public double SlimCs() => _slim(N);
 
-    Func<int, double> _calli = null!;
-    [GlobalSetup(Target = nameof(Calli))] public void SetupCalli() => _calli = global::SlimCs.Experimental.CalliVm.CompileDouble("n", Src);
-    [Benchmark] public double Calli() => _calli(N);
 }

@@ -8,7 +8,7 @@ namespace SlimCs
     {
         [Il2CppSetOption(Option.NullChecks, false)]
         [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
-        public static void Exec(int* code, long* s, object?[] refs, object?[] pool)
+        public static void Exec(int* code, byte* s, object?[] refs, object?[] pool)
         {
             int* ip = code;
             while (true)
@@ -16,13 +16,19 @@ namespace SlimCs
                 switch (*ip)
                 {
                     case Op.Ret: return;
+                    case Op.CallW: ((delegate*<byte*, object?[], int*, void>)(void*)((ulong)(uint)ip[1] | ((ulong)(uint)ip[2] << 32)))(s, refs, ip + 4); ip += 4 + ip[3]; continue;
+                    case Op.CallR: Interop.Invoke((CallSite)pool[ip[1]]!, s, refs, ip + 3); ip += 3 + ip[2]; continue;
+                    case Op.ZeroBytes: System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(s + ip[1], 0, (uint)ip[2]); ip += 3; continue;
+                    case Op.RefEq: *(int*)(s + ip[1]) = ReferenceEquals(refs[ip[2]], refs[ip[3]]) ? 1 : 0; ip += 4; continue;
+                    case Op.RefNe: *(int*)(s + ip[1]) = ReferenceEquals(refs[ip[2]], refs[ip[3]]) ? 0 : 1; ip += 4; continue;
                     case Op.Jmp: ip = code + ip[1]; continue;
                     case Op.JmpIf: if (*(int*)(s + ip[1]) != 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                     case Op.JmpIfNot: if (*(int*)(s + ip[1]) == 0) { ip = code + ip[2]; continue; } ip += 3; continue;
-                    case Op.Mov: *(s + ip[1]) = *(s + ip[2]); ip += 3; continue;
-                    case Op.Mov2: *(s + ip[1]) = *(s + ip[2]); *(s + ip[3]) = *(s + ip[4]); ip += 5; continue;
+                    case Op.Mov: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip += 3; continue;
+                    case Op.Mov2: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(long*)(s + ip[3]) = *(long*)(s + ip[4]); ip += 5; continue;
+                    case Op.MovBytes: System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + ip[1], s + ip[2], (uint)ip[3]); ip += 4; continue;
                     case Op.MovRef: refs[ip[1]] = refs[ip[2]]; ip += 3; continue;
-                    case Op.Const: *(s + ip[1]) = (long)(uint)ip[2] | ((long)ip[3] << 32); ip += 4; continue;
+                    case Op.Const: *(long*)(s + ip[1]) = (long)(uint)ip[2] | ((long)ip[3] << 32); ip += 4; continue;
                     case Op.ConstRef: refs[ip[1]] = pool[ip[2]]; ip += 3; continue;
                     case Op.AddI32: *(int*)(s + ip[1]) = *(int*)(s + ip[2]) + *(int*)(s + ip[3]); ip += 4; continue;
                     case Op.SubI32: *(int*)(s + ip[1]) = *(int*)(s + ip[2]) - *(int*)(s + ip[3]); ip += 4; continue;
