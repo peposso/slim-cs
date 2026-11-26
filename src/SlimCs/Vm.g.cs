@@ -17,7 +17,7 @@ namespace SlimCs
                 {
                     case Op.Ret: return;
                     case Op.CallW: ((delegate*<byte*, object?[], int*, void>)(void*)((ulong)(uint)ip[1] | ((ulong)(uint)ip[2] << 32)))(s, refs, ip + 4); ip += 4 + ip[3]; continue;
-                    case Op.CallD: ((Invoker)pool[ip[1]]!).Invoke(s, refs, ip + 3); ip += 3 + ip[2]; continue;
+                    case Op.CallD: System.Runtime.CompilerServices.Unsafe.As<Invoker>(pool[ip[1]])!.Invoke(s, refs, ip + 3); ip += 3 + ip[2]; continue;
                     case Op.RefToPtr: System.Runtime.CompilerServices.Unsafe.Write(s + ip[1], System.Runtime.CompilerServices.Unsafe.As<object?, System.IntPtr>(ref refs[ip[2]])); ip += 3; continue;
                     case Op.PtrToRef: refs[ip[1]] = System.Runtime.CompilerServices.Unsafe.As<System.IntPtr, object?>(ref *(System.IntPtr*)(s + ip[2])); ip += 3; continue;
                     case Op.CallR: Interop.Invoke((CallSite)pool[ip[1]]!, s, refs, ip + 3); ip += 3 + ip[2]; continue;

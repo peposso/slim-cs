@@ -14,35 +14,15 @@ namespace SlimCs
     internal abstract unsafe class PtrInvoker : Invoker
     {
         protected readonly IntPtr Fn, Mi;
-        protected readonly int Mode; // 0 static, 1 struct this (address), 2 class this, 3 struct ctor, 4 class ctor
-        protected readonly Type? Class;
+        protected readonly Type? Class; // PN (class ctor) only
 
-        protected PtrInvoker(IntPtr fn, IntPtr mi, int mode, Type? cls) { Fn = fn; Mi = mi; Mode = mode; Class = cls; }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        protected IntPtr This(byte* s, object?[] r, int op) => Mode == 1 ? (IntPtr)(s + op) : P.ObjPtr(r[op]);
+        protected PtrInvoker(IntPtr fn, IntPtr mi, Type? cls) { Fn = fn; Mi = mi; Class = cls; }
     }
 
-    /// <summary>Frame access with native argument types (reference types travel as IntPtr object pointers).</summary>
-    internal static unsafe class P
+    internal static class P
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static IntPtr ObjPtr(object? o) => Unsafe.As<object?, IntPtr>(ref o);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static object? PtrObj(IntPtr p) => Unsafe.As<IntPtr, object?>(ref p);
-
-        // No typeof(T) checks here: on IL2CPP they are real Type comparisons per call. Reference-type
-        // operands are converted to raw pointers in value slots by the VM (RefToPtr / PtrToRef) instead.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static T R<T>(byte* s, object?[] r, int op) => Unsafe.Read<T>(s + op);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void W<T>(byte* s, object?[] r, int op, T value)
-        {
-            if (Unsafe.SizeOf<T>() < sizeof(int)) *(int*)(s + op) = 0;
-            Unsafe.Write(s + op, value);
-        }
     }
 
     internal static unsafe class PtrInvokers
@@ -98,8 +78,7 @@ namespace SlimCs
                 args.Add(nr);
             }
             int n = m.GetParameters().Length;
-            var shapes = hasRet ? PtrInvokerShapes.Funcs : PtrInvokerShapes.Actions;
-            if (n >= shapes.Length) return null;
+            if (n > 5) return null;
 
             // the generated function does not run the type's static constructor itself (callers do in IL2CPP)
             RuntimeHelpers.RunClassConstructor(dt.TypeHandle);
@@ -107,9 +86,13 @@ namespace SlimCs
             IntPtr fn = *(IntPtr*)mi; // MethodInfo::methodPointer
             if (fn == IntPtr.Zero) return null;
 
-            int mode = isCtor ? (dt.IsValueType ? 3 : 4) : m.IsStatic ? 0 : dt.IsValueType ? 1 : 2;
-            var it = args.Count == 0 ? shapes[n] : shapes[n].MakeGenericType(args.ToArray());
-            return (Invoker)Activator.CreateInstance(it, fn, mi, mode, isCtor && !dt.IsValueType ? dt : null)!;
+            // struct ctor == struct instance void method with this = destination address
+            var shapes2 = isCtor ? (dt.IsValueType ? PtrInvokerShapes.PVA : PtrInvokerShapes.PNA)
+                : m.IsStatic ? (hasRet ? PtrInvokerShapes.PSF : PtrInvokerShapes.PSA)
+                : dt.IsValueType ? (hasRet ? PtrInvokerShapes.PVF : PtrInvokerShapes.PVA)
+                : (hasRet ? PtrInvokerShapes.PCF : PtrInvokerShapes.PCA);
+            var it = args.Count == 0 ? shapes2[n] : shapes2[n].MakeGenericType(args.ToArray());
+            return (Invoker)Activator.CreateInstance(it, fn, mi, isCtor && !dt.IsValueType ? dt : null)!;
         }
     }
 }

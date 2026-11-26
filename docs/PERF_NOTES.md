@@ -38,7 +38,9 @@
   - DLC で増える型はヒントを本体に書けないので共有ジェネリック（遅い経路）のまま。
 - **IL2CPP メソッドポインタ方式**: `MethodHandle.Value` = native `MethodInfo*`、先頭フィールド `methodPointer` を `delegate* unmanaged[Cdecl]<args..., IntPtr methodInfo, R>` で直接 calli（生成 C++ は `R f([T*/Object* this,] args..., const MethodInfo*)`）。ctor も呼べる（構造体は結果スロットに in-place 構築）。
   - Vector3 100k: 1.83ms / ctor ループ: 1.37ms（生成ラッパー 0.82 / 0.61、delegate+ヒント 2.5、YS 3.4）。
-  - **`typeof(T) == typeof(X)` は IL2CPP では定数畳み込みされず毎回 Type 比較になる**。これを Invoker から除いただけで 21.7ms → 1.83ms。型による分岐は `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` / `Unsafe.SizeOf<T>()` か、コンパイル時に済ませる（参照型は VM の `RefToPtr`/`PtrToRef` で事前変換）。
+  - Invoker 内の `typeof(T) == typeof(IntPtr)` 分岐（ジェネリック補助メソッド `P.R<T>` 経由）を除いたら 21.7ms → 1.83ms（Unity 6000.3 で観測）。生成対象のインスタンス化なら `typeof` 比較は畳み込まれるはず（Unity 6.6 では確認済みとのこと）なので、主因は実行時にどのインスタンス化が選ばれたか／ジェネリック補助メソッド経由の rgctx の方かもしれない。いずれにせよ型分岐はコンパイル時に済ませる方針（参照型は VM の `RefToPtr`/`PtrToRef` で事前変換）。
+  - 呼び出し種別ごとのクラス分割（モード分岐除去）・`Unsafe.Read/Write` 直書き・`Unsafe.As<Invoker>` でキャスト除去 → ほぼ変化なし（1.70 → 1.67ms）。生成 C++ は既に最小（引数 read ×n + C 関数 1 回 + 結果 write）。
+  - 生成ラッパーとの残差（約 4ns/呼び出し）は主に (a) 仮想 `Invoke` の間接呼び出し、(b) 呼び先が別翻訳単位の実関数で **インライン化されない**（生成ラッパーは `a + b` が IL2CPP の `_inline` 版に展開され本体が埋め込まれる）、(c) 翻訳単位をまたぐ `IntPtr_op_Explicit` 呼び出し。ここが方式の下限に近い。
   - 型引数はネイティブ型（bool→byte, char→ushort, 参照型→IntPtr）。静的コンストラクタは直接呼びでは走らないので事前に `RunClassConstructor`。上書き可能な virtual は対象外。
 
 ## C# → スクリプト呼び出し（Delegate）

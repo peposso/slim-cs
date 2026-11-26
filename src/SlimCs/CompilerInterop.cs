@@ -364,7 +364,11 @@ namespace SlimCs
                 // reference-type args/results travel as raw object pointers in value slots
                 bool isCtor = method is ConstructorInfo;
                 int k = hasRet ? 1 : 0;
-                if (recvType != null) k++;
+                if (recvType != null)
+                {
+                    if (!recvType.IsValueType) { int t = Temp(TLong); Emit(Op.RefToPtr, t, ops[k]); ops[k] = t; }
+                    k++;
+                }
                 var ps = method.GetParameters();
                 for (int i = 0; i < ps.Length; i++, k++)
                     if (!ps[i].ParameterType.IsValueType)

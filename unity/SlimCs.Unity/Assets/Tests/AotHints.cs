@@ -17,10 +17,10 @@ namespace SlimCs.PerfTests
             AotHint.SF2<Vector3, float, Vector3>();   // op_Multiply(Vector3, float)
             AotHint.SF0<Vector3>();                   // get_zero
             // method-pointer invokers (native type args)
-            AotHint.PF2<Vector3, Vector3, Vector3>();
-            AotHint.PF2<Vector3, float, Vector3>();
-            AotHint.PF0<Vector3>();
-            AotHint.PA3<float, float, float>();       // Vector3..ctor(float, float, float)
+            AotHint.PSF2<Vector3, Vector3, Vector3>();
+            AotHint.PSF2<Vector3, float, Vector3>();
+            AotHint.PSF0<Vector3>();
+            AotHint.PVA3<float, float, float>();      // Vector3..ctor(float, float, float)
         }
     }
 }

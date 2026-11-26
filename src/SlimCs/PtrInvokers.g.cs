@@ -2,182 +2,443 @@
 #nullable enable
 namespace SlimCs
 {
-    internal sealed unsafe class IPF0<TR> : PtrInvoker
+    internal sealed unsafe class IPSF0<TR> : PtrInvoker
     {
-        public IPF0(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSF0(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode == 0) P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<System.IntPtr, TR>)Fn)(Mi));
-            else P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, TR>)Fn)(This(s, r, o[1]), Mi));
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, TR>)Fn)(Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
         }
     }
-    internal sealed unsafe class IPA0 : PtrInvoker
+    internal sealed unsafe class IPSA0 : PtrInvoker
     {
-        public IPA0(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSA0(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode >= 3)
-            {
-                // constructor: struct -> construct in place at the destination; class -> allocate, then run .ctor
-                object? obj = Mode == 4 ? System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!) : null;
-                System.IntPtr thisPtr = Mode == 3 ? (System.IntPtr)(s + o[0]) : P.ObjPtr(obj);
-                ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, void>)Fn)(thisPtr, Mi);
-                if (Mode == 4) r[o[0]] = obj;
-            }
-            else if (Mode == 0) ((delegate* unmanaged[Cdecl]<System.IntPtr, void>)Fn)(Mi);
-            else ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, void>)Fn)(This(s, r, o[0]), Mi);
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, void>)Fn)(Mi);
         }
     }
-    internal sealed unsafe class IPF1<T1, TR> : PtrInvoker
+    internal sealed unsafe class IPSF1<T1, TR> : PtrInvoker
     {
-        public IPF1(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSF1(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode == 0) P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<T1, System.IntPtr, TR>)Fn)(P.R<T1>(s, r, o[1]), Mi));
-            else P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, TR>)Fn)(This(s, r, o[1]), P.R<T1>(s, r, o[2]), Mi));
+            var v = ((delegate* unmanaged[Cdecl]<T1, System.IntPtr, TR>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
         }
     }
-    internal sealed unsafe class IPA1<T1> : PtrInvoker
+    internal sealed unsafe class IPSA1<T1> : PtrInvoker
     {
-        public IPA1(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSA1(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode >= 3)
-            {
-                // constructor: struct -> construct in place at the destination; class -> allocate, then run .ctor
-                object? obj = Mode == 4 ? System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!) : null;
-                System.IntPtr thisPtr = Mode == 3 ? (System.IntPtr)(s + o[0]) : P.ObjPtr(obj);
-                ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, void>)Fn)(thisPtr, P.R<T1>(s, r, o[1]), Mi);
-                if (Mode == 4) r[o[0]] = obj;
-            }
-            else if (Mode == 0) ((delegate* unmanaged[Cdecl]<T1, System.IntPtr, void>)Fn)(P.R<T1>(s, r, o[0]), Mi);
-            else ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, void>)Fn)(This(s, r, o[0]), P.R<T1>(s, r, o[1]), Mi);
+            ((delegate* unmanaged[Cdecl]<T1, System.IntPtr, void>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[0]), Mi);
         }
     }
-    internal sealed unsafe class IPF2<T1, T2, TR> : PtrInvoker
+    internal sealed unsafe class IPSF2<T1, T2, TR> : PtrInvoker
     {
-        public IPF2(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSF2(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode == 0) P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<T1, T2, System.IntPtr, TR>)Fn)(P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), Mi));
-            else P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, TR>)Fn)(This(s, r, o[1]), P.R<T1>(s, r, o[2]), P.R<T2>(s, r, o[3]), Mi));
+            var v = ((delegate* unmanaged[Cdecl]<T1, T2, System.IntPtr, TR>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
         }
     }
-    internal sealed unsafe class IPA2<T1, T2> : PtrInvoker
+    internal sealed unsafe class IPSA2<T1, T2> : PtrInvoker
     {
-        public IPA2(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSA2(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode >= 3)
-            {
-                // constructor: struct -> construct in place at the destination; class -> allocate, then run .ctor
-                object? obj = Mode == 4 ? System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!) : null;
-                System.IntPtr thisPtr = Mode == 3 ? (System.IntPtr)(s + o[0]) : P.ObjPtr(obj);
-                ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, void>)Fn)(thisPtr, P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), Mi);
-                if (Mode == 4) r[o[0]] = obj;
-            }
-            else if (Mode == 0) ((delegate* unmanaged[Cdecl]<T1, T2, System.IntPtr, void>)Fn)(P.R<T1>(s, r, o[0]), P.R<T2>(s, r, o[1]), Mi);
-            else ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, void>)Fn)(This(s, r, o[0]), P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), Mi);
+            ((delegate* unmanaged[Cdecl]<T1, T2, System.IntPtr, void>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[1]), Mi);
         }
     }
-    internal sealed unsafe class IPF3<T1, T2, T3, TR> : PtrInvoker
+    internal sealed unsafe class IPSF3<T1, T2, T3, TR> : PtrInvoker
     {
-        public IPF3(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSF3(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode == 0) P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<T1, T2, T3, System.IntPtr, TR>)Fn)(P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), Mi));
-            else P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, TR>)Fn)(This(s, r, o[1]), P.R<T1>(s, r, o[2]), P.R<T2>(s, r, o[3]), P.R<T3>(s, r, o[4]), Mi));
+            var v = ((delegate* unmanaged[Cdecl]<T1, T2, T3, System.IntPtr, TR>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
         }
     }
-    internal sealed unsafe class IPA3<T1, T2, T3> : PtrInvoker
+    internal sealed unsafe class IPSA3<T1, T2, T3> : PtrInvoker
     {
-        public IPA3(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSA3(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode >= 3)
-            {
-                // constructor: struct -> construct in place at the destination; class -> allocate, then run .ctor
-                object? obj = Mode == 4 ? System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!) : null;
-                System.IntPtr thisPtr = Mode == 3 ? (System.IntPtr)(s + o[0]) : P.ObjPtr(obj);
-                ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, void>)Fn)(thisPtr, P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), Mi);
-                if (Mode == 4) r[o[0]] = obj;
-            }
-            else if (Mode == 0) ((delegate* unmanaged[Cdecl]<T1, T2, T3, System.IntPtr, void>)Fn)(P.R<T1>(s, r, o[0]), P.R<T2>(s, r, o[1]), P.R<T3>(s, r, o[2]), Mi);
-            else ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, void>)Fn)(This(s, r, o[0]), P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), Mi);
+            ((delegate* unmanaged[Cdecl]<T1, T2, T3, System.IntPtr, void>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[2]), Mi);
         }
     }
-    internal sealed unsafe class IPF4<T1, T2, T3, T4, TR> : PtrInvoker
+    internal sealed unsafe class IPSF4<T1, T2, T3, T4, TR> : PtrInvoker
     {
-        public IPF4(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSF4(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode == 0) P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, System.IntPtr, TR>)Fn)(P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), P.R<T4>(s, r, o[4]), Mi));
-            else P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, TR>)Fn)(This(s, r, o[1]), P.R<T1>(s, r, o[2]), P.R<T2>(s, r, o[3]), P.R<T3>(s, r, o[4]), P.R<T4>(s, r, o[5]), Mi));
+            var v = ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, System.IntPtr, TR>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
         }
     }
-    internal sealed unsafe class IPA4<T1, T2, T3, T4> : PtrInvoker
+    internal sealed unsafe class IPSA4<T1, T2, T3, T4> : PtrInvoker
     {
-        public IPA4(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSA4(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode >= 3)
-            {
-                // constructor: struct -> construct in place at the destination; class -> allocate, then run .ctor
-                object? obj = Mode == 4 ? System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!) : null;
-                System.IntPtr thisPtr = Mode == 3 ? (System.IntPtr)(s + o[0]) : P.ObjPtr(obj);
-                ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, void>)Fn)(thisPtr, P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), P.R<T4>(s, r, o[4]), Mi);
-                if (Mode == 4) r[o[0]] = obj;
-            }
-            else if (Mode == 0) ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, System.IntPtr, void>)Fn)(P.R<T1>(s, r, o[0]), P.R<T2>(s, r, o[1]), P.R<T3>(s, r, o[2]), P.R<T4>(s, r, o[3]), Mi);
-            else ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, void>)Fn)(This(s, r, o[0]), P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), P.R<T4>(s, r, o[4]), Mi);
+            ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, System.IntPtr, void>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[3]), Mi);
         }
     }
-    internal sealed unsafe class IPF5<T1, T2, T3, T4, T5, TR> : PtrInvoker
+    internal sealed unsafe class IPSF5<T1, T2, T3, T4, T5, TR> : PtrInvoker
     {
-        public IPF5(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSF5(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode == 0) P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, T5, System.IntPtr, TR>)Fn)(P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), P.R<T4>(s, r, o[4]), P.R<T5>(s, r, o[5]), Mi));
-            else P.W(s, r, o[0], ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, TR>)Fn)(This(s, r, o[1]), P.R<T1>(s, r, o[2]), P.R<T2>(s, r, o[3]), P.R<T3>(s, r, o[4]), P.R<T4>(s, r, o[5]), P.R<T5>(s, r, o[6]), Mi));
+            var v = ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, T5, System.IntPtr, TR>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T5>(s + o[5]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
         }
     }
-    internal sealed unsafe class IPA5<T1, T2, T3, T4, T5> : PtrInvoker
+    internal sealed unsafe class IPSA5<T1, T2, T3, T4, T5> : PtrInvoker
     {
-        public IPA5(System.IntPtr fn, System.IntPtr mi, int mode, System.Type? cls) : base(fn, mi, mode, cls) { }
+        public IPSA5(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
         public override void Invoke(byte* s, object?[] r, int* o)
         {
-            if (Mode >= 3)
-            {
-                // constructor: struct -> construct in place at the destination; class -> allocate, then run .ctor
-                object? obj = Mode == 4 ? System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!) : null;
-                System.IntPtr thisPtr = Mode == 3 ? (System.IntPtr)(s + o[0]) : P.ObjPtr(obj);
-                ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, void>)Fn)(thisPtr, P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), P.R<T4>(s, r, o[4]), P.R<T5>(s, r, o[5]), Mi);
-                if (Mode == 4) r[o[0]] = obj;
-            }
-            else if (Mode == 0) ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, T5, System.IntPtr, void>)Fn)(P.R<T1>(s, r, o[0]), P.R<T2>(s, r, o[1]), P.R<T3>(s, r, o[2]), P.R<T4>(s, r, o[3]), P.R<T5>(s, r, o[4]), Mi);
-            else ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, void>)Fn)(This(s, r, o[0]), P.R<T1>(s, r, o[1]), P.R<T2>(s, r, o[2]), P.R<T3>(s, r, o[3]), P.R<T4>(s, r, o[4]), P.R<T5>(s, r, o[5]), Mi);
+            ((delegate* unmanaged[Cdecl]<T1, T2, T3, T4, T5, System.IntPtr, void>)Fn)(System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T5>(s + o[4]), Mi);
+        }
+    }
+    internal sealed unsafe class IPVF0<TR> : PtrInvoker
+    {
+        public IPVF0(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, TR>)Fn)((System.IntPtr)(s + o[1]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPVA0 : PtrInvoker
+    {
+        public IPVA0(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, void>)Fn)((System.IntPtr)(s + o[0]), Mi);
+        }
+    }
+    internal sealed unsafe class IPVF1<T1, TR> : PtrInvoker
+    {
+        public IPVF1(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, TR>)Fn)((System.IntPtr)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPVA1<T1> : PtrInvoker
+    {
+        public IPVA1(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, void>)Fn)((System.IntPtr)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), Mi);
+        }
+    }
+    internal sealed unsafe class IPVF2<T1, T2, TR> : PtrInvoker
+    {
+        public IPVF2(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, TR>)Fn)((System.IntPtr)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPVA2<T1, T2> : PtrInvoker
+    {
+        public IPVA2(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, void>)Fn)((System.IntPtr)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), Mi);
+        }
+    }
+    internal sealed unsafe class IPVF3<T1, T2, T3, TR> : PtrInvoker
+    {
+        public IPVF3(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, TR>)Fn)((System.IntPtr)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[4]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPVA3<T1, T2, T3> : PtrInvoker
+    {
+        public IPVA3(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, void>)Fn)((System.IntPtr)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), Mi);
+        }
+    }
+    internal sealed unsafe class IPVF4<T1, T2, T3, T4, TR> : PtrInvoker
+    {
+        public IPVF4(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, TR>)Fn)((System.IntPtr)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[5]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPVA4<T1, T2, T3, T4> : PtrInvoker
+    {
+        public IPVA4(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, void>)Fn)((System.IntPtr)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), Mi);
+        }
+    }
+    internal sealed unsafe class IPVF5<T1, T2, T3, T4, T5, TR> : PtrInvoker
+    {
+        public IPVF5(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, TR>)Fn)((System.IntPtr)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[5]), System.Runtime.CompilerServices.Unsafe.Read<T5>(s + o[6]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPVA5<T1, T2, T3, T4, T5> : PtrInvoker
+    {
+        public IPVA5(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, void>)Fn)((System.IntPtr)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T5>(s + o[5]), Mi);
+        }
+    }
+    internal sealed unsafe class IPCF0<TR> : PtrInvoker
+    {
+        public IPCF0(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, TR>)Fn)(*(System.IntPtr*)(s + o[1]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPCA0 : PtrInvoker
+    {
+        public IPCA0(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, void>)Fn)(*(System.IntPtr*)(s + o[0]), Mi);
+        }
+    }
+    internal sealed unsafe class IPCF1<T1, TR> : PtrInvoker
+    {
+        public IPCF1(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, TR>)Fn)(*(System.IntPtr*)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPCA1<T1> : PtrInvoker
+    {
+        public IPCA1(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, void>)Fn)(*(System.IntPtr*)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), Mi);
+        }
+    }
+    internal sealed unsafe class IPCF2<T1, T2, TR> : PtrInvoker
+    {
+        public IPCF2(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, TR>)Fn)(*(System.IntPtr*)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPCA2<T1, T2> : PtrInvoker
+    {
+        public IPCA2(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, void>)Fn)(*(System.IntPtr*)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), Mi);
+        }
+    }
+    internal sealed unsafe class IPCF3<T1, T2, T3, TR> : PtrInvoker
+    {
+        public IPCF3(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, TR>)Fn)(*(System.IntPtr*)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[4]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPCA3<T1, T2, T3> : PtrInvoker
+    {
+        public IPCA3(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, void>)Fn)(*(System.IntPtr*)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), Mi);
+        }
+    }
+    internal sealed unsafe class IPCF4<T1, T2, T3, T4, TR> : PtrInvoker
+    {
+        public IPCF4(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, TR>)Fn)(*(System.IntPtr*)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[5]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPCA4<T1, T2, T3, T4> : PtrInvoker
+    {
+        public IPCA4(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, void>)Fn)(*(System.IntPtr*)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), Mi);
+        }
+    }
+    internal sealed unsafe class IPCF5<T1, T2, T3, T4, T5, TR> : PtrInvoker
+    {
+        public IPCF5(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            var v = ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, TR>)Fn)(*(System.IntPtr*)(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[5]), System.Runtime.CompilerServices.Unsafe.Read<T5>(s + o[6]), Mi);
+            if (System.Runtime.CompilerServices.Unsafe.SizeOf<TR>() < sizeof(int)) *(int*)(s + o[0]) = 0;
+            System.Runtime.CompilerServices.Unsafe.Write(s + o[0], v);
+        }
+    }
+    internal sealed unsafe class IPCA5<T1, T2, T3, T4, T5> : PtrInvoker
+    {
+        public IPCA5(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, void>)Fn)(*(System.IntPtr*)(s + o[0]), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T5>(s + o[5]), Mi);
+        }
+    }
+    internal sealed unsafe class IPNA0 : PtrInvoker
+    {
+        public IPNA0(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            object obj = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!);
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, System.IntPtr, void>)Fn)(P.ObjPtr(obj), Mi);
+            r[o[0]] = obj;
+        }
+    }
+    internal sealed unsafe class IPNA1<T1> : PtrInvoker
+    {
+        public IPNA1(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            object obj = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!);
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, System.IntPtr, void>)Fn)(P.ObjPtr(obj), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), Mi);
+            r[o[0]] = obj;
+        }
+    }
+    internal sealed unsafe class IPNA2<T1, T2> : PtrInvoker
+    {
+        public IPNA2(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            object obj = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!);
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, System.IntPtr, void>)Fn)(P.ObjPtr(obj), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), Mi);
+            r[o[0]] = obj;
+        }
+    }
+    internal sealed unsafe class IPNA3<T1, T2, T3> : PtrInvoker
+    {
+        public IPNA3(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            object obj = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!);
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, System.IntPtr, void>)Fn)(P.ObjPtr(obj), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), Mi);
+            r[o[0]] = obj;
+        }
+    }
+    internal sealed unsafe class IPNA4<T1, T2, T3, T4> : PtrInvoker
+    {
+        public IPNA4(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            object obj = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!);
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, System.IntPtr, void>)Fn)(P.ObjPtr(obj), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), Mi);
+            r[o[0]] = obj;
+        }
+    }
+    internal sealed unsafe class IPNA5<T1, T2, T3, T4, T5> : PtrInvoker
+    {
+        public IPNA5(System.IntPtr fn, System.IntPtr mi, System.Type? cls) : base(fn, mi, cls) { }
+        public override void Invoke(byte* s, object?[] r, int* o)
+        {
+            object obj = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(Class!);
+            ((delegate* unmanaged[Cdecl]<System.IntPtr, T1, T2, T3, T4, T5, System.IntPtr, void>)Fn)(P.ObjPtr(obj), System.Runtime.CompilerServices.Unsafe.Read<T1>(s + o[1]), System.Runtime.CompilerServices.Unsafe.Read<T2>(s + o[2]), System.Runtime.CompilerServices.Unsafe.Read<T3>(s + o[3]), System.Runtime.CompilerServices.Unsafe.Read<T4>(s + o[4]), System.Runtime.CompilerServices.Unsafe.Read<T5>(s + o[5]), Mi);
+            r[o[0]] = obj;
         }
     }
 
     internal static class PtrInvokerShapes
     {
-        public static readonly System.Type[] Funcs = { typeof(IPF0<>), typeof(IPF1<,>), typeof(IPF2<,,>), typeof(IPF3<,,,>), typeof(IPF4<,,,,>), typeof(IPF5<,,,,,>) };
-        public static readonly System.Type[] Actions = { typeof(IPA0), typeof(IPA1<>), typeof(IPA2<,>), typeof(IPA3<,,>), typeof(IPA4<,,,>), typeof(IPA5<,,,,>) };
+        public static readonly System.Type[] PSF = { typeof(IPSF0<>), typeof(IPSF1<,>), typeof(IPSF2<,,>), typeof(IPSF3<,,,>), typeof(IPSF4<,,,,>), typeof(IPSF5<,,,,,>) };
+        public static readonly System.Type[] PSA = { typeof(IPSA0), typeof(IPSA1<>), typeof(IPSA2<,>), typeof(IPSA3<,,>), typeof(IPSA4<,,,>), typeof(IPSA5<,,,,>) };
+        public static readonly System.Type[] PVF = { typeof(IPVF0<>), typeof(IPVF1<,>), typeof(IPVF2<,,>), typeof(IPVF3<,,,>), typeof(IPVF4<,,,,>), typeof(IPVF5<,,,,,>) };
+        public static readonly System.Type[] PVA = { typeof(IPVA0), typeof(IPVA1<>), typeof(IPVA2<,>), typeof(IPVA3<,,>), typeof(IPVA4<,,,>), typeof(IPVA5<,,,,>) };
+        public static readonly System.Type[] PCF = { typeof(IPCF0<>), typeof(IPCF1<,>), typeof(IPCF2<,,>), typeof(IPCF3<,,,>), typeof(IPCF4<,,,,>), typeof(IPCF5<,,,,,>) };
+        public static readonly System.Type[] PCA = { typeof(IPCA0), typeof(IPCA1<>), typeof(IPCA2<,>), typeof(IPCA3<,,>), typeof(IPCA4<,,,>), typeof(IPCA5<,,,,>) };
+        public static readonly System.Type[] PNA = { typeof(IPNA0), typeof(IPNA1<>), typeof(IPNA2<,>), typeof(IPNA3<,,>), typeof(IPNA4<,,,>), typeof(IPNA5<,,,,>) };
     }
 
     public static partial class AotHint
     {
-        /// <summary>IL2CPP method-pointer invokers use "native" type arguments: bool->byte, char->ushort, reference types->IntPtr.</summary>
-        public static unsafe void PF0<TR>() { if (Never) new IPF0<TR>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PF1<T1, TR>() { if (Never) new IPF1<T1, TR>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PA1<T1>() { if (Never) new IPA1<T1>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PF2<T1, T2, TR>() { if (Never) new IPF2<T1, T2, TR>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PA2<T1, T2>() { if (Never) new IPA2<T1, T2>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PF3<T1, T2, T3, TR>() { if (Never) new IPF3<T1, T2, T3, TR>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PA3<T1, T2, T3>() { if (Never) new IPA3<T1, T2, T3>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PF4<T1, T2, T3, T4, TR>() { if (Never) new IPF4<T1, T2, T3, T4, TR>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PA4<T1, T2, T3, T4>() { if (Never) new IPA4<T1, T2, T3, T4>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PF5<T1, T2, T3, T4, T5, TR>() { if (Never) new IPF5<T1, T2, T3, T4, T5, TR>(default, default, 0, null).Invoke(null, null!, null); }
-        public static unsafe void PA5<T1, T2, T3, T4, T5>() { if (Never) new IPA5<T1, T2, T3, T4, T5>(default, default, 0, null).Invoke(null, null!, null); }
+        // IL2CPP method-pointer invokers. Type args are native types (bool->byte, char->ushort, reference types->IntPtr).
+        // PS* static / operator, PV* struct instance method or struct ctor, PC* class instance method, PN* class ctor.
+        public static unsafe void PSF0<TR>() { if (Never) new IPSF0<TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSF1<T1, TR>() { if (Never) new IPSF1<T1, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSA1<T1>() { if (Never) new IPSA1<T1>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSF2<T1, T2, TR>() { if (Never) new IPSF2<T1, T2, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSA2<T1, T2>() { if (Never) new IPSA2<T1, T2>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSF3<T1, T2, T3, TR>() { if (Never) new IPSF3<T1, T2, T3, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSA3<T1, T2, T3>() { if (Never) new IPSA3<T1, T2, T3>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSF4<T1, T2, T3, T4, TR>() { if (Never) new IPSF4<T1, T2, T3, T4, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSA4<T1, T2, T3, T4>() { if (Never) new IPSA4<T1, T2, T3, T4>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSF5<T1, T2, T3, T4, T5, TR>() { if (Never) new IPSF5<T1, T2, T3, T4, T5, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PSA5<T1, T2, T3, T4, T5>() { if (Never) new IPSA5<T1, T2, T3, T4, T5>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVF0<TR>() { if (Never) new IPVF0<TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVF1<T1, TR>() { if (Never) new IPVF1<T1, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVA1<T1>() { if (Never) new IPVA1<T1>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVF2<T1, T2, TR>() { if (Never) new IPVF2<T1, T2, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVA2<T1, T2>() { if (Never) new IPVA2<T1, T2>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVF3<T1, T2, T3, TR>() { if (Never) new IPVF3<T1, T2, T3, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVA3<T1, T2, T3>() { if (Never) new IPVA3<T1, T2, T3>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVF4<T1, T2, T3, T4, TR>() { if (Never) new IPVF4<T1, T2, T3, T4, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVA4<T1, T2, T3, T4>() { if (Never) new IPVA4<T1, T2, T3, T4>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVF5<T1, T2, T3, T4, T5, TR>() { if (Never) new IPVF5<T1, T2, T3, T4, T5, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PVA5<T1, T2, T3, T4, T5>() { if (Never) new IPVA5<T1, T2, T3, T4, T5>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCF0<TR>() { if (Never) new IPCF0<TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCF1<T1, TR>() { if (Never) new IPCF1<T1, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCA1<T1>() { if (Never) new IPCA1<T1>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCF2<T1, T2, TR>() { if (Never) new IPCF2<T1, T2, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCA2<T1, T2>() { if (Never) new IPCA2<T1, T2>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCF3<T1, T2, T3, TR>() { if (Never) new IPCF3<T1, T2, T3, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCA3<T1, T2, T3>() { if (Never) new IPCA3<T1, T2, T3>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCF4<T1, T2, T3, T4, TR>() { if (Never) new IPCF4<T1, T2, T3, T4, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCA4<T1, T2, T3, T4>() { if (Never) new IPCA4<T1, T2, T3, T4>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCF5<T1, T2, T3, T4, T5, TR>() { if (Never) new IPCF5<T1, T2, T3, T4, T5, TR>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PCA5<T1, T2, T3, T4, T5>() { if (Never) new IPCA5<T1, T2, T3, T4, T5>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PNA1<T1>() { if (Never) new IPNA1<T1>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PNA2<T1, T2>() { if (Never) new IPNA2<T1, T2>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PNA3<T1, T2, T3>() { if (Never) new IPNA3<T1, T2, T3>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PNA4<T1, T2, T3, T4>() { if (Never) new IPNA4<T1, T2, T3, T4>(default, default, null).Invoke(null, null!, null); }
+        public static unsafe void PNA5<T1, T2, T3, T4, T5>() { if (Never) new IPNA5<T1, T2, T3, T4, T5>(default, default, null).Invoke(null, null!, null); }
     }
 }
