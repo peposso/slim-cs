@@ -256,6 +256,15 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(expect, f(l));
                 return () => _sinkI = f(l);
             },
+            ["Enum.Native"] = () => { var l = Ints(1000); return () => { int s = 0; for (int k = 0; k < 100; k++) foreach (var x in System.Linq.Enumerable.Where(l, v => (v & 1) == 0)) s += x & 7; _sinkI = s; }; },
+            ["Enum.SlimCs"] = () =>
+            {
+                var l = Ints(1000);
+                var f = SlimScript.Compile<List<int>, int>("l", "using System.Linq; int s = 0; for (int k = 0; k < 100; k++) foreach (var x in l.Where(v => (v & 1) == 0)) s += x & 7; s");
+                int expect = 0; for (int k = 0; k < 100; k++) foreach (var x in l) if ((x & 1) == 0) expect += x & 7;
+                Assert.AreEqual(expect, f(l));
+                return () => _sinkI = f(l);
+            },
             ["Ref.Native"] = () => () => _sinkD = NativeRef(VecN),
             ["Ref.SlimCsPtr"] = () => WithPtrF(RefSrc, NativeRef(VecN)),
             ["Dlc4.Native"] = () => () => _sinkD = NativeDlc4(VecN),

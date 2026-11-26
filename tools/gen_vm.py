@@ -77,6 +77,8 @@ U = 'System.Runtime.CompilerServices.Unsafe'
 add('LdAddr', 2, '*(long*)(s + ip[1]) = (long)(s + ip[2]);')
 # lambdas: refs[ip[3]] caches the delegate (one per frame); pool[ip[2]] is the LambdaInfo
 add('MkLambda', 3, 'refs[ip[1]] = refs[ip[3]] ?? (refs[ip[3]] = ((LambdaInfo)pool[ip[2]]!).Create(code, s, refs, pool));')
+# checked reference cast (foreach over non-generic IEnumerable into a typed variable): pool[ip[3]] is the Type
+add('CastRef', 3, 'refs[ip[1]] = VmHelpers.CastRef(refs[ip[2]], (System.Type)pool[ip[3]]!);')
 add('NewArr', 3, 'refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3]));')
 add('ArrLen', 2, f'*(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length;')
 def chk(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)*(int*)(s + ip[{a + 1}]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); '

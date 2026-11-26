@@ -180,6 +180,7 @@ namespace SlimCs
                 m.M = new Member { Kind = MemberKind.ArrayLength };
                 return m.Type = TInt;
             }
+            if (owner.IsInterface && !isStatic) owner = InterfaceDeclaring(owner, m.Name);
             var field = owner.GetField(m.Name, flags);
             if (field != null)
             {
@@ -213,6 +214,15 @@ namespace SlimCs
                 return m.Type = TMethodGroup;
             }
             throw new SlimCsException($"'{owner.Name}' has no public {(isStatic ? "static " : "")}member '{m.Name}'", m.Pos);
+        }
+
+        /// <summary>The interface (owner or one it inherits) that declares a member named name.</summary>
+        static Type InterfaceDeclaring(Type owner, string name)
+        {
+            if (owner.GetMember(name, BindingFlags.Public | BindingFlags.Instance).Length > 0) return owner;
+            foreach (var i in owner.GetInterfaces())
+                if (i.GetMember(name, BindingFlags.Public | BindingFlags.Instance).Length > 0) return i;
+            return owner;
         }
 
         // ---------------- extension methods ----------------

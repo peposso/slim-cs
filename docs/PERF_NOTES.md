@@ -147,3 +147,10 @@
 - `x.M(args)` はインスタンスメソッドが合わないときだけ `Ext.M(x, args)` として解決（C# と同じ優先順位）。
 - ラムダ戻り値の推論: 引数型が確定したデリゲート引数について、ラムダを **トークン列から再構文解析したコピー** を一時スコープで Bind して結果型を得る（バインダは AST に型/ローカルを書き込むので本物は使えない）。`>>` の分割はトークン列を恒久的に 2 個にする（再構文解析で同じ結果になるように）。
 - IL2CPP: `l.Where(x => (x & 1) == 0).Select(x => x & 7).Sum()`（1000 要素 × 100 回）1.30ms、native 0.52ms（2.5x。LINQ 自体のコストが支配的）。
+
+## foreach（列挙子パターン）
+
+- 添字ループにできない型だけ `GetEnumerator()` / `MoveNext()` / `Current` を合成 AST で呼ぶ（ダックタイピング、ループ回転、break 後も Dispose）。
+- インターフェイス型のメンバー探索は継承元インターフェイスも見る（`IEnumerator<T>.MoveNext` は `IEnumerator` 側に宣言）。
+- `HashSet<T>.Enumerator` のような参照を含む構造体の列挙子はフレームに置けない → `IEnumerable<T>.GetEnumerator()`（ボックス化 1 回）。
+- IL2CPP: `foreach (var x in l.Where(...))`（1000 要素 × 100）2.06ms、native 0.45ms（4.6x）。MoveNext / Current は delegate 方式（同梱の `SF1<object, …>` ヒントで賄える）。

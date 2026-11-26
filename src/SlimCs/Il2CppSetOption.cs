@@ -23,6 +23,7 @@ namespace SlimCs
         public static byte[] Arr(object? o) => o != null ? System.Runtime.CompilerServices.Unsafe.As<byte[]>(o) : throw new System.NullReferenceException();
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         public static void ThrowIndex(object? a) => throw (a == null ? new System.NullReferenceException() : (System.Exception)new System.IndexOutOfRangeException());
+        public static object? CastRef(object? o, System.Type t) => o == null || t.IsInstanceOfType(o) ? o : throw new System.InvalidCastException();
         public static void BadOpcode(int op) => throw new System.InvalidOperationException("bad opcode " + op);
     }
 }

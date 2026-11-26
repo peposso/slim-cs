@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Linq;
 using System.Reflection;
@@ -171,7 +172,11 @@ namespace SlimCs
             var lenExpr = new MemberExpr { Pos = fe.Pos, Target = collName, Name = lenName };
             Type lt;
             try { lt = Bind(lenExpr); } catch (SlimCsException) { lt = TVoid; }
-            if (lt != TInt) throw new SlimCsException($"foreach needs an array or a type with an int Count/Length and an int indexer ('{ct.Name}')", fe.Coll.Pos);
+            if (lt != TInt || !(ct.IsArray || HasIntIndexer(ct)))
+            {
+                ForeachEnumerator(fe, coll, mark);
+                return;
+            }
             var i = Declare("$i" + n, TInt, fe.Pos);
             var len = Declare("$n" + n, TInt, fe.Pos);
             EmitConst(i.Slot, 0, TInt);
@@ -181,7 +186,8 @@ namespace SlimCs
             var elem = new IndexExpr { Pos = fe.Pos, Target = new NameExpr { Pos = fe.Pos, Name = coll.Name }, Args = { new NameExpr { Pos = fe.Pos, Name = i.Name } } };
             var et = Bind(elem);
             Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : et);
-            if (!ExplicitlyConvertible(et, vt)) throw new SlimCsException($"cannot convert {Name(et)} to {Name(vt)}", fe.Pos);
+            bool castRef = IsRef(et) && IsRef(vt) && !vt.IsAssignableFrom(et); // e.g. foreach (string s in arrayList)
+            if (!castRef && !ExplicitlyConvertible(et, vt)) throw new SlimCsException($"cannot convert {Name(et)} to {Name(vt)}", fe.Pos);
 
             var top = new Label();
             var cont = new Label();
@@ -190,7 +196,8 @@ namespace SlimCs
             Mark(top);
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
-            IntoAs(elem, v.Slot, vt);
+            if (castRef) Emit(Op.CastRef, v.Slot, Any(elem), PoolIndex(vt));
+            else IntoAs(elem, v.Slot, vt);
             EndStatement();
             _loops.Add((brk, cont));
             Statement(fe.Body);
@@ -202,6 +209,99 @@ namespace SlimCs
             EndStatement();
             Mark(brk);
             PopScope(mark);
+        }
+
+        static bool HasIntIndexer(Type t)
+        {
+            foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                var ip = p.GetIndexParameters();
+                if (ip.Length == 1 && ip[0].ParameterType == TInt && p.GetGetMethod() != null) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// C# foreach pattern (duck typed, like the C# compiler): e = coll.GetEnumerator(); while (e.MoveNext()) { x = e.Current; ... }
+        /// then e.Dispose() when the enumerator is IDisposable (not on exceptions). Struct enumerators that cannot live in
+        /// a frame slot (they hold references) fall back to IEnumerable&lt;T&gt; / IEnumerable (boxed enumerator).
+        /// </summary>
+        void ForeachEnumerator(ForeachStmt fe, Local coll, int mark)
+        {
+            var ct = coll.Type;
+            var getEnum = ct.GetMethod("GetEnumerator", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+            Type? et = getEnum?.ReturnType;
+            if (getEnum == null || !IsSupported(et!) || !HasEnumeratorShape(et!))
+            {
+                // interface implementations (explicit ones included)
+                getEnum = null;
+                foreach (var it in SelfAndInterfaces(ct))
+                    if (it.IsGenericType && it.GetGenericTypeDefinition() == typeof(System.Collections.Generic.IEnumerable<>)) { getEnum = it.GetMethod("GetEnumerator"); break; }
+                if (getEnum == null && typeof(System.Collections.IEnumerable).IsAssignableFrom(ct)) getEnum = typeof(System.Collections.IEnumerable).GetMethod("GetEnumerator");
+                if (getEnum == null) throw new SlimCsException($"foreach needs an array, a Count/Length + int indexer, or GetEnumerator() ('{ct.Name}')", fe.Coll.Pos);
+                et = getEnum.ReturnType;
+            }
+            int n = _hidden++;
+            var e = Declare("$e" + n, et!, fe.Pos);
+            EmitCall(getEnum, new NameExpr { Pos = fe.Pos, Name = coll.Name }, Array.Empty<Expr>(), e.Slot);
+            EndStatement();
+
+            Expr EnumName() => new NameExpr { Pos = fe.Pos, Name = e.Name };
+            Expr MoveNext() => new CallExpr { Pos = fe.Pos, Callee = new MemberExpr { Pos = fe.Pos, Target = EnumName(), Name = "MoveNext" } };
+            var current = new MemberExpr { Pos = fe.Pos, Target = EnumName(), Name = "Current" };
+            var ct2 = Bind(current);
+            if (Bind(MoveNext()) != TBool) throw new SlimCsException($"'{et!.Name}.MoveNext()' must return bool", fe.Coll.Pos);
+            Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : ct2);
+            if (!ExplicitlyConvertible(ct2, vt) && !(IsRef(ct2) && IsRef(vt))) throw new SlimCsException($"cannot convert {Name(ct2)} to {Name(vt)}", fe.Pos);
+
+            var top = new Label();
+            var cont = new Label();
+            var brk = new Label();
+            Jump(MoveNext(), false, brk); // rotated loop
+            EndStatement();
+            Mark(top);
+            int inner = PushScope();
+            var v = Declare(fe.Name, vt, fe.Pos);
+            if (IsRef(ct2) && IsRef(vt) && !vt.IsAssignableFrom(ct2)) Emit(Op.CastRef, v.Slot, Any(current), PoolIndex(vt)); // object Current -> typed variable (checked, like C#)
+            else IntoAs(current, v.Slot, vt);
+            EndStatement();
+            _loops.Add((brk, cont));
+            Statement(fe.Body);
+            _loops.RemoveAt(_loops.Count - 1);
+            PopScope(inner);
+            Mark(cont);
+            Jump(MoveNext(), true, top);
+            EndStatement();
+            Mark(brk);
+            if (typeof(IDisposable).IsAssignableFrom(et))
+            {
+                EmitCall(typeof(IDisposable).GetMethod("Dispose")!, EnumName(), Array.Empty<Expr>(), -1);
+                EndStatement();
+            }
+            PopScope(mark);
+        }
+
+        static bool HasEnumeratorShape(Type t) =>
+            FindInstanceMethod(t, "MoveNext") is MethodInfo mn && mn.ReturnType == TBool && FindInstanceProperty(t, "Current") != null;
+
+        static MethodInfo? FindInstanceMethod(Type t, string name)
+        {
+            foreach (var it in SelfAndInterfaces(t))
+                if (it.GetMethod(name, BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null) is MethodInfo m) return m;
+            return null;
+        }
+
+        static PropertyInfo? FindInstanceProperty(Type t, string name)
+        {
+            foreach (var it in SelfAndInterfaces(t))
+                if (it.GetProperty(name, BindingFlags.Public | BindingFlags.Instance) is PropertyInfo p) return p;
+            return null;
+        }
+
+        static IEnumerable<Type> SelfAndInterfaces(Type t)
+        {
+            yield return t;
+            foreach (var i in t.GetInterfaces()) yield return i;
         }
     }
 }
