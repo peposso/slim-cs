@@ -108,6 +108,8 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 1 次元配列: `T[]` 型、`new T[n]` / `new T[] { ... }`、`a[i]`（代入・複合代入・`++`）、`a.Length`
 - インデクサ（`list[i]`、`s[i]` など。get/set）
 - `foreach`: 配列・string・`Count`/`Length` + int インデクサを持つ型（`List<T>` 等）を添字ループに展開
+- 拡張メソッド構文（`l.Where(x => x > 2).Select(x => x * 10).Sum()`、`using` した名前空間のみ。インスタンスメソッドが合わないときに探す）
+- ラムダの戻り値からの型推論（`Select(x => x.ToString())` で TResult = string。式ラムダのみ）
 - ジェネリックメソッド: 明示 `go.GetComponent<Transform>()` / `Array.Empty<int>()`、推論 `Array.IndexOf(a, 3)` / `Enumerable.Sum(list)`（T・T[]・List<T>/IEnumerable<T> などから。ラムダ以外の引数で決めてからラムダを型付け: `Enumerable.Where(l, x => x > 1)`）
 - ジェネリック型名（`List<int>`、`Dictionary<string, List<int>>`、`Func<int, int>`、`List<int>[]`）。宣言・`new`・foreach・out 宣言・ラムダ引数で使える。`Func<int, int> f = x => x * 2; f(3)` のようにデリゲート型ローカルへラムダを代入できる（初期化・代入・return）
 - ラムダ（`x => e` / `(a, b) => { ... }` / `(int x) => e`）を C# のデリゲート型引数に渡す（`list.Sort((a, b) => b - a)` 等）。外側の変数は参照キャプチャ。デリゲート値の呼び出し `f(x)`
@@ -120,7 +122,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 参照を含む構造体
 
 ### 後回し
-- ラムダの自然型（`var f = x => ...`）、拡張メソッド構文（`l.Where(...)`）、ラムダからの型推論、式中のジェネリック型（`List<int>.X`）、レイアウト未登録のジェネリック構造体（`KeyValuePair<,>` 等）
+- ラムダの自然型（`var f = x => ...`）、ブロックラムダの戻り値推論、`foreach` over `IEnumerable<T>`（LINQ 結果は `.ToList()` を挟む）、式中のジェネリック型（`List<int>.X`）、レイアウト未登録のジェネリック構造体（`KeyValuePair<,>` 等）
 - `async/await`・コルーチン（中断と再開）
 - 文字列補間、`switch` 文 / 式、`out var`、タプル
 
@@ -132,7 +134,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 1. **M1 最小 VM** — 完了
 2. **M2 ベンチ基盤・ディスパッチ方式確定** — 完了（switch）
 3. **M3 Delegate 出力** — 完了
-4. **M4 C# 相互運用** — 進行中（ARM64 検証、拡張メソッドが残り）
+4. **M4 C# 相互運用** — 進行中（ARM64 検証が残り）
 5. **M5 Unity / IL2CPP 検証** — 基盤完了。AotHint 自動生成、HybridCLR 比較、モバイル実機（ARM64）計測が残り
 6. **M6 言語拡張** — 拡張メソッド、文字列補間など（foreach 特化は済み）
 
@@ -160,7 +162,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
   - ref / out / in 引数: 生成ラッパーは型付きローカル経由で書き戻し、メソッドポインタは値型のフレームアドレス（`LdAddr`）を直接渡す、リフレクションは引数配列から書き戻し。参照型の ref/out はメソッドポインタ対象外（GC が見えないメモリにオブジェクトポインタが書かれるため）。IL2CPP で約 4.3ns/呼び出し。
   - ラムダ: 本体は同じコード列にインライン（Jmp で飛び越し）、同じフレームで実行（キャプチャはスロット直参照）。各ラムダ専用のフレーム領域を 2 パス目で外側より上に配置。デリゲートはフレームにキャッシュ（2 回目以降割り当てゼロ）。IL2CPP で C#→ラムダ 約 4ns/呼び出し（同梱ヒント、なしだと 28ns）。
   - 配列（`LdElem*/StElem*/NewArr/ArrLen`、明示的 null/範囲チェック）、インデクサ、foreach（添字ループ展開）。CoreCLR で約 0.8ns/命令。
-  - 未着手: ARM64 実機での ABI 形状共有の検証、AotHint の自動生成、拡張メソッド。
+  - 未着手: ARM64 実機での ABI 形状共有の検証、AotHint の自動生成。
 - [x] **M5 の基盤**: Unity 6000.3 プロジェクト（SlimCs.dll / SlimCs.Generator.dll を Plugins に配置）、RuntimeUnitTestToolkit / Performance Testing の 2 系統。
 - [x] **他エンジン比較**（`unity/SlimCs.Unity/Assets/Tests/Engines.cs`、N=1M、ms）
 

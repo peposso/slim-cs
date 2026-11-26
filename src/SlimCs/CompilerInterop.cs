@@ -207,7 +207,65 @@ namespace SlimCs
                 m.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = owner, IsStatic = isStatic };
                 return m.Type = TMethodGroup;
             }
+            if (!isStatic && FindExtensions(m.Name) is { Count: > 0 } ext)
+            {
+                m.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = owner, Extensions = ext };
+                return m.Type = TMethodGroup;
+            }
             throw new SlimCsException($"'{owner.Name}' has no public {(isStatic ? "static " : "")}member '{m.Name}'", m.Pos);
+        }
+
+        // ---------------- extension methods ----------------
+
+        static Dictionary<string, List<MethodInfo>>? _extIndex; // "namespace|name" -> methods
+
+        /// <summary>Extension methods named `name` in the namespaces in scope (`using`).</summary>
+        List<MethodInfo> FindExtensions(string name)
+        {
+            lock (TypeCache)
+            {
+                if (_extIndex == null)
+                {
+                    _extIndex = new Dictionary<string, List<MethodInfo>>();
+                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        if (asm.IsDynamic) continue;
+                        Type[] types;
+                        try { types = asm.GetExportedTypes(); } catch { continue; }
+                        foreach (var t in types)
+                        {
+                            if (!(t.IsSealed && t.IsAbstract) || t.IsGenericType || t.IsNested) continue;
+                            if (!t.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
+                            foreach (var mi in t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                            {
+                                if (!mi.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
+                                var key = (t.Namespace ?? "") + "|" + mi.Name;
+                                if (!_extIndex.TryGetValue(key, out var list)) _extIndex[key] = list = new List<MethodInfo>();
+                                list.Add(mi);
+                            }
+                        }
+                    }
+                }
+                var r = new List<MethodInfo>();
+                foreach (var ns in _usings)
+                    if (_extIndex.TryGetValue(ns + "|" + name, out var l)) r.AddRange(l);
+                return r;
+            }
+        }
+
+        /// <summary>Closes generic candidates with explicit or inferred type arguments.</summary>
+        List<MethodInfo> Expand(IEnumerable<MethodInfo> methods, Type[]? explicitArgs, List<Expr> args)
+        {
+            var cands = new List<MethodInfo>();
+            foreach (var m in methods)
+            {
+                if (!m.IsGenericMethodDefinition) { if (explicitArgs == null) cands.Add(m); continue; }
+                var targs = explicitArgs ?? InferTypeArgs(m, args);
+                if (targs == null || targs.Length != m.GetGenericArguments().Length) continue;
+                try { cands.Add(m.MakeGenericMethod(targs)); }
+                catch (ArgumentException) { } // constraint violation
+            }
+            return cands;
         }
 
         // ---------------- overload resolution ----------------
@@ -288,23 +346,25 @@ namespace SlimCs
                 explicitArgs = new Type[callee.TypeArgs.Count];
                 for (int i = 0; i < explicitArgs.Length; i++) explicitArgs[i] = ResolveTypeOrThrow(callee.TypeArgs[i], c.Pos);
             }
-            var cands = new List<MethodInfo>();
-            foreach (var m in g.DeclaringType!.GetMethods(flags))
+            MethodInfo? method = null;
+            if (g.Extensions == null)
+                method = PickOverload(Expand(g.DeclaringType!.GetMethods(flags).Where(x => x.Name == callee.Name), explicitArgs, c.Args), c.Args);
+            bool viaExtension = false;
+            if (method == null && !g.IsStatic)
             {
-                if (m.Name != callee.Name) continue;
-                if (!m.IsGenericMethodDefinition) { if (explicitArgs == null) cands.Add(m); continue; }
-                var targs = explicitArgs ?? InferTypeArgs(m, c.Args);
-                if (targs == null || targs.Length != m.GetGenericArguments().Length) continue;
-                try { cands.Add(m.MakeGenericMethod(targs)); }
-                catch (ArgumentException) { } // constraint violation
+                // receiver.M(args) == Ext.M(receiver, args) when no instance method fits
+                var exts = g.Extensions ?? FindExtensions(callee.Name);
+                var args2 = new List<Expr>(c.Args.Count + 1) { callee.Target };
+                args2.AddRange(c.Args);
+                method = PickOverload(Expand(exts, explicitArgs, args2), args2);
+                if (method != null) { c.Args.Insert(0, callee.Target); viaExtension = true; }
             }
-            var method = PickOverload(cands, c.Args)
-                ?? throw new SlimCsException($"no overload of '{callee.Name}' matches the arguments", c.Pos);
+            if (method == null) throw new SlimCsException($"no overload of '{callee.Name}' matches the arguments", c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
                 throw new SlimCsException($"return type '{method.ReturnType}' is not supported", c.Pos);
             FinalizeRefArgs(method, c.Args);
             c.Method = method;
-            c.Receiver = g.IsStatic ? null : callee.Target;
+            c.Receiver = g.IsStatic || viaExtension ? null : callee.Target;
             return c.Type = method.ReturnType;
         }
 
@@ -332,10 +392,72 @@ namespace SlimCs
                 if (at == TNull || IsMarker(at) || at == TVoid) continue;
                 if (!Unify(pt, at, map)) return null;
             }
+            // lambdas: once a delegate parameter's argument types are known, bind a copy of the body to get its result
+            // type (e.g. Select(l, x => x.ToString()) gives TResult = string). Repeat while that makes progress.
+            for (bool progress = true; progress;)
+            {
+                progress = false;
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    if (!(args[i] is LambdaExpr lam) || lam.Body == null) continue;
+                    var pt = ps[i].ParameterType;
+                    if (!pt.IsGenericType || !typeof(Delegate).IsAssignableFrom(pt.GetGenericTypeDefinition())) continue;
+                    var inv = pt.GetGenericTypeDefinition().GetMethod("Invoke")!;
+                    var defArgs = pt.GetGenericTypeDefinition().GetGenericArguments();
+                    var useArgs = pt.GetGenericArguments();
+                    var dmap = new Dictionary<Type, Type>();
+                    for (int k = 0; k < defArgs.Length; k++) dmap[defArgs[k]] = useArgs[k]; // Func<T, TResult> -> Func<TSource, TResult'>
+                    var ips = inv.GetParameters();
+                    if (ips.Length != lam.Params.Count) return null;
+                    var known = new Type[ips.Length];
+                    bool ok = true;
+                    for (int k = 0; k < ips.Length && ok; k++) ok = (known[k] = Subst(Subst(ips[k].ParameterType, dmap)!, map)!) != null && !known[k].ContainsGenericParameters;
+                    if (!ok) continue;
+                    var retT = Subst(inv.ReturnType, dmap)!;
+                    if (!retT.ContainsGenericParameters || Subst(retT, map) is Type done && !done.ContainsGenericParameters) continue;
+                    var bt = BindLambdaBodyCopy(lam, known);
+                    if (bt == null || bt == TVoid) continue;
+                    if (!Unify(retT, bt, map)) return null;
+                    progress = true;
+                }
+            }
             var gps = m.GetGenericArguments();
             var r = new Type[gps.Length];
             for (int i = 0; i < gps.Length; i++) if (!map.TryGetValue(gps[i], out r[i]!)) return null;
             return r;
+        }
+
+        /// <summary>t with the generic parameters in map replaced (null when one is missing).</summary>
+        static Type? Subst(Type t, Dictionary<Type, Type> map)
+        {
+            if (t.IsGenericParameter) return map.TryGetValue(t, out var v) ? v : t;
+            if (t.IsArray) return Subst(t.GetElementType()!, map)?.MakeArrayType();
+            if (t.IsGenericType && t.ContainsGenericParameters)
+            {
+                var a = t.GetGenericArguments();
+                for (int i = 0; i < a.Length; i++) a[i] = Subst(a[i], map)!;
+                return t.GetGenericTypeDefinition().MakeGenericType(a);
+            }
+            return t;
+        }
+
+        /// <summary>Result type of an expression lambda with the given parameter types, from a throwaway copy of its body.</summary>
+        Type? BindLambdaBodyCopy(LambdaExpr lam, Type[] paramTypes)
+        {
+            var copy = Parser.Reparse(lam);
+            var saved = (_localVal, _val, _localRef, _ref);
+            int mark = PushScope();
+            try
+            {
+                for (int i = 0; i < paramTypes.Length; i++) Declare(copy.Params[i].Name, paramTypes[i], copy.Params[i].Pos);
+                return Bind(copy.Body!);
+            }
+            catch (SlimCsException) { return null; }
+            finally
+            {
+                PopScope(mark);
+                (_localVal, _val, _localRef, _ref) = saved;
+            }
         }
 
         static bool Unify(Type p, Type a, Dictionary<Type, Type> map)

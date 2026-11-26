@@ -242,6 +242,20 @@ namespace SlimCs.PerfTests
                 return null;
 #endif
             },
+            ["Linq.Native"] = () => { var l = Ints(1000); return () => { int s = 0; for (int k = 0; k < 100; k++) s += System.Linq.Enumerable.Sum(System.Linq.Enumerable.Select(System.Linq.Enumerable.Where(l, x => (x & 1) == 0), x => x & 7)); _sinkI = s; }; },
+            ["Linq.SlimCs"] = () =>
+            {
+                var l = Ints(1000);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var f = SlimScript.Compile<List<int>, int>("l", "using System.Linq; int s = 0; for (int k = 0; k < 100; k++) s += l.Where(x => (x & 1) == 0).Select(x => x & 7).Sum(); s");
+                UnityEngine.Debug.Log($"[SlimCs] first extension-method compile: {sw.Elapsed.TotalMilliseconds:F1} ms");
+                sw.Restart();
+                SlimScript.Compile<List<int>, int>("l", "using System.Linq; l.Where(x => x > 1).Count()");
+                UnityEngine.Debug.Log($"[SlimCs] second compile: {sw.Elapsed.TotalMilliseconds:F1} ms");
+                int expect = 0; for (int k = 0; k < 100; k++) foreach (var x in l) if ((x & 1) == 0) expect += x & 7;
+                Assert.AreEqual(expect, f(l));
+                return () => _sinkI = f(l);
+            },
             ["Ref.Native"] = () => () => _sinkD = NativeRef(VecN),
             ["Ref.SlimCsPtr"] = () => WithPtrF(RefSrc, NativeRef(VecN)),
             ["Dlc4.Native"] = () => () => _sinkD = NativeDlc4(VecN),

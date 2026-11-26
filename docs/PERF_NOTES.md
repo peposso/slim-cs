@@ -140,3 +140,10 @@
 - **`MemberComparer` の罠**: 同じジェネリックメソッドの別インスタンス化は MetadataToken / DeclaringType が同じ → Invoker キャッシュで `Get<string>` が `Get<Counter>` に使われた。型引数も比較するよう修正。
 - メソッドポインタは型引数がすべて参照型のときのみ（値型の未生成インスタンス化は fully-shared 本体で ABI 不一致）。値型は delegate 方式。
 - IL2CPP: `go.GetComponent<Transform>()` + `Array.IndexOf(int[], int)` 10 万回で 7.4ms（native 4.5ms、1.7x。GetComponent 自体が重い）。
+
+## 拡張メソッド・ラムダ戻り値の推論
+
+- 拡張メソッドの索引: 全アセンブリの公開 static クラス（ExtensionAttribute 付き）を初回に 1 回走査して「名前空間|名前」で引く。CoreCLR テストで +80ms、IL2CPP（Win x64 プレイヤー）で初回コンパイル **11.5ms**、以降 0.6ms。
+- `x.M(args)` はインスタンスメソッドが合わないときだけ `Ext.M(x, args)` として解決（C# と同じ優先順位）。
+- ラムダ戻り値の推論: 引数型が確定したデリゲート引数について、ラムダを **トークン列から再構文解析したコピー** を一時スコープで Bind して結果型を得る（バインダは AST に型/ローカルを書き込むので本物は使えない）。`>>` の分割はトークン列を恒久的に 2 個にする（再構文解析で同じ結果になるように）。
+- IL2CPP: `l.Where(x => (x & 1) == 0).Select(x => x & 7).Sum()`（1000 要素 × 100 回）1.30ms、native 0.52ms（2.5x。LINQ 自体のコストが支配的）。

@@ -41,6 +41,7 @@ namespace SlimCs
         public List<(string Name, string? TypeName, Type? Type, int Pos)> Params = new List<(string, string?, Type?, int)>();
         public Expr? Body; public Stmt? Block;
         public Type? DelegateType;
+        public List<Token>? Tokens; public int TokenStart; // for re-parsing (return type inference)
     }
     internal sealed class CastExpr : Expr { public Type To = null!; public Expr Operand = null!; }
 
@@ -80,5 +81,6 @@ namespace SlimCs
         public System.Reflection.PropertyInfo? Property;
         public Type? DeclaringType;                // MethodGroup / static access
         public bool IsStatic;
+        public List<System.Reflection.MethodInfo>? Extensions; // MethodGroup made of extension methods (receiver = first argument)
     }
 }

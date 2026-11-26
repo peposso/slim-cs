@@ -234,10 +234,24 @@ namespace SlimCs
             Next();
             var args = new List<string>();
             do args.Add(TypeArg()); while (Accept(","));
-            if (Is(">>")) _t[_p] = new Token(Tk.Punct, ">", null, Cur.Pos + 1); // List<List<int>>: split '>>'
-            else Expect(">");
+            CloseTypeArgs();
             return name + "<" + string.Join(",", args) + ">";
         }
+
+        /// <summary>Consumes '&gt;'; a '&gt;&gt;' (List&lt;List&lt;int&gt;&gt;) is split into two tokens in place.</summary>
+        void CloseTypeArgs()
+        {
+            if (Is(">>"))
+            {
+                int pos = Cur.Pos;
+                _t[_p] = new Token(Tk.Punct, ">", null, pos + 1);
+                _t.Insert(_p, new Token(Tk.Punct, ">", null, pos));
+            }
+            Expect(">");
+        }
+
+        /// <summary>A fresh copy of a lambda's AST (the binder annotates trees, so inference binds a copy).</summary>
+        internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)new Parser(lam.Tokens!) { _p = lam.TokenStart }.Lambda();
 
         string TypeArg()
         {
@@ -320,7 +334,7 @@ namespace SlimCs
 
         Expr Lambda()
         {
-            var lam = new LambdaExpr { Pos = Cur.Pos };
+            var lam = new LambdaExpr { Pos = Cur.Pos, Tokens = _t, TokenStart = _p };
             if (Cur.Kind == Tk.Ident) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); }
             else
             {
@@ -453,8 +467,7 @@ namespace SlimCs
                         Next();
                         me.TypeArgs = new List<string>();
                         do me.TypeArgs.Add(TypeArg()); while (Accept(","));
-                        if (Is(">>")) _t[_p] = new Token(Tk.Punct, ">", null, Cur.Pos + 1);
-                        else Expect(">");
+                        CloseTypeArgs();
                     }
                     e = me;
                 }
