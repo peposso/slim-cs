@@ -3,7 +3,9 @@
     "rootNamespace": "SlimCs.PerfTests",
     "references": [
         "UnityEngine.TestRunner",
-        "Unity.PerformanceTesting"
+        "Unity.PerformanceTesting",
+        "YS.Runtime",
+        "XLua"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
@@ -11,7 +13,10 @@
     "overrideReferences": true,
     "precompiledReferences": [
         "nunit.framework.dll",
-        "SlimCs.dll"
+        "SlimCs.dll",
+        "Lua.dll",
+        "Jint.dll",
+        "Acornima.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [

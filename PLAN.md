@@ -115,6 +115,18 @@ SlimCs は **連続フレーム** にする。
 ## 進捗
 
 - [x] M1: Lexer / Parser / 1 パス Binder+Compiler / switch VM（`tools/gen_vm.py` で `Op.g.cs`・`Vm.g.cs` を生成）。int/long/float/double/bool/char/string、制御構文、86 テスト。
+- [x] 他エンジン比較（IL2CPP / Win64, Unity 6000.3, 中央値 ms, N=1M）: `unity/SlimCs.Unity/Assets/Tests/Engines.cs`
+
+  | | Native | **SlimCs** | YukataScript | xLua (Lua 5.3) | Lua-CSharp | Jint |
+  |---|---|---|---|---|---|---|
+  | Loop | 0.16 | **2.4** | 16.0 | 5.2 | 59 | 97 |
+  | Fib | 0.20 | **3.7** | 17.8 | 5.4 | 53 | 272 |
+  | Float | 0.80 | **4.1** | 27.7 | 8.6 | 76 | 263 |
+  | Call (1M 回の C#→script 呼び出し) | 1.3 | 19.7 | **16.2** | 86.6 | 572 | 620 |
+
+  - 注: Lua/JS は int32 がないため Fib はオーバーフロー挙動が異なる。YS は `&` が 0 を返す・double 複合式で NRE のため `% 8`・一時変数で回避。
+  - YS は Unity 6000.3 の IL2CPP が関数ポインタ配列フィールドで落ちるためパッチ（`ThirdParty/YukataScript/PATCHES.md`）。
+  - 未対応: PuerTS(QuickJS), HybridCLR, Okojo(.NET 10 専用), Expression/DynamicExpresso。
 - [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
 - [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
 - [x] M2: ベンチ基盤とディスパッチ方式の確定。
@@ -122,6 +134,18 @@ SlimCs は **連続フレーム** にする。
   - 最適化: 定数スロット、即値命令、ループ回転 + `IncJ{Lt,Le}I32[Imm]`、`Mov; Mov → Mov2`。
   - **方式確定: switch ディスパッチ**。calli direct-threaded（`SlimCs.Experimental.CalliVm`）は IL2CPP で Loop 1.6x / Float 1.5x / Fib 1.08x 遅く、.NET でも 1.3〜2.3x 遅い。
   - IL2CPP ネイティブ比（最終）: Loop 13x / Fib 18x / Float 5.7x / Delegate 呼び出し 15x。
+- [x] 他エンジン比較（IL2CPP / Win64, Unity 6000.3, 中央値 ms, N=1M）: `unity/SlimCs.Unity/Assets/Tests/Engines.cs`
+
+  | | Native | **SlimCs** | YukataScript | xLua (Lua 5.3) | Lua-CSharp | Jint |
+  |---|---|---|---|---|---|---|
+  | Loop | 0.16 | **2.4** | 16.0 | 5.2 | 59 | 97 |
+  | Fib | 0.20 | **3.7** | 17.8 | 5.4 | 53 | 272 |
+  | Float | 0.80 | **4.1** | 27.7 | 8.6 | 76 | 263 |
+  | Call (1M 回の C#→script 呼び出し) | 1.3 | 19.7 | **16.2** | 86.6 | 572 | 620 |
+
+  - 注: Lua/JS は int32 がないため Fib はオーバーフロー挙動が異なる。YS は `&` が 0 を返す・double 複合式で NRE のため `% 8`・一時変数で回避。
+  - YS は Unity 6000.3 の IL2CPP が関数ポインタ配列フィールドで落ちるためパッチ（`ThirdParty/YukataScript/PATCHES.md`）。
+  - 未対応: PuerTS(QuickJS), HybridCLR, Okojo(.NET 10 専用), Expression/DynamicExpresso。
 - [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
 - [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
 - [~] M2: Loop / Fib / Float / Call のベンチ（.NET: BenchmarkDotNet、IL2CPP: `unity/run-perf.ps1` で前回ビルドと ABBA 交互計測）。

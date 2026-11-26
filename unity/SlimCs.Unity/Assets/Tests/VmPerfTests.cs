@@ -18,6 +18,11 @@ namespace SlimCs.PerfTests
 
         public static IEnumerable<string> Names => Map.Keys;
 
+        static Workloads()
+        {
+            foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
+        }
+
         public static Action Get(string name) => Map[name]();
 
         static readonly Dictionary<string, Func<Action>> Map = new Dictionary<string, Func<Action>>

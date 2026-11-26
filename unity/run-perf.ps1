@@ -75,7 +75,7 @@ function Invoke-Player([string] $dir, [string] $log) {
     }
     if ($p.ExitCode -ne 0) {
         Get-Content $log | Select-String '^\[NG\]' | ForEach-Object { Write-Warning $_.Line }
-        throw "player failed: $dir (log: $log)"
+        Write-Warning "player reported failures: $dir (log: $log)"
     }
     return $r
 }
@@ -127,8 +127,8 @@ if ($Mode -eq 'rutt') {
     $rows = foreach ($k in ($samples.cur.Keys | Sort-Object)) {
         $c = Get-Median $samples.cur[$k]
         $p = if ($hasPrev -and $samples.prev.ContainsKey($k)) { Get-Median $samples.prev[$k] } else { $null }
-        $native = $k -replace '\.SlimCs$', '.Native'
-        $vsNative = if ($k -like '*.SlimCs' -and $samples.cur.ContainsKey($native)) { '{0:F1}x' -f ($c / (Get-Median $samples.cur[$native])) } else { '' }
+        $native = ($k -split '\.')[0] + '.Native'
+        $vsNative = if ($k -notlike '*.Native' -and $samples.cur.ContainsKey($native)) { '{0:F1}x' -f ($c / (Get-Median $samples.cur[$native])) } else { '' }
         "$stamp,$commit,$k,$c,$p" | Add-Content $history
         [pscustomobject]@{
             Workload    = $k

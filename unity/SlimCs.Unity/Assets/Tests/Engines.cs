@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using NUnit.Framework;
+using Lua;
+using Jint;
+
+namespace SlimCs.PerfTests
+{
+    /// <summary>
+    /// Same workloads on other script engines. Notes on fairness:
+    /// - Lua (5.2/5.3) and JS have no int32: Fib overflows differently (not asserted), Loop uses `i % 8` in Lua 5.2.
+    /// - YukataScript: no cast syntax and `&` returns 0, so Loop uses `i % 8` and Float uses a double counter with temporaries.
+    /// - Calls from C# use each engine's cheapest public path (xLua: raw Lua C API, no boxing).
+    /// </summary>
+    public static class Engines
+    {
+        const int CallCount = 1_000_000;
+        static int _sinkI;
+        static double _sinkD;
+
+        public static IEnumerable<KeyValuePair<string, Func<Action>>> All(int n, int loopExpected, double floatExpected)
+        {
+            // ---- YukataScript ----
+            yield return new("Loop.YukataScript", () => Ys(n, "sum = 0\nfor i in ..n {\n sum += i % 8\n}", loopExpected));
+            yield return new("Fib.YukataScript", () => Ys(n, "a := 0\nb := 1\nfor i in ..n {\n t := a + b\n a = b\n b = t\n}\nsum = a", null));
+            yield return new("Float.YukataScript", () => YsFloat(n, floatExpected));
+
+            // ---- xLua (native Lua 5.3) ----
+            yield return new("Loop.xLua", () => XLuaInt(n, "function f(n) local s = 0 for i = 0, n - 1 do s = s + (i & 7) end return s end", loopExpected));
+            yield return new("Fib.xLua", () => XLuaInt(n, "function f(n) local a, b = 0, 1 for i = 0, n - 1 do local t = a + b a = b b = t end return a end", null));
+            yield return new("Float.xLua", () => XLuaDouble(n, "function f(n) local s = 0.0 for i = 1, n do local x = i + 0.0 s = s + 1.0 / (x * x) end return s end", floatExpected));
+            yield return new("Call.xLua", XLuaCall);
+
+            // ---- Lua-CSharp (C# Lua 5.2) ----
+            yield return new("Loop.LuaCSharp", () => LuaCs(n, "return function(n) local s = 0 for i = 0, n - 1 do s = s + i % 8 end return s end", loopExpected));
+            yield return new("Fib.LuaCSharp", () => LuaCs(n, "return function(n) local a, b = 0, 1 for i = 0, n - 1 do local t = a + b a = b b = t end return a end", null));
+            yield return new("Float.LuaCSharp", () => LuaCs(n, "return function(n) local s = 0.0 for i = 1, n do local x = i s = s + 1.0 / (x * x) end return s end", floatExpected));
+
+            // ---- Jint (C# JS) ----
+            yield return new("Loop.Jint", () => Jint(n, "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i & 7; return s; }", loopExpected));
+            yield return new("Fib.Jint", () => Jint(n, "function f(n) { let a = 0, b = 1; for (let i = 0; i < n; i++) { const t = (a + b) | 0; a = b; b = t; } return a; }", null));
+            yield return new("Call.YukataScript", YsCall);
+            yield return new("Call.LuaCSharp", LuaCsCall);
+            yield return new("Call.Jint", JintCall);
+            yield return new("Float.Jint", () => Jint(n, "function f(n) { let s = 0; for (let i = 1; i <= n; i++) { const x = i; s += 1 / (x * x); } return s; }", floatExpected));
+        }
+
+        // ---------------- YukataScript ----------------
+
+        static Action Ys(int n, string src, int? expected)
+        {
+            var vm = new YS.VM.VirtualMachine(64, 64, 64);
+            var nv = new YS.Variable<int>(n);
+            var sum = new YS.Variable<int>(0);
+            vm.AddVariable("n", nv);
+            vm.AddVariable("sum", sum);
+            new YS.VM.Compiler { SourceCode = src }.Compile(vm);
+            vm.Process();
+            if (expected.HasValue) Assert.AreEqual(expected.Value, sum.value);
+            return () => { vm.Process(); _sinkI = sum.value; };
+        }
+
+        static Action YsFloat(int n, double expected)
+        {
+            var vm = new YS.VM.VirtualMachine(64, 64, 64);
+            var s = new YS.Variable<double>(0);
+            vm.AddVariable("n", new YS.Variable<int>(n));
+            vm.AddVariable("s", s);
+            vm.AddVariable("x", new YS.Variable<double>(0));
+            vm.AddVariable("y", new YS.Variable<double>(0));
+            // `s += 1.0 / (x * x)` and `:=` doubles throw NullReferenceException in YS; split into temporaries
+            new YS.VM.Compiler { SourceCode = "s = 0.0\nx = 1.0\nfor i in ..n {\n y = x * x\n y = 1.0 / y\n s += y\n x += 1.0\n}" }.Compile(vm);
+            vm.Process();
+            Assert.AreEqual(expected, s.value, 1e-9);
+            return () => { vm.Process(); _sinkD = s.value; };
+        }
+
+        static Action YsCall()
+        {
+            var vm = new YS.VM.VirtualMachine(64, 64, 64);
+            var x = new YS.Variable<float>(0);
+            var r = new YS.Variable<float>(0);
+            vm.AddVariable("x", x);
+            vm.AddVariable("r", r);
+            new YS.VM.Compiler { SourceCode = "r = x * x + 1.0f" }.Compile(vm);
+            return () =>
+            {
+                float s = 0;
+                for (int i = 0; i < CallCount; i++) { x.value = i; vm.Process(); s += r.value; }
+                _sinkD = s;
+            };
+        }
+
+        // ---------------- xLua ----------------
+
+        static XLua.LuaEnv _xlua;
+
+        static IntPtr XLuaState(string src)
+        {
+            _xlua ??= new XLua.LuaEnv();
+            _xlua.DoString(src);
+            return _xlua.L; // internal; exposed via InternalsVisibleTo (ThirdParty/XLua/AssemblyInfo.SlimCs.cs)
+        }
+
+        static Action XLuaInt(int n, string src, int? expected)
+        {
+            var L = XLuaState(src);
+            int Run()
+            {
+                XLua.LuaDLL.Lua.xlua_getglobal(L, "f");
+                XLua.LuaDLL.Lua.xlua_pushinteger(L, n);
+                XLua.LuaDLL.Lua.lua_pcall(L, 1, 1, 0);
+                int r = XLua.LuaDLL.Lua.xlua_tointeger(L, -1);
+                XLua.LuaDLL.Lua.lua_settop(L, -2);
+                return r;
+            }
+            if (expected.HasValue) Assert.AreEqual(expected.Value, Run());
+            return () => _sinkI = Run();
+        }
+
+        static Action XLuaDouble(int n, string src, double expected)
+        {
+            var L = XLuaState(src);
+            double Run()
+            {
+                XLua.LuaDLL.Lua.xlua_getglobal(L, "f");
+                XLua.LuaDLL.Lua.xlua_pushinteger(L, n);
+                XLua.LuaDLL.Lua.lua_pcall(L, 1, 1, 0);
+                double r = XLua.LuaDLL.Lua.lua_tonumber(L, -1);
+                XLua.LuaDLL.Lua.lua_settop(L, -2);
+                return r;
+            }
+            Assert.AreEqual(expected, Run(), 1e-9);
+            return () => _sinkD = Run();
+        }
+
+        static Action XLuaCall()
+        {
+            var L = XLuaState("function g(x) return x * x + 1 end");
+            return () =>
+            {
+                double s = 0;
+                for (int i = 0; i < CallCount; i++)
+                {
+                    XLua.LuaDLL.Lua.xlua_getglobal(L, "g");
+                    XLua.LuaDLL.Lua.lua_pushnumber(L, i);
+                    XLua.LuaDLL.Lua.lua_pcall(L, 1, 1, 0);
+                    s += XLua.LuaDLL.Lua.lua_tonumber(L, -1);
+                    XLua.LuaDLL.Lua.lua_settop(L, -2);
+                }
+                _sinkD = s;
+            };
+        }
+
+        // ---------------- Lua-CSharp ----------------
+
+        static Action LuaCs(int n, string src, double? expected)
+        {
+            var state = LuaState.Create();
+            var f = state.DoStringAsync(src).AsTask().Result[0];
+            double Run() => state.CallAsync(f, new LuaValue[] { n }).AsTask().Result[0].Read<double>();
+            if (expected.HasValue) Assert.AreEqual(expected.Value, Run(), 1e-9);
+            return () => _sinkD = Run();
+        }
+
+        static Action LuaCsCall()
+        {
+            var state = LuaState.Create();
+            var f = state.DoStringAsync("return function(x) return x * x + 1 end").AsTask().Result[0];
+            var args = new LuaValue[1];
+            return () =>
+            {
+                double s = 0;
+                for (int i = 0; i < CallCount; i++) { args[0] = i; s += state.CallAsync(f, args).AsTask().Result[0].Read<double>(); }
+                _sinkD = s;
+            };
+        }
+
+        // ---------------- Jint ----------------
+
+        static Action JintCall()
+        {
+            var engine = new Engine();
+            engine.Execute("function g(x) { return x * x + 1; }");
+            var f = engine.GetValue("g");
+            return () =>
+            {
+                double s = 0;
+                for (int i = 0; i < CallCount; i++) s += engine.Invoke(f, i).AsNumber();
+                _sinkD = s;
+            };
+        }
+
+        static Action Jint(int n, string src, double? expected)
+        {
+            var engine = new Engine();
+            engine.Execute(src);
+            var f = engine.GetValue("f");
+            double Run() => engine.Invoke(f, n).AsNumber();
+            if (expected.HasValue) Assert.AreEqual(expected.Value, Run(), 1e-9);
+            return () => _sinkD = Run();
+        }
+    }
+}
