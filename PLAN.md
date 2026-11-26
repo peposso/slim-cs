@@ -10,97 +10,107 @@ IL2CPP 上で最速を目指す、C# サブセットのスクリプトインタ�
 - **トップレベル文のみ**: クラス定義・メソッド定義は作らない。上から順に実行する。
 - **最終 return は省略可**: 最後の式文の値が戻り値になる（`return` も書ける）。
 - **ゼロアロケーション / ゼロボクシング**: 実行時に C# 以上の割り当て・型チェックをしない。
-- 比較対象: ネイティブ C#、YukataScript、HybridCLR。
+- 比較対象: ネイティブ C#、YukataScript、xLua、PuerTS ほか（「計測方針」参照）。
 
-## 公開 API（案）
+## 公開 API
 
 ```csharp
-object? r = SlimScript.Run("var a = 1; a + 2");                 // => 3
+object? r = SlimScript.Run("var a = 1; a + 2");                    // => 3（Run は結果をボクシング）
 Func<float, float> f = SlimScript.Compile<float, float>("x", "x * x + 1");
 Action<Transform> a = SlimScript.CompileAction<Transform>("t", "t.position += Vector3.up;");
+ScriptProgram p = SlimScript.Parse(src); p.Disassemble();           // デバッグ用
+
+// C# 相互運用の登録（起動時に 1 回、コンパイルより前。スレッドセーフではない）
+[assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Vector3))]      // Source Generator がラッパーを生成
+SlimCs.Generated.SlimCsBindings.Register();
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+SlimBindings.UseIl2CppMethodPointers = true;                       // ラッパー未生成の型も native 関数を直接呼ぶ
+#endif
 ```
 
-- `Func<T1..Tn, TR>` / `Action<T1..Tn>` の **固定オーバーロード**（n ≤ 8 程度）で提供する。
-  任意デリゲート型の `Compile<TDelegate>` は IL2CPP で AOT インスタンス化が保証できないため作らない。
-- 中身はコンパイル済みプログラムのジェネリックインスタンスメソッドへのデリゲート。
-  型引数は呼び出し側で静的に決まるので IL2CPP が実体を生成する。
-- 引数はフレームのスロットへ直接書き込む（ボクシングなし）。
-- フレームはプログラムごとに固定（速度優先）。同一 delegate のマルチスレッド同時呼び出しは非サポート。
+- `Func<T1..T4, TR>` / `Action<T1..T4>` の **固定オーバーロード**（任意デリゲート型の `Compile<TDelegate>` は AOT インスタンス化を保証できないので作らない）。
+- delegate は非ジェネリックメソッド（`Fn<T1,TR>.Invoke` 等）に bind する。ジェネリックメソッドへの delegate は CoreCLR で instantiating stub を経由して遅い。
+- 引数は `Unsafe.Write` でフレームへ直接書き込む（ボクシングなし）。delegate 引数/戻り値の型の名前空間は自動で using される。
+- フレームはプログラムごとに 1 個固定（速度優先）。再入時のみ新フレーム。**同一 delegate のマルチスレッド同時呼び出しは非サポート**。
 
 ## プロジェクト構成
 
 | パス | 内容 | TFM |
 |---|---|---|
-| `src/SlimCs` | ランタイム（Lexer / Parser / 型検査 / コンパイラ / VM） | netstandard2.1（Unity 互換, C# 9, unsafe） |
-| `src/SlimCs.Repl` | 簡易コンソール兼 REPL。`slimcs file.scs` でファイル実行、引数なしで REPL | net10.0 |
+| `src/SlimCs` | ランタイム（Lexer / Parser / Binder+Compiler / VM / Interop） | netstandard2.1（Unity 互換, C# 9, unsafe） |
+| `src/SlimCs.Generator` | Source Generator（ラッパー + 構造体レイアウト） | netstandard2.0, Microsoft.CodeAnalysis 3.8（Unity では RoslynAnalyzer ラベル） |
+| `src/SlimCs.Repl` | REPL / `slimcs file.scs` / `slimcs --dis file.scs`（バイトコード表示） | net10.0 |
 | `tests/SlimCs.Tests` | xUnit テスト | net10.0 |
-| `bench/SlimCs.Benchmarks` | BenchmarkDotNet。ネイティブ C# をベースラインに比較 | net10.0 |
+| `bench/SlimCs.Benchmarks` | BenchmarkDotNet + `quick`（Stopwatch, 数秒） | net10.0 |
+| `unity/SlimCs.Unity` | IL2CPP 計測用 Unity 6000.3 プロジェクト（他エンジン同梱） | – |
+| `unity/run-perf.ps1` | IL2CPP 計測（前回ビルドと ABBA 交互、差分ビルド、C++ 抽出、history.csv） | – |
+| `tools/gen_vm.py` ほか | VM 命令 / Invoker 群のコード生成 | – |
+| `docs/PERF_NOTES.md` | 性能の知見 | – |
 
 ## アーキテクチャ
 
 ```
 source string
-  → Lexer (Span ベース, 割り当て最小)
-  → Parser (再帰下降 + Pratt) → AST
-  → Binder (名前解決・型付け・オーバーロード解決, System.Type ベース)
-  → Compiler (レジスタ割り当て・型特化命令選択・superinstruction 化)
-  → Program (命令列 + 定数 + フレームレイアウト)
-  → VM (switch ディスパッチ)
+  → Lexer（トークン列）
+  → Parser（再帰下降 + 優先順位法）→ AST
+  → Compiler（1 パスで型付け・名前/オーバーロード解決・スロット割り当て・型特化命令選択・peephole）
+      ※ 2 パス: 1 回目で定数を集め、2 回目に定数スロットを確保して出力
+  → ScriptProgram（命令列 int* + 定数初期値 + フレームサイズ、アンマネージドメモリ）
+  → Vm.Exec（1 メソッドの巨大 switch）
 ```
 
 ### 値の表現（フレーム）
 
-YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持つが、間接参照とキャッシュミスが多い。
-SlimCs は **連続フレーム** にする。
+YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持つ。SlimCs は **連続フレーム**。
 
-- **unmanaged スロット**: `ulong` 単位の領域。`int/float/double/bool/enum` と unmanaged 構造体（`Vector3` 等）をインライン配置。
-- **managed スロット**: `object[]`。参照型と、参照を含む構造体（`StrongBox<T>` 等で保持）。
-- 各ローカル・一時値の配置はコンパイル時に確定。実行時の型チェックなし。
+- **値領域** `byte*`（アンマネージドメモリ）: 先頭が結果領域、続いて読み取り専用の定数スロット、ローカル、一時値。
+  - オペランドは **バイトオフセット**（`*(T*)(s + off)`）。スロットは 8 バイト境界。
+  - プリミティブは 8 バイトスロット（int/float/bool/char/enum32 は 4 バイト幅で読み書き、bool/char は int に拡張）。
+  - **アンマネージド構造体はインライン配置**（`Vector3` = 12 バイト → 16 バイト領域）。フィールドは `ローカル addr + offset` の普通のオペランド（`v.x * 2` は 1 命令）。bool/char フィールドのみ `LdU8/StU8/LdU16/StU16`。
+  - コピー/ゼロ埋めは正確なサイズ（構造体内構造体の隣を壊さない）。
+- **参照領域** `object?[]`: 参照型（string、クラス、配列…）。参照を含む構造体は未対応。
+- 配置はすべてコンパイル時に確定。実行時の型チェックなし。
 
 ### 命令とディスパッチ
 
-- **レジスタ型バイトコード**。オペランドはスロット番号（`ushort`）や即値。
-- 主要命令は **1 メソッド内の巨大 `switch`**（IL2CPP で C++ ジャンプテーブルになる）。
-- **型特化命令**: `AddI32`, `AddF32`, `LtI32` … オペランド形も特化（`r,r,r` / `r,r,imm`）。
-- **superinstruction**: `IncI32`, `LtI32_JmpIfFalse`, `AddI32_Imm` など頻出パターンを融合。
-- **C# 呼び出しのみ calli**: 生成ラッパーを `delegate*<…>` で呼ぶ。
-  `Action`/`Func` デリゲート・インターフェース呼び出し・ジェネリック仮想メソッドはホットパスで使わない。
+- レジスタ型バイトコード（`int[]`）。`tools/gen_vm.py` が `Op.g.cs` / `Vm.g.cs` を生成。
+- **switch ディスパッチで確定**（IL2CPP で C++ ジャンプテーブル。calli threaded は 1.08〜1.6x 遅かった）。
+- 型特化命令（`AddI32`, `MulF64`…）、即値オペランド版（`AddI32Imm`, `AndI32Imm`…）、比較 + ジャンプ融合（`JLtI32[Imm]`…）。
+- superinstruction / peephole: ループ回転 + `IncJ{Lt,Le}I32[Imm]`、`Mov2` / `Mov4x2`。
+- VM ホットパスに `[Il2CppSetOption(NullChecks/ArrayBoundsChecks, false)]`、文字列リテラルは別メソッドへ（IL2CPP の初期化チェック回避）。
 
-### C# 相互運用（ラッパー）
+### C# 相互運用
 
-- YukataScript 同様、メソッド・プロパティ・演算子ごとに静的ラッパーを生成し、フレームから直接読み書きする。
-  ```csharp
-  static void Vector3_op_Addition(ref Frame f, ushort* o)
-      => f.Ref<Vector3>(o[0]) = f.Ref<Vector3>(o[1]) + f.Ref<Vector3>(o[2]);
-  ```
-- 生成手段: Roslyn Source Generator（Unity でも使える）またはエディタ拡張。登録対象の型をホストが指定する。
-- 未登録のメソッドは `MethodInfo.Invoke` にフォールバック（遅い・ボクシングあり、警告を出す）。
-- ジェネリクスは登録された具体型のみ。
+コンパイル時に `System.Type` で名前・メンバー・オーバーロード・ユーザー定義演算子を解決し、呼び出し方式を選ぶ（上から優先）。
+すべて同じオペランド配置 `[result?][receiver?][args...]`（値はバイトオフセット、参照は refs 添字、構造体 receiver はアドレス渡し）。
 
-### IL2CPP 向け最適化
+| VM 命令 | 方式 | 特徴 |
+|---|---|---|
+| `CallW lo hi n ops` | **Source Generator ラッパー** `static void W(byte* s, object?[] r, int* o)` | 最速（呼び先がインライン化される）。型ごとにコード生成が必要 |
+| `CallD inv n ops` | **IL2CPP メソッドポインタ**（`MethodInfo::methodPointer` を `delegate* unmanaged[Cdecl]` で直接） | コード生成不要・ctor 対応。Invoker のインスタンス化を `AotHint` でプレイヤーに含めること |
+| `CallD inv n ops` | **reflection + CreateDelegate**（型付き delegate を包む Invoker） | 非 IL2CPP 環境向け。ctor 非対応 |
+| `CallR site n ops` | **リフレクション**（`MethodInfo.Invoke`） | 最終手段。ボクシングあり |
 
-- `[Il2CppSetOption(Option.NullChecks / ArrayBoundsChecks, false)]` を VM ホットパスに付与（属性は自前定義で可）。
-- ポインタ / `Unsafe` アクセスで境界チェックを回避。
-- ホットパスのクラスは `sealed`、共有ジェネリクス（参照型の型引数）を避ける。
-- `foreach` は配列・`List<T>`・範囲をインデックスループに落とす。
+- 構造体のサイズ/オフセットはジェネレーターが `sizeof(T)` と実オフセットで登録（`Marshal.SizeOf` は bool を 4 バイト扱いするため）。
+- IL2CPP メソッドポインタ方式: 型引数は native 型（bool→byte, char→ushort, 参照型→IntPtr）。参照型は VM の `RefToPtr` / `PtrToRef` で事前変換し、Invoker 内で型分岐しない。静的コンストラクタは事前に `RunClassConstructor`。上書き可能な virtual は対象外。
 
 ## 言語サブセット
 
-### Phase 1 で対応
-- リテラル: `int long float double bool string char null`
-- `var` / 型指定のローカル変数宣言、代入、複合代入、`++ --`
-- 算術・比較・論理・ビット演算、三項演算子
-- `if / else`, `while`, `for`, `break`, `continue`, `return`
-- 最後の式文を戻り値に
+### 対応済み
+- リテラル: `int long float double bool string char null`（16 進、サフィックス、エスケープ）
+- `var` / 型指定（キーワード型・任意の型名）のローカル変数宣言、代入、複合代入、`++ --`
+- 算術・比較・論理・ビット演算、三項演算子、数値キャスト、enum ⇔ 整数キャスト
+- `if / else`, `while`, `do-while`, `for`, `break`, `continue`, `return`、最後の式文を戻り値に
 - 外部引数（Compile 時の引数名）
+- `using`、型名・名前空間の解決、`a.b`（フィールド/プロパティ/const/enum）、`a.M(x)` / `T.M(x)`、`new T(...)`
+- ユーザー定義演算子（二項 + 単項マイナス）、参照型の `==` / `!=`（参照比較）、構造体フィールドへの代入・複合代入・`++`
 
-### Phase 2
-- C# の型・メソッド・プロパティ・フィールド・演算子呼び出し（ラッパー経由）
-- `new`（構造体・クラス）、配列、インデクサ
-- `using` による名前空間インポート
+### 次に対応
+- ref / out / in 引数、インデクサ、配列（生成・要素アクセス）
 - `foreach`（配列 / List / 範囲は特化）
-- キャスト、`is` / `as`、暗黙の数値変換
-- 拡張メソッド
+- `is` / `as`、参照型キャスト、ボクシング（`object` への代入）
+- 拡張メソッド、ジェネリックメソッド（登録済み具体型のみ）
+- 参照を含む構造体
 
 ### 後回し
 - ラムダ式（C# へのデリゲート渡し）
@@ -111,6 +121,13 @@ SlimCs は **連続フレーム** にする。
 - クラス・構造体・メソッド定義
 
 ## マイルストーン
+
+1. **M1 最小 VM** — 完了
+2. **M2 ベンチ基盤・ディスパッチ方式確定** — 完了（switch）
+3. **M3 Delegate 出力** — 完了
+4. **M4 C# 相互運用** — 進行中（ref/out、インデクサ、配列、DLC 型対応が残り）
+5. **M5 Unity / IL2CPP 検証** — 基盤完了。AotHint 自動生成、HybridCLR 比較、モバイル実機（ARM64）計測が残り
+6. **M6 言語拡張** — foreach 特化、拡張メソッド、文字列補間など
 
 ## 進捗
 
@@ -148,15 +165,6 @@ SlimCs は **連続フレーム** にする。
   - サードパーティのパッチ: YukataScript（関数ポインタ配列フィールドで IL2CPP 6000.3 が落ちる、旧 UnityEngine 向け生成ラッパーの欠落メンバー）→ `ThirdParty/YukataScript/PATCHES.md`。PuerTS はビルド前に il2cpp グルーを自動生成。
   - 未対応: HybridCLR（IL2CPP を差し替えるため別プロジェクトが必要）、Okojo（.NET 10 専用）。
 
-1. **M1 最小 VM**: int/float/bool、算術、if/while/for、最終式の値。
-   REPL で動く。xUnit で式・制御構文を網羅。
-2. **M2 ベンチ基盤**: 数値ループ / `fib` 相当（反復版）/ 浮動小数演算で
-   ネイティブ C# と比較。ディスパッチ方式（switch / calli threaded / 型特化 AST）のマイクロベンチ比較を行い方式を確定。
-3. **M3 Delegate 出力**: `Compile<…>` / `CompileAction<…>`、フレームプール。
-4. **M4 C# 相互運用**: ラッパー生成（Source Generator）、`Vector3` 等の演算、メソッド呼び出し、`new`。
-5. **M5 Unity / IL2CPP 検証**: Unity サンプルプロジェクトを追加し、IL2CPP ビルドで計測。
-   生成 C++（`Library/Bee/artifacts/.../il2cppOutput/`）を確認してホットパスを調整。YukataScript / HybridCLR と比較。
-6. **M6 言語拡張**: Phase 2 の残り、foreach 特化、拡張メソッド。
 
 ## 計測方針
 
@@ -164,29 +172,32 @@ SlimCs は **連続フレーム** にする。
 
 前提: **iOS など JIT が一切禁止された環境**。JIT・実行時コード生成に依存するエンジンは比較対象外。
 
-| 対象 | 種別 | .NET ベンチ | IL2CPP 実機 |
-|---|---|---|---|
-| ネイティブ C# | 上限の目安（ベースライン） | ○ | ○ |
-| YukataScript | C# 製・静的型付け | ○ | ○ |
-| HybridCLR | IL2CPP 内蔵の IL インタプリタ（C++） | – | ○ |
-| Lua-CSharp | C# 製 Lua VM | ○ | ○ |
-| xLua（**素の Lua 5.3/5.4**） | ネイティブ Lua インタプリタ | – | ○ |
-| PuerTS（**QuickJS バックエンド**） | ネイティブ JS インタプリタ | – | ○ |
-| Okojo | C# 製 JS レジスタ VM（.NET 10+ 専用） | ○ | – |
-| Jint | C# 製 JS ツリーウォーク | ○ | ○ |
-| Expression（`Compile(preferInterpretation: true)`）/ DynamicExpresso | 式のみ（文なし） | ○ | ○ |
+| 対象 | 種別 | 状況 |
+|---|---|---|
+| ネイティブ C# | 上限の目安（ベースライン） | 計測済み |
+| YukataScript | C# 製・静的型付け | 計測済み（ソース同梱 + パッチ） |
+| xLua（素の Lua 5.3） | ネイティブ Lua インタプリタ | 計測済み（C API 直叩き） |
+| PuerTS（QuickJS） | ネイティブ JS インタプリタ | 計測済み（IL2CPP backend） |
+| Lua-CSharp | C# 製 Lua VM | 計測済み |
+| Jint | C# 製 JS ツリーウォーク | 計測済み |
+| Expression（interpret）/ DynamicExpresso | 式のみ | Call のみ計測済み |
+| HybridCLR | IL2CPP 内蔵の IL インタプリタ | 未（IL2CPP を差し替えるため別 Unity プロジェクトが必要） |
+| Okojo | C# 製 JS VM（.NET 10+ 専用） | 未（Unity 非対応） |
 
 除外: LuaJIT、V8（jitless 含む）、YantraJS、Jurassic、Roslyn Scripting、JIT モードの `Expression.Compile()`。
 
-### ワークロード（2 系統）
+### ワークロード
 
-1. **純粋計算**: 数値ループ、反復 fib、配列操作、浮動小数演算。
-2. **C# 相互運用**: `Vector3` 演算、`Transform` 操作相当、C# メソッド大量呼び出し、Delegate 出力の反復呼び出し。SlimCs の主戦場。
+1. **純粋計算**: Loop（`sum += i & 7`）、Fib（反復）、Float（`1/x²` 総和）。N = 1M。
+2. **C# 相互運用**: Call（C# → スクリプト 1M 回）、Vector3（`p = p + d * 0.5f; d.y -= 0.01f`、100k 回）、Ctor（`p = p + new Vector3(i, 0, 1)`、100k 回）。
+3. 未: `Transform` 操作相当、配列操作、C# メソッド大量呼び出し。
 
-DynamicExpresso / Expression は式のみなので、ループは C# 側で回し生成 `Func` を繰り返し呼ぶ形でのみ比較する。
+### 計測の運用
 
-### 計測
-
-- BenchmarkDotNet（.NET / Mono）で日常的に回帰確認。ネイティブ C# を `Baseline = true`。
-- `[MemoryDiagnoser]` で実行時の割り当てゼロを確認。
-- IL2CPP の数値は Unity 実機ビルドで別途計測（BenchmarkDotNet は IL2CPP 非対応）。
+- **日常**: `dotnet run -c Release --project bench/SlimCs.Benchmarks -- quick`（ビルド込み約 4 秒）。
+- **節目のみ IL2CPP**: `./unity/run-perf.ps1`（差分ビルド込み 5〜8 分。既定は SlimCs / Native のみ 3 ラウンド。`-Only` で絞り込み、全エンジンは `-All` で約 20 分）。
+  - 前回ビルドを `bin/Perf/prev` に残し、prev / cur を ABBA 交互に実行して PC 状態の揺れを相殺する。
+  - 同一コードでも ±5〜10% 揺れる。10% 未満の差は判断しない。
+  - 生成 C++ の `Vm.Exec` を `unity/results/Vm_Exec.cpp` に抽出。結果は `unity/results/history.csv` に追記。
+- 実行時割り当てゼロは xUnit（`GC.GetAllocatedBytesForCurrentThread`）で確認。
+- 長い計測はバックグラウンドで回す。
