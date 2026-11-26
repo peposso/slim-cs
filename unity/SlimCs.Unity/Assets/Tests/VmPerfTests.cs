@@ -12,6 +12,10 @@ namespace SlimCs.PerfTests
         static int _sinkI;
         static double _sinkD;
 
+        const string LoopSrc = "int sum = 0; for (int i = 0; i < n; i++) sum += i & 7; sum";
+        const string FibSrc = "int a = 0, b = 1; for (int i = 0; i < n; i++) { int t = a + b; a = b; b = t; } a";
+        const string FloatSrc = "double s = 0; for (int i = 1; i <= n; i++) { double x = i; s += 1.0 / (x * x); } s";
+
         public static IEnumerable<string> Names => Map.Keys;
 
         public static Action Get(string name) => Map[name]();
@@ -21,21 +25,39 @@ namespace SlimCs.PerfTests
             ["Loop.Native"] = () => () => _sinkI = NativeLoop(N),
             ["Loop.SlimCs"] = () =>
             {
-                var f = SlimScript.Compile<int, int>("n", "int sum = 0; for (int i = 0; i < n; i++) sum += i & 7; sum");
+                var f = SlimScript.Compile<int, int>("n", LoopSrc);
+                Assert.AreEqual(NativeLoop(N), f(N));
+                return () => _sinkI = f(N);
+            },
+            ["Loop.Calli"] = () =>
+            {
+                var f = SlimCs.Experimental.CalliVm.CompileInt("n", LoopSrc);
                 Assert.AreEqual(NativeLoop(N), f(N));
                 return () => _sinkI = f(N);
             },
             ["Fib.Native"] = () => () => _sinkI = NativeFib(N),
             ["Fib.SlimCs"] = () =>
             {
-                var f = SlimScript.Compile<int, int>("n", "int a = 0, b = 1; for (int i = 0; i < n; i++) { int t = a + b; a = b; b = t; } a");
+                var f = SlimScript.Compile<int, int>("n", FibSrc);
+                Assert.AreEqual(NativeFib(N), f(N));
+                return () => _sinkI = f(N);
+            },
+            ["Fib.Calli"] = () =>
+            {
+                var f = SlimCs.Experimental.CalliVm.CompileInt("n", FibSrc);
                 Assert.AreEqual(NativeFib(N), f(N));
                 return () => _sinkI = f(N);
             },
             ["Float.Native"] = () => () => _sinkD = NativeFloat(N),
             ["Float.SlimCs"] = () =>
             {
-                var f = SlimScript.Compile<int, double>("n", "double s = 0; for (int i = 1; i <= n; i++) { double x = i; s += 1.0 / (x * x); } s");
+                var f = SlimScript.Compile<int, double>("n", FloatSrc);
+                Assert.AreEqual(NativeFloat(N), f(N), 1e-9);
+                return () => _sinkD = f(N);
+            },
+            ["Float.Calli"] = () =>
+            {
+                var f = SlimCs.Experimental.CalliVm.CompileDouble("n", FloatSrc);
                 Assert.AreEqual(NativeFloat(N), f(N), 1e-9);
                 return () => _sinkD = f(N);
             },
@@ -43,12 +65,12 @@ namespace SlimCs.PerfTests
             ["Call.Native"] = () =>
             {
                 Func<float, float> f = x => x * x + 1;
-                return () => { float s = 0; for (int i = 0; i < 100_000; i++) s += f(i); _sinkD = s; };
+                return () => { float s = 0; for (int i = 0; i < 1_000_000; i++) s += f(i); _sinkD = s; };
             },
             ["Call.SlimCs"] = () =>
             {
                 var f = SlimScript.Compile<float, float>("x", "x * x + 1");
-                return () => { float s = 0; for (int i = 0; i < 100_000; i++) s += f(i); _sinkD = s; };
+                return () => { float s = 0; for (int i = 0; i < 1_000_000; i++) s += f(i); _sinkD = s; };
             },
         };
 

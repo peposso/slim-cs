@@ -117,6 +117,13 @@ SlimCs は **連続フレーム** にする。
 - [x] M1: Lexer / Parser / 1 パス Binder+Compiler / switch VM（`tools/gen_vm.py` で `Op.g.cs`・`Vm.g.cs` を生成）。int/long/float/double/bool/char/string、制御構文、86 テスト。
 - [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
 - [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
+- [x] M2: ベンチ基盤とディスパッチ方式の確定。
+  - .NET: BenchmarkDotNet。IL2CPP: `unity/run-perf.ps1`（前回ビルドと ABBA 交互計測、差分ビルド、`Vm_Exec.cpp` 抽出、history.csv）。
+  - 最適化: 定数スロット、即値命令、ループ回転 + `IncJ{Lt,Le}I32[Imm]`、`Mov; Mov → Mov2`。
+  - **方式確定: switch ディスパッチ**。calli direct-threaded（`SlimCs.Experimental.CalliVm`）は IL2CPP で Loop 1.6x / Float 1.5x / Fib 1.08x 遅く、.NET でも 1.3〜2.3x 遅い。
+  - IL2CPP ネイティブ比（最終）: Loop 13x / Fib 18x / Float 5.7x / Delegate 呼び出し 15x。
+- [x] M5 の基盤: Unity 6000.3 プロジェクト（SlimCs.dll を Plugins で参照）、RuntimeUnitTestToolkit / Performance Testing の 2 系統、差分ビルド、C++ 抽出、history.csv。
+- [x] M3 の一部: `Compile<…>` / `CompileAction<…>`（引数 4 個まで）、`Interlocked` による 1 フレームキャッシュ、実行時割り当てゼロ。
 - [~] M2: Loop / Fib / Float / Call のベンチ（.NET: BenchmarkDotNet、IL2CPP: `unity/run-perf.ps1` で前回ビルドと ABBA 交互計測）。
   - ループ回転 + `IncJLtI32` 系 superinstruction で IL2CPP Loop -27%。IL2CPP ネイティブ比: Loop 14.5x / Fib 18.8x / Float 5.7x / Call 13x。
   - 生成 C++ は switch → ジャンプテーブル、境界・null チェックなしを確認済み（`unity/results/Vm_Exec.cpp`）。calli threaded との比較は未着手。

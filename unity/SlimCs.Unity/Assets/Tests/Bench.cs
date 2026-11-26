@@ -12,7 +12,7 @@ namespace SlimCs.PerfTests
     public static class Bench
     {
         public const int Warmup = 3;
-        public const int Measurements = 15;
+        public const int Measurements = 31;
 
         public static void Run(string name, Action action)
         {

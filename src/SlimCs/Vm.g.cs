@@ -20,6 +20,7 @@ namespace SlimCs
                     case Op.JmpIf: if (*(int*)(s + ip[1]) != 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                     case Op.JmpIfNot: if (*(int*)(s + ip[1]) == 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                     case Op.Mov: *(s + ip[1]) = *(s + ip[2]); ip += 3; continue;
+                    case Op.Mov2: *(s + ip[1]) = *(s + ip[2]); *(s + ip[3]) = *(s + ip[4]); ip += 5; continue;
                     case Op.MovRef: refs[ip[1]] = refs[ip[2]]; ip += 3; continue;
                     case Op.Const: *(s + ip[1]) = (long)(uint)ip[2] | ((long)ip[3] << 32); ip += 4; continue;
                     case Op.ConstRef: refs[ip[1]] = pool[ip[2]]; ip += 3; continue;

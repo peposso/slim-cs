@@ -12,6 +12,9 @@ namespace SlimCs
         /// <summary>Runs top-level statements and returns the value of the final expression (or null).</summary>
         public static object? Run(string source) => Parse(source).Run();
 
+        internal static ScriptProgram CompileProgram(string source, string arg, Type argType, Type result) =>
+            Compiler.Compile(source, new[] { arg }, new[] { argType }, result, false);
+
         static ScriptProgram Func(string source, Type result, string[] names, params Type[] types) =>
             Compiler.Compile(source, names, types, result, false);
 

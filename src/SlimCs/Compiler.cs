@@ -161,7 +161,23 @@ namespace SlimCs
 
         void Emit(int op) => _code.Add(op);
         void Emit(int op, int a) { _code.Add(op); _code.Add(a); }
-        void Emit(int op, int a, int b) { _code.Add(op); _code.Add(a); _code.Add(b); }
+        int _lastMov = -1; // position of the last Mov (Mov; Mov => Mov2 peephole)
+
+        void Emit(int op, int a, int b)
+        {
+            if (op == Op.Mov)
+            {
+                if (_lastMov >= 0 && _lastMov == _code.Count - 3 && _barrier <= _lastMov)
+                {
+                    _code[_lastMov] = Op.Mov2;
+                    _code.Add(a); _code.Add(b);
+                    _lastMov = -1;
+                    return;
+                }
+                _lastMov = _code.Count;
+            }
+            _code.Add(op); _code.Add(a); _code.Add(b);
+        }
         void Emit(int op, int a, int b, int c) { _code.Add(op); _code.Add(a); _code.Add(b); _code.Add(c); }
 
         int _lastInc = -1; // position of the last IncI32 (for the loop back-edge peephole)

@@ -26,6 +26,11 @@ namespace SlimCs
         readonly long[] _constInit;
         Frame? _cached;
 
+        internal int[] Code => _code;
+        internal int ValCount => _valCount;
+        internal long[] ConstInit => _constInit;
+        internal int[] ParamSlots => _params;
+
         /// <summary>Static type of the result (typeof(void) when the script produces none).</summary>
         public Type ResultType { get; }
 
