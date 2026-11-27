@@ -10,7 +10,7 @@
 #   PN  class ctor        operands [dst ref index][args]
 # Run: python SlimCs/tools/gen_ptr_invokers.py
 import os
-root = os.path.join(os.path.dirname(__file__), '..')
+root = os.path.join(os.path.dirname(__file__), '..', 'src', 'SlimCs')
 MAX = 5
 U = 'System.Runtime.CompilerServices.Unsafe'
 

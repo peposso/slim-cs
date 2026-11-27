@@ -1,7 +1,7 @@
 # Generates SlimCs/Invokers.g.cs: typed delegate shapes + generic Invoker classes used by the
 # "reflection + CreateDelegate" interop strategy.  Run: python SlimCs/tools/gen_invokers.py
 import os
-root = os.path.join(os.path.dirname(__file__), '..')
+root = os.path.join(os.path.dirname(__file__), '..', 'src', 'SlimCs')
 MAXS = 5  # static (and class-instance, self = first arg) arity
 MAXR = 4  # struct-instance arity (self by ref)
 

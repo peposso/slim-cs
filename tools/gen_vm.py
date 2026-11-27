@@ -1,6 +1,6 @@
 # Generates SlimCs/Op.g.cs and SlimCs/Vm.g.cs.  Run: python SlimCs/tools/gen_vm.py
 import os
-root = os.path.join(os.path.dirname(__file__), '..')
+root = os.path.join(os.path.dirname(__file__), '..', 'src', 'SlimCs')
 K = {'I32': 'int', 'I64': 'long', 'F32': 'float', 'F64': 'double'}
 ops = []  # (name, operand count, body)
 # Rare instructions run outside the hot switch: `Ext sub operands...` calls VmExt.Run, which switches on the sub-opcode.

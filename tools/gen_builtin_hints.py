@@ -2,7 +2,7 @@
 # so most calls take the fast path without user AotHints (see PtrInvokers.ArgType/RetType/Shape).
 # Every instantiation becomes C++ code: keep the sets small. Run: python SlimCs/tools/gen_builtin_hints.py
 import itertools, os
-root = os.path.join(os.path.dirname(__file__), '..')
+root = os.path.join(os.path.dirname(__file__), '..', 'src', 'SlimCs')
 
 # argument classes per arity (ints / bool / enums / objects all travel as long)
 ARGS = {
