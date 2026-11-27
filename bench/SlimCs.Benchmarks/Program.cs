@@ -57,6 +57,12 @@ static class Quick
             Console.Write($"(WACS {mode}: load {load:F1} ms, checksum {got}{(got == SlimCs.Workloads.MiniRay.Native(10) ? "" : " DIFFERS")}) ");
             Row("Ray WACS", () => SlimCs.Workloads.MiniRay.Native(10), () => w(10));
         }
+        {
+            sw.Restart();
+            var aot = new MiniRayAot.MiniRayLinked.Module(); // WACS transpiler: wasm -> .NET assembly (JIT-compiled here)
+            Console.Write($"(WACS AOT: load {sw.Elapsed.TotalMilliseconds:F1} ms, checksum {aot.run(10)}) ");
+            Row("Ray WACSAot", () => SlimCs.Workloads.MiniRay.Native(10), () => aot.run(10));
+        }
         Work("Fannkuch", SlimCs.Workloads.Fannkuch.Script, n => SlimCs.Workloads.Fannkuch.Native(n), 9);
         Work("NBody", SlimCs.Workloads.NBody.Script, n => SlimCs.Workloads.NBody.Native(n), 200000);
         Work("BinTrees", SlimCs.Workloads.BinaryTrees.Script, n => SlimCs.Workloads.BinaryTrees.Native(n), 12);

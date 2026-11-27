@@ -18,4 +18,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- miniray transpiled by WACS (tools/wasm/build.sh) -->
+    <PackageReference Include="WACS.Transpiler.Lib" Version="0.12.12" />
+    <Reference Include="MiniRayLinked"><HintPath>../../tools/wasm/MiniRayLinked.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
 </Project>

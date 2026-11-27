@@ -320,3 +320,14 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   it was 207ms earlier.
 - The original miniray.wasm (wasm2cil repo) imports wasi_unstable and renders the full 600x220 image. A full image in
   WACS takes minutes, so the step version is what is measured.
+
+## WACS transpiler (wasm -> .NET assembly)
+
+- `wacs build miniray_step.wasm --emission aot-linked` (WACS.Cli 1.10.1) gives MiniRayLinked.dll: one static method per
+  wasm function taking a ThinContext. The checksum matches (5136049).
+- CoreCLR, every 10th pixel: native 16-20ms, WACS AOT 32-34ms (1.6-2x native), SlimCs 229-269ms. Module load: standard
+  emission 208ms, aot-linked 0.8-100ms. It is 7-8x faster than SlimCs there, because the JIT compiles the transpiled IL.
+- It does **not** run on Unity / IL2CPP with these packages. The generated assembly needs Wacs.Transpiler.Lib
+  (net9.0 only), and the Unity linker fails to resolve System.Reflection.Metadata, System.Runtime.Intrinsics,
+  System.Text.Json and Wacs.ComponentModel(.Parser). On IL2CPP the only WACS option is the interpreter
+  (switch+super: 4.0s Win / 13.4s Android vs SlimCs 0.25s / 0.85s).
