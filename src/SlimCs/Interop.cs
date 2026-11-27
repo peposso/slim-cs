@@ -27,6 +27,12 @@ namespace SlimCs
         public static bool UseDelegateInvokers = true;
 
         /// <summary>
+        /// A call of a delegate value that is a lambda of the running script executes the lambda's code directly in the VM
+        /// (default). Off: every delegate call goes through Delegate.Invoke (for comparison / debugging).
+        /// </summary>
+        public static bool UseDirectLambdaCalls = true;
+
+        /// <summary>
         /// IL2CPP players only: call members without a generated wrapper through their native method pointer
         /// (MethodInfo::methodPointer). Set it from Unity under <c>#if ENABLE_IL2CPP &amp;&amp; !UNITY_EDITOR</c>.
         /// Never enable on CoreCLR/Mono (the pointer is not a C function there).
@@ -78,10 +84,145 @@ namespace SlimCs
             if (type.FullName != null) Types[type.FullName] = type;
         }
 
-        internal static int SizeOf(Type t) => Layouts.TryGetValue(t, out var l) ? l.Size : Marshal.SizeOf(t);
+        // Sizes and field offsets are the managed ones (Unsafe.SizeOf / probing a boxed instance): Marshal.SizeOf / OffsetOf
+        // describe the marshalled layout (bool is 4 bytes) and reject auto-layout and generic structs (DateTime, Nullable<T>).
+        static readonly Dictionary<Type, int> Sizes = new Dictionary<Type, int>();
+        static readonly Dictionary<FieldInfo, int> Offsets = new Dictionary<FieldInfo, int>();
+        static readonly MethodInfo SizeOfDefinition = typeof(SlimBindings).GetMethod(nameof(SizeOfT), BindingFlags.NonPublic | BindingFlags.Static)!;
+        static int SizeOfT<T>() => System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
 
-        internal static int OffsetOf(Type t, FieldInfo f) =>
-            Layouts.TryGetValue(t, out var l) && l.Offsets.TryGetValue(f.Name, out var o) ? o : (int)Marshal.OffsetOf(t, f.Name);
+        sealed class RawBox { public byte First; }
+
+        /// <summary>The first byte of a boxed value (just after the object header).</summary>
+        internal static ref byte Payload(object box) => ref System.Runtime.CompilerServices.Unsafe.As<RawBox>(box).First;
+
+        internal static int SizeOf(Type t)
+        {
+            if (Layouts.TryGetValue(t, out var l)) return l.Size;
+            lock (Sizes)
+            {
+                if (!Sizes.TryGetValue(t, out int n)) Sizes[t] = n = (int)SizeOfDefinition.MakeGenericMethod(t).Invoke(null, null)!;
+                return n;
+            }
+        }
+
+        internal static int OffsetOf(Type t, FieldInfo f)
+        {
+            if (Layouts.TryGetValue(t, out var l) && l.Offsets.TryGetValue(f.Name, out var o)) return o;
+            lock (Offsets)
+            {
+                if (!Offsets.TryGetValue(f, out int at))
+                {
+                    at = ProbeOffset(t, f);
+                    if (at < 0) at = (int)Marshal.OffsetOf(t, f.Name);
+                    Offsets[f] = at;
+                }
+                return at;
+            }
+        }
+
+        /// <summary>
+        /// Offset of field f inside struct t: store a value whose bytes are all 1 into the field of a zeroed box and
+        /// find the first non-zero byte. -1 when the field cannot be probed.
+        /// </summary>
+        static int ProbeOffset(Type t, FieldInfo f)
+        {
+            try
+            {
+                int size = SizeOf(f.FieldType), total = SizeOf(t);
+                object sentinel = Activator.CreateInstance(f.FieldType)!;
+                ref byte s = ref Payload(sentinel);
+                for (int i = 0; i < size; i++) System.Runtime.CompilerServices.Unsafe.Add(ref s, i) = 1;
+                object box = Activator.CreateInstance(t)!;
+                f.SetValue(box, sentinel);
+                ref byte head = ref Payload(box);
+                for (int at = 0; at + size <= total; at++)
+                {
+                    if (System.Runtime.CompilerServices.Unsafe.Add(ref head, at) == 0) continue;
+                    for (int i = 0; i < size; i++) if (System.Runtime.CompilerServices.Unsafe.Add(ref head, at + i) != 1) return -1;
+                    return at;
+                }
+            }
+            catch (Exception) { }
+            return -1;
+        }
+
+        /// <summary>
+        /// Read and write the fields of objects in place (no reflection, no boxes). False: FieldInfo.GetValue / SetValue.
+        /// Set before the first script is parsed.
+        /// </summary>
+        public static bool UseFieldOffsets = true;
+
+        static readonly Dictionary<FieldInfo, int> ClassOffsets = new Dictionary<FieldInfo, int>();
+
+        /// <summary>
+        /// Offset of an instance field of a class from the object's first field, or -1 when it cannot be found (then reflection is used).
+        /// Found once per field: a value with no zero byte (or a reference) is stored through reflection into the field of a zeroed
+        /// instance, and the first non-zero bytes of the instance are where the field is. `concrete` is a type to instantiate when
+        /// the declaring type is abstract.
+        /// </summary>
+        internal static int ClassFieldOffset(Type concrete, FieldInfo f)
+        {
+            lock (ClassOffsets)
+            {
+                if (!ClassOffsets.TryGetValue(f, out int at)) ClassOffsets[f] = at = ProbeClassField(concrete, f);
+                return at;
+            }
+        }
+
+        static int ProbeClassField(Type concrete, FieldInfo f)
+        {
+            const int Limit = 1 << 16;
+            try
+            {
+                var t = f.DeclaringType!.IsAbstract ? concrete : f.DeclaringType;
+                if (t.IsAbstract || t.IsInterface || t.IsValueType || t.ContainsGenericParameters || t == typeof(string) || t.IsArray || typeof(Delegate).IsAssignableFrom(t)) return -1;
+                var ft = f.FieldType;
+                object o = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t); // zeroed, no constructor
+                GC.SuppressFinalize(o);
+                ref byte head = ref Payload(o);
+                if (!ft.IsValueType)
+                {
+                    object v;
+                    if (ft.IsAssignableFrom(typeof(string))) v = "x";
+                    else if (ft.IsAbstract || ft.IsInterface || ft.IsArray || ft.ContainsGenericParameters || typeof(Delegate).IsAssignableFrom(ft)) return -1;
+                    else { v = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(ft); GC.SuppressFinalize(v); }
+                    f.SetValue(o, v);
+                    for (int i = 0; i < Limit; i += IntPtr.Size)
+                    {
+                        ref byte p = ref System.Runtime.CompilerServices.Unsafe.Add(ref head, i);
+                        if (System.Runtime.CompilerServices.Unsafe.As<byte, IntPtr>(ref p) == IntPtr.Zero) continue;
+                        return ReferenceEquals(System.Runtime.CompilerServices.Unsafe.As<byte, object>(ref p), v) ? i : -1;
+                    }
+                    return -1;
+                }
+                int size = SizeOf(ft);
+                object sentinel = Activator.CreateInstance(ft)!;
+                ref byte sb = ref Payload(sentinel);
+                for (int i = 0; i < size; i++) System.Runtime.CompilerServices.Unsafe.Add(ref sb, i) = 1;
+                f.SetValue(o, sentinel);
+                for (int i = 0; i < Limit; i++)
+                {
+                    if (System.Runtime.CompilerServices.Unsafe.Add(ref head, i) == 0) continue;
+                    for (int k = 0; k < size; k++) if (System.Runtime.CompilerServices.Unsafe.Add(ref head, i + k) != 1) return -1;
+                    return i;
+                }
+            }
+            catch (Exception) { }
+            return -1;
+        }
+
+        /// <summary>A box of the struct at p.</summary>
+        internal static object Box(Type t, byte* p)
+        {
+            object box = Activator.CreateInstance(t)!;
+            System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref Payload(box), ref *p, (uint)SizeOf(t));
+            return box;
+        }
+
+        /// <summary>Copies the struct inside a box to p.</summary>
+        internal static void Unbox(Type t, object box, byte* p) =>
+            System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref *p, ref Payload(box), (uint)SizeOf(t));
     }
 
     internal sealed class MemberComparer : IEqualityComparer<MemberInfo>
@@ -156,7 +297,7 @@ namespace SlimCs
 
         static Type Elem(Type t) => t.IsByRef ? t.GetElementType()! : t;
 
-        static object? Read(Type t, byte* s, object?[] refs, int op)
+        internal static object? Read(Type t, byte* s, object?[] refs, int op)
         {
             if (!t.IsValueType) return refs[op];
             byte* p = s + op;
@@ -169,18 +310,27 @@ namespace SlimCs
                 case TypeCode.Int64: return *(long*)p;
                 case TypeCode.Single: return *(float*)p;
                 case TypeCode.Double: return *(double*)p;
+                case TypeCode.Byte: return (byte)*(int*)p;
+                case TypeCode.SByte: return (sbyte)*(int*)p;
+                case TypeCode.Int16: return (short)*(int*)p;
+                case TypeCode.UInt16: return (ushort)*(int*)p;
+                case TypeCode.UInt32: return *(uint*)p;
+                case TypeCode.UInt64: return *(ulong*)p;
             }
-            return Marshal.PtrToStructure((IntPtr)p, t);
+            if (Compiler.IsBoxed(t)) return refs[op]; // already a box (or null for a Nullable<T>)
+            return SlimBindings.Box(t, p);
         }
 
-        static void Write(Type t, object? v, byte* s, object?[] refs, int op)
+        internal static void Write(Type t, object? v, byte* s, object?[] refs, int op)
         {
             if (!t.IsValueType) { refs[op] = v; return; }
             byte* p = s + op;
             if (t.IsEnum)
             {
-                if (Type.GetTypeCode(t) == TypeCode.Int64 || Type.GetTypeCode(t) == TypeCode.UInt64) *(long*)p = Convert.ToInt64(v);
-                else *(int*)p = Convert.ToInt32(v);
+                var code = Type.GetTypeCode(t);
+                if (code == TypeCode.UInt64) *(long*)p = unchecked((long)Convert.ToUInt64(v));
+                else if (code == TypeCode.Int64) *(long*)p = Convert.ToInt64(v);
+                else *(int*)p = unchecked((int)Convert.ToInt64(v));
                 return;
             }
             switch (Type.GetTypeCode(t))
@@ -191,8 +341,15 @@ namespace SlimCs
                 case TypeCode.Int64: *(long*)p = (long)v!; return;
                 case TypeCode.Single: *(float*)p = (float)v!; return;
                 case TypeCode.Double: *(double*)p = (double)v!; return;
+                case TypeCode.Byte: *(int*)p = (byte)v!; return;
+                case TypeCode.SByte: *(int*)p = (sbyte)v!; return;
+                case TypeCode.Int16: *(int*)p = (short)v!; return;
+                case TypeCode.UInt16: *(int*)p = (ushort)v!; return;
+                case TypeCode.UInt32: *(uint*)p = (uint)v!; return;
+                case TypeCode.UInt64: *(ulong*)p = (ulong)v!; return;
             }
-            Marshal.StructureToPtr(v!, (IntPtr)p, false);
+            if (Compiler.IsBoxed(t)) { refs[op] = v; return; }
+            SlimBindings.Unbox(t, v!, p);
         }
     }
 }

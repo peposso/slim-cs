@@ -1,4 +1,4 @@
-# Generates src/SlimCs/PtrInvokers.g.cs: IL2CPP method-pointer invokers.
+# Generates SlimCs/PtrInvokers.g.cs: IL2CPP method-pointer invokers.
 # IL2CPP compiles every method to a C++ function `R f([this,] args..., const MethodInfo*)`; MethodInfo's first
 # field is that pointer. These generic invokers calli it through `delegate* unmanaged[Cdecl]<...>` (exact C ABI),
 # with "native" type arguments: bool->byte, char->ushort, reference types->IntPtr (object pointer; the VM converts
@@ -8,9 +8,9 @@
 #   PV  value-type this   operands [ret?][this = address of the struct][args]   (also struct ctors: [dst][args])
 #   PC  class this        operands [ret?][this = slot holding the object pointer][args]
 #   PN  class ctor        operands [dst ref index][args]
-# Run: python tools/gen_ptr_invokers.py
+# Run: python SlimCs/tools/gen_ptr_invokers.py
 import os
-root = os.path.join(os.path.dirname(__file__), '..', 'src', 'SlimCs')
+root = os.path.join(os.path.dirname(__file__), '..')
 MAX = 5
 U = 'System.Runtime.CompilerServices.Unsafe'
 

@@ -1,8 +1,18 @@
-# Generates src/SlimCs/Op.g.cs and src/SlimCs/Vm.g.cs.  Run: python tools/gen_vm.py
+# Generates SlimCs/Op.g.cs and SlimCs/Vm.g.cs.  Run: python SlimCs/tools/gen_vm.py
 import os
-root = os.path.join(os.path.dirname(__file__), '..', 'src', 'SlimCs')
+root = os.path.join(os.path.dirname(__file__), '..')
 K = {'I32': 'int', 'I64': 'long', 'F32': 'float', 'F64': 'double'}
 ops = []  # (name, operand count, body)
+# Rare instructions run outside the hot switch: `Ext sub operands...` calls VmExt.Run, which switches on the sub-opcode.
+# Moving an instruction between the hot switch and Ext is editing this set (the compiler emits by name either way).
+# Not for jumps (VmExt has no code base) or the arithmetic blocks (their numbering has fixed strides).
+EXT = {
+    'Box', 'Unbox', 'IsInst', 'AsRef', 'ToStrRef',
+    'ToI8', 'ToI16',
+    'DivU32', 'RemU32', 'ShrU32', 'LtU32', 'LeU32', 'DivU64', 'RemU64', 'ShrU64', 'LtU64', 'LeU64',
+    'U32ToI64', 'U32ToF32', 'U32ToF64', 'U64ToF32', 'U64ToF64', 'F32ToU64', 'F64ToU64', 'F32ToU32', 'F64ToU32', 'ToStrU32', 'ToStrU64',
+    'Step', 'CloneBox', 'LdElemBox', 'StElemBox', 'IsNotNull',
+}
 def r(t, i): return f'*({t}*)(s + ip[{i}])'
 def add(name, n, body): ops.append((name, n, body))
 
@@ -68,7 +78,7 @@ add('Concat', 3, 'refs[ip[1]] = string.Concat((string?)refs[ip[2]], (string?)ref
 add('StrEq', 3, f'{r("int",1)} = (string?)refs[ip[2]] == (string?)refs[ip[3]] ? 1 : 0;')
 add('StrNe', 3, f'{r("int",1)} = (string?)refs[ip[2]] != (string?)refs[ip[3]] ? 1 : 0;')
 for k, t in K.items():
-    add('ToStr' + k, 2, f'refs[ip[1]] = ({r(t,2)}).ToString();')
+    add('ToStr' + k, 2, f'refs[ip[1]] = ({r(t,2)}).ToString(System.Globalization.CultureInfo.InvariantCulture);')
 add('ToStrBool', 2, f'refs[ip[1]] = VmHelpers.BoolToString({r("int",2)});')
 add('ToStrChar', 2, f'refs[ip[1]] = ((char){r("int",2)}).ToString();')
 # arrays (appended last: the arithmetic blocks above rely on fixed strides)
@@ -86,7 +96,7 @@ add('Throw', 1, 'VmHelpers.Throw(refs[ip[1]]);')
 add('Rethrow', 1, 'VmHelpers.Rethrow(refs[ip[1]]);')
 add('NewArr', 3, 'refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3]));')
 add('ArrLen', 2, f'*(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length;')
-def chk(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)*(int*)(s + ip[{a + 1}]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); '
+def chk(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)*(int*)(s + ip[{a + 1}]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); '
 for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*)(s + ip[3]);'),
                      ('8', 'long[]', '*(long*)(s + ip[1]) = a[i];', 'a[i] = *(long*)(s + ip[3]);'),
                      ('U8', 'byte[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = (byte)*(int*)(s + ip[3]);'),
@@ -98,23 +108,121 @@ for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*
 add('LdElemS', 4, '{ ' + chk('byte[]', 2) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref ' + U + '.Add(ref a[0], (int)i * ip[4]), (uint)ip[4]); }')
 add('StElemS', 4, '{ ' + chk('byte[]', 1) + U + '.CopyBlockUnaligned(ref ' + U + '.Add(ref a[0], (int)i * ip[4]), ref *(s + ip[3]), (uint)ip[4]); }')
 
+# object: box / unbox (pool[ip[3]] is the value type), type tests, null branches
+add('Box', 3, 'refs[ip[1]] = Interop.Read((System.Type)pool[ip[3]]!, s, refs, ip[2]);')
+add('Unbox', 3, 'VmHelpers.Unbox(refs[ip[2]], (System.Type)pool[ip[3]]!, s, refs, ip[1]);')
+add('IsInst', 3, '*(int*)(s + ip[1]) = ((System.Type)pool[ip[3]]!).IsInstanceOfType(refs[ip[2]]) ? 1 : 0;')
+add('AsRef', 3, '{ var o = refs[ip[2]]; refs[ip[1]] = ((System.Type)pool[ip[3]]!).IsInstanceOfType(o) ? o : null; }')
+add('JmpNull', 2, 'if (refs[ip[1]] == null) { ip = code + ip[2]; continue; }')
+add('JmpNotNull', 2, 'if (refs[ip[1]] != null) { ip = code + ip[2]; continue; }')
+add('ToStrRef', 2, 'refs[ip[1]] = VmHelpers.ToStr(refs[ip[2]]);')
+
+# small / unsigned integers share the int and long slots: only the operations whose bits differ get instructions
+add('ToI8', 2, f'{r("int",1)} = (sbyte){r("int",2)};')
+add('ToI16', 2, f'{r("int",1)} = (short){r("int",2)};')
+for k, t in [('U32', 'uint'), ('U64', 'ulong')]:
+    add('Div' + k, 3, f'{r(t,1)} = {r(t,2)} / {r(t,3)};')
+    add('Rem' + k, 3, f'{r(t,1)} = {r(t,2)} % {r(t,3)};')
+    add('Shr' + k, 3, f'{r(t,1)} = {r(t,2)} >> {r("int",3)};')
+    add('Lt' + k, 3, f'{r("int",1)} = {r(t,2)} < {r(t,3)} ? 1 : 0;')
+    add('Le' + k, 3, f'{r("int",1)} = {r(t,2)} <= {r(t,3)} ? 1 : 0;')
+add('U32ToI64', 2, f'{r("long",1)} = {r("uint",2)};')
+add('U32ToF32', 2, f'{r("float",1)} = {r("uint",2)};')
+add('U32ToF64', 2, f'{r("double",1)} = {r("uint",2)};')
+add('U64ToF32', 2, f'{r("float",1)} = {r("ulong",2)};')
+add('U64ToF64', 2, f'{r("double",1)} = {r("ulong",2)};')
+add('F32ToU64', 2, f'{r("ulong",1)} = (ulong){r("float",2)};')
+add('F64ToU64', 2, f'{r("ulong",1)} = (ulong){r("double",2)};')
+# the host's own cast (what a negative or too large value gives differs between runtimes: the script matches the C# around it)
+add('F32ToU32', 2, f'{r("uint",1)} = (uint){r("float",2)};')
+add('F64ToU32', 2, f'{r("uint",1)} = (uint){r("double",2)};')
+add('ToStrU32', 2, f'refs[ip[1]] = ({r("uint",2)}).ToString();')
+add('ToStrU64', 2, f'refs[ip[1]] = ({r("ulong",2)}).ToString();')
+# one loop iteration of a script with a step limit (SlimScript.MaxSteps): operands are the limit and the loop's position
+# structs that hold references and Nullable<T> live as boxes in reference slots (see Compiler.IsBoxed)
+add('CloneBox', 2, 'refs[ip[1]] = System.Runtime.CompilerServices.RuntimeHelpers.GetObjectValue(refs[ip[2]]);')
+add('LdElemBox', 3, 'refs[ip[1]] = ((System.Array)refs[ip[2]]!).GetValue(*(int*)(s + ip[3]));')
+add('StElemBox', 3, '((System.Array)refs[ip[1]]!).SetValue(refs[ip[3]], *(int*)(s + ip[2]));')
+add('IsNotNull', 2, '*(int*)(s + ip[1]) = refs[ip[2]] != null ? 1 : 0;')
+add('Step', 2, 'if (--*(int*)(s - 16) < 0) VmHelpers.ThrowSteps(ip[1], ip[2]);')
+add('Ext', 1, 'ip = VmExt.Run(ip, s, refs, pool); continue;')
+# call of a delegate value: when it is a lambda of this frame, run its code here (no delegate invoke) and skip the
+# regular call instruction that follows; otherwise fall through to it. Operands: skipTo deleg dstKind dst n (kind src)*n
+add('CallL', 5, 'ip = VmHelpers.CallLambda(ip, s, refs, pool, code); continue;')
+# call of a declared function (the callee is known when the script is compiled: no delegate, no check).
+# Operands: info dstKind dst n (kind src)*n
+add('CallF', 4, 'ip = VmHelpers.CallFunction(ip, s, refs, pool, code); continue;')
+# end of a lambda's code: back to the caller recorded on the frame's call stack (CallL), or out of the VM when the lambda
+# was invoked from outside (a delegate call from C#). The script itself ends with Ret, which stays a plain return.
+# Fast call of a declared function (compiled as: JmpIf busy -> slow path; moves into the parameter slots; CallGo; move of the result).
+# The frame's call stack is a block of int pairs (return offset, tag); its top pointer is kept just below the frame (s - 8).
+# tag < 0: a fast call, -tag is the callee's busy slot. tag >= 0: VmHelpers.ReturnSlow (0: the lambda was invoked from
+# outside the loop; else the index + 1 of a record with more to do: a recursive call, CallL / CallF).
+add('CallGo', 2, '{ int** h = (int**)(s - 8); int* sp = *h; sp[0] = (int)(ip - code) + 3; sp[1] = -ip[2]; *h = sp + 2; *(int*)(s + ip[2]) = 1; ip = code + ip[1]; continue; }')
+add('RetF', 0, '{ int** h = (int**)(s - 8); int* sp = *h - 2; *h = sp; int tag = sp[1]; if (tag >= 0) { ip = VmHelpers.ReturnSlow(tag, sp[0], s, refs, code); if (ip == null) return; continue; } *(int*)(s - tag) = 0; ip = code + sp[0]; continue; }')
+# loop back-edge with a step: v += step; if (v < limit) goto top   (step and limit: a slot or an immediate)
+for name, o in [('Lt', '<'), ('Le', '<='), ('Gt', '>'), ('Ge', '>=')]:
+    add(f'AddJ{name}I32', 4, f'if ((({r("int",1)}) += {r("int",2)}) {o} {r("int",3)}) {{ ip = code + ip[4]; continue; }}')
+    add(f'AddJ{name}I32Imm', 4, f'if ((({r("int",1)}) += {r("int",2)}) {o} ip[3]) {{ ip = code + ip[4]; continue; }}')
+    add(f'AddImmJ{name}I32', 4, f'if ((({r("int",1)}) += ip[2]) {o} {r("int",3)}) {{ ip = code + ip[4]; continue; }}')
+    add(f'AddImmJ{name}I32Imm', 4, f'if ((({r("int",1)}) += ip[2]) {o} ip[3]) {{ ip = code + ip[4]; continue; }}')
+# array elements at index + immediate (a[i + 1]): same order as the LdElem / StElem ops above (the compiler adds a fixed delta)
+def chki(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)(*(int*)(s + ip[{a + 1}]) + ip[4]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); '
+for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*)(s + ip[3]);'),
+                     ('8', 'long[]', '*(long*)(s + ip[1]) = a[i];', 'a[i] = *(long*)(s + ip[3]);'),
+                     ('U8', 'byte[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = (byte)*(int*)(s + ip[3]);'),
+                     ('U16', 'ushort[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = (ushort)*(int*)(s + ip[3]);'),
+                     ('Ref', 'object?[]', 'refs[ip[1]] = a[i];', 'a[i] = refs[ip[3]];')]:
+    add('LdElem' + n + 'I', 4, '{ ' + chki(t, 2) + ld + ' }')
+    add('StElem' + n + 'I', 4, '{ ' + chki(t, 1) + st + ' }')
+# fields of an object, read and written in place (the offset is found once per field: SlimBindings.ClassFieldOffset)
+FLD = 'var o = refs[ip[{0}]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref ' + U + '.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[{1}]); '
+for n, ld, st in [('4', '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref p);', U + '.As<byte, int>(ref p) = *(int*)(s + ip[3]);'),
+                  ('8', '*(long*)(s + ip[1]) = ' + U + '.As<byte, long>(ref p);', U + '.As<byte, long>(ref p) = *(long*)(s + ip[3]);'),
+                  ('U8', '*(int*)(s + ip[1]) = p;', 'p = (byte)*(int*)(s + ip[3]);'),
+                  ('U16', '*(int*)(s + ip[1]) = ' + U + '.As<byte, ushort>(ref p);', U + '.As<byte, ushort>(ref p) = (ushort)*(int*)(s + ip[3]);'),
+                  ('Ref', 'refs[ip[1]] = ' + U + '.As<byte, object?>(ref p);', U + '.As<byte, object?>(ref p) = refs[ip[3]];')]:
+    add('LdFld' + n, 3, '{ ' + FLD.format(2, 3) + ld + ' }')
+    add('StFld' + n, 3, '{ ' + FLD.format(1, 2) + st + ' }')
+add('LdFldS', 4, '{ ' + FLD.format(2, 3) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); }')
+add('StFldS', 4, '{ ' + FLD.format(1, 2) + U + '.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); }')
+# 12-byte structs (Vector3): one instruction instead of a block copy
+add('Mov12', 2, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(int*)(s + ip[1] + 8) = *(int*)(s + ip[2] + 8);')
+# strings: s[i] and s.Length without a call
+add('LdChar', 3, '{ var str = ' + U + '.As<string>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (str == null || i >= (uint)str.Length) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str[(int)i]; }')
+add('StrLen', 2, '{ var str = ' + U + '.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; }')
+
+ext = [o for o in ops if o[0] in EXT]
+ops = [o for o in ops if o[0] not in EXT]
+assert len(ext) == len(EXT), EXT - {o[0] for o in ext}
+
 H = '// <auto-generated> by tools/gen_vm.py. Do not edit. </auto-generated>\n#nullable enable\n'
 with open(os.path.join(root, 'Op.g.cs'), 'w', newline='\n') as f:
     f.write(H + 'namespace SlimCs\n{\n    internal static class Op\n    {\n')
     for i, (n, c, _) in enumerate(ops):
         f.write(f'        public const int {n} = {i};\n')
+    f.write('        // rare instructions: emitted as `Ext sub operands...`\n        public const int ExtBase = 1000;\n')
+    for i, (n, c, _) in enumerate(ext):
+        f.write(f'        public const int {n} = ExtBase + {i};\n')
+    f.write('        public static readonly byte[] ExtArity = { ' + ', '.join(str(c) for _, c, _ in ext) + ' };\n')
+    f.write('        public static readonly string[] ExtNames = { ' + ', '.join(f'"{n}"' for n, _, _ in ext) + ' };\n')
     f.write('        public static readonly byte[] Arity = { ' + ', '.join(str(c) for _, c, _ in ops) + ' };\n')
     f.write('        public static readonly string[] Names = { ' + ', '.join(f'"{n}"' for n, _, _ in ops) + ' };\n')
     f.write('    }\n}\n')
 EH_ONLY = {'CallFin', 'RetFin', 'Throw', 'Rethrow'}  # only programs with `try` emit them, and those run on ExecEh
+
+POS = {'Ext', 'CallW', 'CallD', 'CallR', 'CallL', 'CallF', 'CastRef', 'NewArr', 'Throw'}
 
 def cases(indent, eh):
     out = []
     for n, c, body in ops:
         if n in EH_ONLY and not eh:
             continue  # keep the plain loop exactly as it was: extra cases cost the hot switch (IL2CPP/MSVC, measured)
-        tail = f' ip += {c + 1}; continue;' if not body.startswith('return') and not body.startswith('ip = ') and not body.endswith('continue;') else ''
-        out.append(f'{indent}case Op.{n}: {body}{tail}\n')
+        tail = f' ip += {c + 1}; continue;' if not body.startswith('return') and not body.startswith('ip = ') and not body.endswith('continue;') and not (body.startswith('{') and body.endswith('continue; }')) else ''
+        # instructions that can fail leave their offset in the frame header: an error is reported at that position.
+        # (Reading ip in the catch instead made the compiler keep ip in memory around every call: 20% slower interop on IL2CPP.)
+        pos = '*(int*)(s - 24) = (int)(ip - code); ' if n in POS or ((n.startswith('Div') or n.startswith('Rem')) and 'I' in n) else ''
+        out.append(f'{indent}case Op.{n}: {pos}{body}{tail}\n')
     out.append(f'{indent}default: VmHelpers.BadOpcode(*ip); return;\n')
     return ''.join(out)
 with open(os.path.join(root, 'Vm.g.cs'), 'w', newline='\n') as f:
@@ -138,7 +246,8 @@ namespace SlimCs
 ''' + cases('                        ', False) + '''                    }
                 }
             }
-            catch (System.Exception) { throw; } // the try changes MSVC's code layout of the loop: faster on IL2CPP (measured)
+            // (the try also changes MSVC's code layout of the loop: faster on IL2CPP, measured)
+            catch (System.Exception) { throw; }
         }
 
         /// <summary>Same VM with try/catch around the dispatch loop: only programs that contain `try` use it.</summary>
@@ -161,13 +270,28 @@ namespace SlimCs
                 catch (System.Exception ex)
                 {
                     int h = VmHelpers.FindHandler(eh, entry, (int)(ip - code), ex);
-                    if (h < 0) throw;
+                    if (h < 0) { *(int*)(s - 24) = (int)(ip - code); throw; }
                     refs[eh[h].ExRef] = ex;
                     ip = code + eh[h].Handler;
                 }
             }
         }
     }
+
+    /// <summary>Rare instructions (`Ext sub operands...`), kept out of the hot switch. Returns the next instruction.</summary>
+    internal static unsafe class VmExt
+    {
+        [Il2CppSetOption(Option.NullChecks, false)]
+        [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
+        public static int* Run(int* ip, byte* s, object?[] refs, object?[] pool)
+        {
+            ip++; // *ip is the sub-opcode; operands are ip[1..] as in the main loop
+            switch (*ip)
+            {
+''' + ''.join(f'                case {i}: {body} return ip + {c + 1};\n' for i, (n, c, body) in enumerate(ext)) + '''                default: VmHelpers.BadOpcode(1000 + *ip); return ip;
+            }
+        }
+    }
 }
 ''')
-print(len(ops), 'ops')
+print(len(ops), 'ops +', len(ext), 'ext')

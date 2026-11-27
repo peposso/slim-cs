@@ -22,6 +22,10 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public static byte[] Arr(object? o) => o != null ? System.Runtime.CompilerServices.Unsafe.As<byte[]>(o) : throw new System.NullReferenceException();
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        /// <summary>A failed index: leaves the instruction's offset in the frame header (for the error's position) and throws.</summary>
+        public static unsafe void ThrowIndex(object? a, byte* s, int at) { *(int*)(s - 24) = at; ThrowIndex(a); }
+        /// <summary>A member of null: leaves the instruction's offset in the frame header (for the error's position) and throws.</summary>
+        public static unsafe void ThrowNull(byte* s, int at) { *(int*)(s - 24) = at; throw new System.NullReferenceException(); }
         public static void ThrowIndex(object? a) => throw (a == null ? new System.NullReferenceException() : (System.Exception)new System.IndexOutOfRangeException());
         public static object? CastRef(object? o, System.Type t) => o == null || t.IsInstanceOfType(o) ? o : throw new System.InvalidCastException();
         public static void Throw(object? e) => throw (e as System.Exception ?? new System.NullReferenceException());
@@ -36,6 +40,191 @@ namespace SlimCs
                 if (e.Owner == owner && ip >= e.Start && ip < e.End && (e.CatchType == null || e.CatchType.IsInstanceOfType(ex))) return i;
             }
             return -1;
+        }
+
+        // == / != of two Nullable<T> of the same T (null, or a boxed T)
+        public static bool BoxEquals(object? a, object? b) => Equals(a, b);
+        public static bool BoxNotEquals(object? a, object? b) => !Equals(a, b);
+
+        /// <summary>The text of a value in a string concatenation: numbers and dates do not follow the device's culture.</summary>
+        public static string? ToStr(object? o) =>
+            o is string s ? s : o is System.IFormattable f ? f.ToString(null, System.Globalization.CultureInfo.InvariantCulture) : o?.ToString();
+
+        public static void ThrowSteps(int max, int pos)
+        {
+            var e = new System.InvalidOperationException(System.FormattableString.Invariant($"ループの繰り返しが上限 (MaxSteps = {max}) を超えました"));
+            throw new SlimCsException("InvalidOperationException: " + e.Message, 0, 0, pos, e);
+        }
+
+        public static unsafe void Unbox(object? o, System.Type t, byte* s, object?[] refs, int op)
+        {
+            if (o == null) throw new System.NullReferenceException();
+            if (o.GetType() != t) throw new System.InvalidCastException($"cannot cast {o.GetType().Name} to {t.Name}");
+            Interop.Write(t, o, s, refs, op);
+        }
+
+        // value kinds of CallL operands: 0 none, 1 four bytes, 2 eight bytes, 3 reference, 16 + n: a struct of n bytes
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static unsafe void CopyKind(int kind, byte* s, object?[] refs, int dst, int src)
+        {
+            if (kind == 1) *(int*)(s + dst) = *(int*)(s + src);
+            else if (kind == 2) *(long*)(s + dst) = *(long*)(s + src);
+            else if (kind == 3) refs[dst] = refs[src];
+            else System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + dst, s + src, (uint)(kind - 16));
+        }
+
+        /// <summary>
+        /// Runs a lambda's code in a VM loop of its own (a call from C#, or a call inside a script that uses try).
+        /// The record pushed here makes the lambda's RetL leave the loop.
+        /// </summary>
+        public static unsafe void RunNested(LambdaInfo info, int* code, byte* s, object?[] refs, object?[] pool)
+        {
+            var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            int height = f.StackOffset;
+            f.PushHost();
+            try { if (info.Eh == null) Vm.Exec(code, s, refs, pool, info.Entry); else Vm.ExecEh(code, s, refs, pool, info.Entry, info.Eh); }
+            catch { f.Unwind(height); throw; }
+        }
+
+        /// <summary>
+        /// CallL: a call of a delegate value. When it is a lambda of this frame, the call is made inside the VM loop (see Enter);
+        /// any other delegate (a host delegate, a lambda of another frame): the address of the regular call instruction that follows.
+        /// Operands: skipTo deleg dstKind dst n (kind src)*n
+        /// </summary>
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+        public static unsafe int* CallLambda(int* ip, byte* s, object?[] refs, object?[] pool, int* code)
+        {
+            int n = ip[5];
+            int* a = ip + 6;
+            var lam = (refs[ip[2]] as System.Delegate)?.Target as Lam;
+            if (lam == null || lam.S != s) return a + 2 * n;
+            return Enter(lam.Info, ip[1], ip[3], ip[4], a, n, s, refs, pool, code);
+        }
+
+        /// <summary>CallF: a call of a declared function (the callee is in the pool). Operands: info dstKind dst n (kind src)*n</summary>
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+        public static unsafe int* CallFunction(int* ip, byte* s, object?[] refs, object?[] pool, int* code)
+        {
+            int n = ip[4];
+            return Enter(System.Runtime.CompilerServices.Unsafe.As<LambdaInfo>(pool[ip[1]]!), (int)(ip - code) + 5 + 2 * n, ip[2], ip[3], ip + 5, n, s, refs, pool, code);
+        }
+
+        /// <summary>
+        /// Copies the arguments into the lambda's parameter slots, records where to continue (code offset ret) and where the
+        /// result goes on the frame's call stack, and returns the lambda's entry: the VM loop goes on there and the lambda's
+        /// RetL comes back (no nested loop).
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static unsafe int* Enter(LambdaInfo info, int ret, int kind, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code)
+        {
+            // a script with try runs on ExecEh, whose handler lookup goes by the code body the loop was entered for: nested loop
+            if (info.Eh != null) { CallNested(info, kind, dst, a, n, s, refs, pool, code); return code + ret; }
+            LamSaved? sv = null;
+            int* busy = (int*)(s + info.BusySlot);
+            if (*busy != 0) { sv = info.Save(s, refs); CopyArgsSaved(info, sv, a, n, s, refs); }
+            else
+            {
+                var p = info.ParamSlots;
+                for (int i = 0; i < n; i++) CopyKind(a[2 * i], s, refs, p[i], a[2 * i + 1]);
+                *busy = 1;
+            }
+            System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!).PushSlow(info, ret, kind, dst, sv);
+            return code + info.Entry;
+        }
+
+        /// <summary>
+        /// RetF with tag >= 0: null when the lambda was invoked from outside the VM loop (tag 0); else finishes the call
+        /// recorded at tag - 1 (result, busy mark or the saved region) and returns the address to continue at.
+        /// </summary>
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+        public static unsafe int* ReturnSlow(int tag, int ret, byte* s, object?[] refs, int* code)
+        {
+            if (tag == 0) return null;
+            var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            ref var c = ref f.Calls[tag - 1];
+            f.Depth = tag - 1;
+            var info = c.Info;
+            c.Info = null!;
+            if (c.Sv == null)
+            {
+                *(int*)(s + info.BusySlot) = 0;
+                if (c.Kind != 0) CopyKind(c.Kind, s, refs, c.Dst, info.ResultSlot);
+            }
+            else ReturnRecursive(info, ref c, s, refs);
+            return code + ret;
+        }
+
+        /// <summary>Return of a recursive call: the result is read, the caller's region put back, then the result written.</summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static unsafe void ReturnRecursive(LambdaInfo info, ref CallRec c, byte* s, object?[] refs)
+        {
+            var sv = c.Sv!;
+            c.Sv = null;
+            int rk = c.Kind;
+            int size = rk == 0 || rk == 3 ? 0 : rk == 1 ? 4 : rk == 2 ? 8 : rk - 16;
+            object? rref = rk == 3 ? refs[info.ResultSlot] : null;
+            byte* rval = stackalloc byte[size + 8];
+            if (size > 0) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(rval, s + info.ResultSlot, (uint)size);
+            info.Restore(sv, s, refs);
+            if (rk == 3) refs[c.Dst] = rref;
+            else if (size > 0) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + c.Dst, rval, (uint)size);
+        }
+
+        /// <summary>
+        /// Arguments of a recursive call. They may be the lambda's own slots (its parameters, locals, temps): those are read
+        /// from the saved copy, since writing one parameter must not change an argument read after it.
+        /// </summary>
+        static unsafe void CopyArgsSaved(LambdaInfo info, LamSaved sv, int* a, int n, byte* s, object?[] refs)
+        {
+            var p = info.ParamSlots;
+            fixed (byte* saved = sv.V)
+                for (int i = 0; i < n; i++)
+                {
+                    int kind = a[2 * i], src = a[2 * i + 1];
+                    if (kind == 3) refs[p[i]] = src >= info.RefBase && src < info.RefBase + info.RefSize ? sv.R[src - info.RefBase] : refs[src];
+                    else
+                    {
+                        byte* from = src >= info.ValBase && src < info.ValBase + info.ValSize ? saved + (src - info.ValBase) : s + src;
+                        if (kind == 1) *(int*)(s + p[i]) = *(int*)from;
+                        else if (kind == 2) *(long*)(s + p[i]) = *(long*)from;
+                        else System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + p[i], from, (uint)(kind - 16));
+                    }
+                }
+        }
+
+        /// <summary>The call runs in a VM loop of its own (scripts with try).</summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static unsafe void CallNested(LambdaInfo info, int rk, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code)
+        {
+            int* busy = (int*)(s + info.BusySlot);
+            if (*busy == 0)
+            {
+                var p = info.ParamSlots;
+                for (int i = 0; i < n; i++) CopyKind(a[2 * i], s, refs, p[i], a[2 * i + 1]);
+                *busy = 1;
+                RunNested(info, code, s, refs, pool);
+                *busy = 0;
+                if (rk != 0) CopyKind(rk, s, refs, dst, info.ResultSlot);
+                return;
+            }
+            var sv = info.Save(s, refs, true);
+            CopyArgsSaved(info, sv, a, n, s, refs);
+            object? rref = null;
+            int size = rk == 0 || rk == 3 ? 0 : rk == 1 ? 4 : rk == 2 ? 8 : rk - 16;
+            byte* rval = stackalloc byte[size + 8];
+            try
+            {
+                RunNested(info, code, s, refs, pool);
+                // the result is read before the region is put back; the destination may be inside the region
+                if (rk == 3) rref = refs[info.ResultSlot];
+                else if (size > 0) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(rval, s + info.ResultSlot, (uint)size);
+            }
+            finally { info.Restore(sv, s, refs); }
+            if (rk == 3) refs[dst] = rref;
+            else if (size > 0) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + dst, rval, (uint)size);
         }
 
         public static void BadOpcode(int op) => throw new System.InvalidOperationException("bad opcode " + op);

@@ -10,16 +10,105 @@ namespace SlimCs
         public readonly byte* S;
         public readonly object?[] Refs;
         readonly ScriptProgram _owner; // a frame (via its last refs slot) keeps its program's code alive for lambdas
-        public Frame(ScriptProgram owner, int vals, int refs, long[] constInit)
+
+        // The call stack of lambdas that run inside the VM loop: int pairs (return offset, tag), see gen_vm.py (CallGo / RetF).
+        // Its top pointer lives in the header below S, where the loop reads it as *(int**)(s - 8).
+        // Header (32 bytes): s - 8 call stack top, s - 12 recursion depth, s - 16 loop steps left, s - 24 code offset of an error (-1: none).
+        public const int Header = 32;
+        int* _stack;
+        int _stackInts;
+        readonly int _headroom; // ints always free after a checked push: fast calls push without checking (at most one per lambda)
+
+        public Frame(ScriptProgram owner, int vals, int refs, long[] constInit, int lambdas)
         {
             _owner = owner;
-            S = (byte*)Marshal.AllocHGlobal(vals); // vals: frame size in bytes
-            new Span<byte>(S, vals).Clear();
+            byte* block = (byte*)Marshal.AllocHGlobal(vals + Header); // vals: frame size in bytes
+            S = block + Header;
+            new Span<byte>(block, vals + Header).Clear();
+            *(int*)(S - 24) = -1;
             constInit.AsSpan().CopyTo(new Span<long>(S, constInit.Length));
             Refs = new object?[refs + 1];
             Refs[refs] = this; // lambda delegates hold Refs: this keeps S (and the program) alive as long as they live
+            _headroom = 2 * (lambdas + 2);
+            _stackInts = _headroom + 64;
+            _stack = (int*)Marshal.AllocHGlobal(_stackInts * sizeof(int));
+            Top = _stack;
         }
-        ~Frame() => Marshal.FreeHGlobal((IntPtr)S);
+
+        ~Frame()
+        {
+            Marshal.FreeHGlobal((IntPtr)(S - Header));
+            Marshal.FreeHGlobal((IntPtr)_stack);
+        }
+
+        int* Top
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)] get => *(int**)(S - 8);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)] set => *(int**)(S - 8) = value;
+        }
+
+        /// <summary>Height of the call stack (for <see cref="Unwind"/>).</summary>
+        public int StackOffset => (int)(Top - _stack);
+
+        void PushRaw(int ret, int tag)
+        {
+            int* t = Top;
+            if (t + 2 + _headroom > _stack + _stackInts)
+            {
+                int used = (int)(t - _stack);
+                _stackInts = _stackInts * 2 + _headroom;
+                _stack = (int*)Marshal.ReAllocHGlobal((IntPtr)_stack, (IntPtr)(_stackInts * sizeof(int)));
+                t = _stack + used;
+            }
+            t[0] = ret; t[1] = tag;
+            Top = t + 2;
+        }
+
+        // calls that have more to do on return than a fast call: recursive ones, and calls made by CallL / CallF
+        public CallRec[] Calls = new CallRec[8];
+        public int Depth;
+
+        public void PushSlow(LambdaInfo info, int ret, int kind, int dst, LamSaved? sv)
+        {
+            if (Depth == Calls.Length) Array.Resize(ref Calls, Depth * 2);
+            ref var c = ref Calls[Depth++];
+            c.Info = info; c.Kind = kind; c.Dst = dst; c.Sv = sv;
+            PushRaw(ret, Depth);
+        }
+
+        /// <summary>The lambda is invoked from outside the VM loop: its RetF leaves the loop.</summary>
+        public void PushHost() => PushRaw(0, 0);
+
+        /// <summary>An exception left the VM: drops the calls above the given height and marks their lambdas as not running.</summary>
+        public void Unwind(int offset)
+        {
+            int* t = Top, to = _stack + offset;
+            while (t > to)
+            {
+                t -= 2;
+                int tag = t[1];
+                if (tag < 0) *(int*)(S - tag) = 0;
+                else if (tag > 0)
+                {
+                    ref var c = ref Calls[tag - 1];
+                    Depth = tag - 1;
+                    if (c.Sv != null) c.Info.Restore(c.Sv, S, Refs); else *(int*)(S + c.Info.BusySlot) = 0;
+                    c.Info = null!; c.Sv = null;
+                }
+            }
+            Top = t;
+        }
+    }
+
+    /// <summary>Where a script keeps a value of the host. Kind: 0 ref slot, -1 up to 8 bytes (Bits), else the bytes of a boxed struct.</summary>
+    internal struct GlobalSlot { public Global G; public int Slot, Kind; }
+
+    /// <summary>What a call has to do on return besides continuing (see Frame.PushSlow).</summary>
+    internal struct CallRec
+    {
+        public LambdaInfo Info;
+        public int Kind, Dst;    // where the result goes (CallL kind code; 0: no result)
+        public LamSaved? Sv;     // the lambda's frame region when the call was recursive
     }
 
     /// <summary>Compiled script: bytecode + constants + frame layout.</summary>
@@ -30,12 +119,25 @@ namespace SlimCs
         readonly int[] _code;
         readonly int* _codePtr; // unmanaged copy of _code (no pinning per call)
         readonly object?[] _pool;
-        readonly int _valCount, _refCount;
+        readonly int _valCount, _refCount, _lambdas;
         readonly int[] _params;
         readonly long[] _constInit;
         Frame? _frame;
         bool _busy;
 
+        internal GlobalSlot[]? Globals; // the host's values to copy in when a run starts
+        internal bool FreshFrames; // a lambda captures a variable: every run gets its own frame (delegates keep it alive)
+        internal string Source = "";
+        internal int[] PosMap = Array.Empty<int>(); // pairs (end code offset, source position): where an error at a code offset is reported
+
+        int SourcePos(int ip)
+        {
+            for (int i = 0; i + 1 < PosMap.Length; i += 2) if (PosMap[i] > ip) return PosMap[i + 1];
+            return 0;
+        }
+        internal int MaxSteps; // > 0: loops count their iterations down from this in the frame header (the Step instruction)
+        internal SlimScript? Engine; // null: compiled by the static entry points (exceptions leave as they are)
+        internal int Nul; // Nullable<T> (kept in a ref slot) by position: bit i = parameter i, bit 31 = result (see SlotOf.Hot)
         internal EhEntry[]? Eh; // exception table; null when the script has no try (plain, faster VM loop)
         internal int[] Code => _code;
         internal int ValCount => _valCount;
@@ -52,6 +154,7 @@ namespace SlimCs
             _codePtr = (int*)Marshal.AllocHGlobal(code.Length * sizeof(int));
             code.AsSpan().CopyTo(new Span<int>(_codePtr, code.Length));
             _pool = pool;
+            foreach (var o in pool) if (o is LambdaInfo) _lambdas++;
             _valCount = valCount;
             _refCount = refCount;
             ResultType = resultType;
@@ -63,7 +166,7 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         Frame Rent()
         {
-            if (_busy || _frame == null) return RentSlow();
+            if (_busy || _frame == null || FreshFrames) return RentSlow();
             _busy = true;
             return _frame;
         }
@@ -71,8 +174,9 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.NoInlining)]
         Frame RentSlow()
         {
-            if (_frame == null) { _frame = new Frame(this, _valCount, _refCount, _constInit); _busy = true; return _frame; }
-            return new Frame(this, _valCount, _refCount, _constInit);
+            if (FreshFrames) return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
+            if (_frame == null) { _frame = new Frame(this, _valCount, _refCount, _constInit, _lambdas); _busy = true; return _frame; }
+            return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -83,20 +187,66 @@ namespace SlimCs
 
         ~ScriptProgram() => Marshal.FreeHGlobal((IntPtr)_codePtr);
 
+        void LoadGlobals(Frame f)
+        {
+            foreach (var g in Globals!)
+            {
+                if (g.Kind == 0) f.Refs[g.Slot] = g.G.Obj;
+                else if (g.Kind < 0) *(long*)(f.S + g.Slot) = g.G.Bits;
+                else if (g.G.Obj != null) Unsafe.CopyBlockUnaligned(ref *(f.S + g.Slot), ref SlimBindings.Payload(g.G.Obj), (uint)g.Kind);
+            }
+        }
+
+        /// <summary>Runs the script (the result is dropped).</summary>
+        public void Evaluate()
+        {
+            var f = Rent();
+            Exec(f);
+            Return(f);
+        }
+
+        /// <summary>
+        /// Runs the script and returns the value of `return` or of the last expression statement as TReturn (object: any type).
+        /// A result of another type is converted implicitly (int to double, ...), or InvalidCastException.
+        /// </summary>
+        public TReturn? Evaluate<TReturn>()
+        {
+            var f = Rent();
+            Exec(f);
+            if (typeof(TReturn) == ResultType) { var r = Get<TReturn>(f); Return(f); return r; }
+            object? o = BoxResult(f);
+            Return(f);
+            if (o is TReturn same) return same;
+            if (o == null) return default(TReturn) == null ? default : throw new InvalidCastException($"結果の null を {typeof(TReturn).Name} にできません");
+            if (Compiler.ConvertResult(o, typeof(TReturn), out var c)) return (TReturn?)c;
+            throw new InvalidCastException($"結果の {o.GetType().Name} を {typeof(TReturn).Name} にできません");
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void Exec(Frame f)
         {
+            if (Globals != null) LoadGlobals(f);
+            if (MaxSteps > 0) *(int*)(f.S - 16) = MaxSteps;
             // The VM runs on raw pointers whose owners (this, f) free them in finalizers. Every caller reads `this` and `f`
             // after Exec (Get / BoxResult / Return), so both stay reachable for the whole call: no GC.KeepAlive needed
             // (on IL2CPP it cost two out-of-line calls + a class-init check per call).
             try { if (Eh == null) Vm.Exec(_codePtr, f.S, f.Refs, _pool); else Vm.ExecEh(_codePtr, f.S, f.Refs, _pool, 0, Eh); }
-            catch { Return(f); throw; }
+            catch (Exception e)
+            {
+                int at = *(int*)(f.S - 24);
+                *(int*)(f.S - 24) = -1;
+                f.Unwind(0); Return(f);
+                if (e is SlimCsException ce) { if (ce.Line != 0) throw; throw SlimCsException.At(Source, ce.Position, ce.Text, ce.InnerException); }
+                if (Engine == null) throw;
+                while (e is System.Reflection.TargetInvocationException && e.InnerException != null) e = e.InnerException;
+                throw SlimCsException.At(Source, at < 0 ? 0 : SourcePos(at), $"{e.GetType().Name}: {e.Message}", e);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static void Set<T>(Frame f, int slot, T value)
+        void Set<T>(Frame f, int slot, T value, int i)
         {
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) f.Refs[slot] = value;
+            if (SlotOf<T>.Hot((Nul >> i & 1) != 0)) f.Refs[slot] = value;
             else
             {
                 if (Unsafe.SizeOf<T>() < sizeof(int)) *(long*)(f.S + slot) = 0; // bool/char are read as int
@@ -105,9 +255,9 @@ namespace SlimCs
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static T Get<T>(Frame f)
+        T Get<T>(Frame f)
         {
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) return (T)f.Refs[0]!;
+            if (SlotOf<T>.Hot(Nul < 0)) return (T)f.Refs[0]!;
             return Unsafe.Read<T>(f.S);
         }
 
@@ -130,10 +280,16 @@ namespace SlimCs
             if (t == typeof(double)) return *(double*)f.S;
             if (t == typeof(bool)) return *(int*)f.S != 0;
             if (t == typeof(char)) return (char)*(int*)f.S;
+            if (t == typeof(byte)) return (byte)*(int*)f.S;
+            if (t == typeof(sbyte)) return (sbyte)*(int*)f.S;
+            if (t == typeof(short)) return (short)*(int*)f.S;
+            if (t == typeof(ushort)) return (ushort)*(int*)f.S;
+            if (t == typeof(uint)) return *(uint*)f.S;
+            if (t == typeof(ulong)) return *(ulong*)f.S;
             if (t == typeof(string)) return f.Refs[0];
             if (t == typeof(void)) return null;
-            if (t.IsEnum) return Enum.ToObject(t, Enum.GetUnderlyingType(t) == typeof(long) ? *(long*)f.S : *(int*)f.S);
-            if (t.IsValueType) return Marshal.PtrToStructure((IntPtr)f.S, t);
+            if (t.IsEnum) return Enum.GetUnderlyingType(t) == typeof(long) || Enum.GetUnderlyingType(t) == typeof(ulong) ? Enum.ToObject(t, *(long*)f.S) : Enum.ToObject(t, *(int*)f.S);
+            if (t.IsValueType && !Compiler.IsBoxed(t)) return SlimBindings.Box(t, f.S);
             return f.Refs[0];
         }
 
@@ -151,7 +307,7 @@ namespace SlimCs
         internal TR Invoke<T1, TR>(T1 a1)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
+            Set(f, _params[0], a1, 0);
             Exec(f);
             var r = Get<TR>(f);
             Return(f);
@@ -161,8 +317,8 @@ namespace SlimCs
         internal TR Invoke<T1, T2, TR>(T1 a1, T2 a2)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
-            Set(f, _params[1], a2);
+            Set(f, _params[0], a1, 0);
+            Set(f, _params[1], a2, 1);
             Exec(f);
             var r = Get<TR>(f);
             Return(f);
@@ -172,9 +328,9 @@ namespace SlimCs
         internal TR Invoke<T1, T2, T3, TR>(T1 a1, T2 a2, T3 a3)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
-            Set(f, _params[1], a2);
-            Set(f, _params[2], a3);
+            Set(f, _params[0], a1, 0);
+            Set(f, _params[1], a2, 1);
+            Set(f, _params[2], a3, 2);
             Exec(f);
             var r = Get<TR>(f);
             Return(f);
@@ -184,10 +340,10 @@ namespace SlimCs
         internal TR Invoke<T1, T2, T3, T4, TR>(T1 a1, T2 a2, T3 a3, T4 a4)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
-            Set(f, _params[1], a2);
-            Set(f, _params[2], a3);
-            Set(f, _params[3], a4);
+            Set(f, _params[0], a1, 0);
+            Set(f, _params[1], a2, 1);
+            Set(f, _params[2], a3, 2);
+            Set(f, _params[3], a4, 3);
             Exec(f);
             var r = Get<TR>(f);
             Return(f);
@@ -204,7 +360,7 @@ namespace SlimCs
         internal void Action<T1>(T1 a1)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
+            Set(f, _params[0], a1, 0);
             Exec(f);
             Return(f);
         }
@@ -212,8 +368,8 @@ namespace SlimCs
         internal void Action<T1, T2>(T1 a1, T2 a2)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
-            Set(f, _params[1], a2);
+            Set(f, _params[0], a1, 0);
+            Set(f, _params[1], a2, 1);
             Exec(f);
             Return(f);
         }
@@ -221,9 +377,9 @@ namespace SlimCs
         internal void Action<T1, T2, T3>(T1 a1, T2 a2, T3 a3)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
-            Set(f, _params[1], a2);
-            Set(f, _params[2], a3);
+            Set(f, _params[0], a1, 0);
+            Set(f, _params[1], a2, 1);
+            Set(f, _params[2], a3, 2);
             Exec(f);
             Return(f);
         }
@@ -231,10 +387,10 @@ namespace SlimCs
         internal void Action<T1, T2, T3, T4>(T1 a1, T2 a2, T3 a3, T4 a4)
         {
             var f = Rent();
-            Set(f, _params[0], a1);
-            Set(f, _params[1], a2);
-            Set(f, _params[2], a3);
-            Set(f, _params[3], a4);
+            Set(f, _params[0], a1, 0);
+            Set(f, _params[1], a2, 1);
+            Set(f, _params[2], a3, 2);
+            Set(f, _params[3], a4, 3);
             Exec(f);
             Return(f);
         }
@@ -246,8 +402,16 @@ namespace SlimCs
             for (int i = 0; i < _code.Length;)
             {
                 int op = _code[i];
-                sb.Append(i.ToString().PadLeft(4)).Append(": ").Append(Op.Names[op]);
-                int len = Op.Arity[op] + (op == Op.CallW ? _code[i + 3] : op == Op.CallR || op == Op.CallD ? _code[i + 2] : 0);
+                sb.Append(i.ToString().PadLeft(4)).Append(": ").Append(op == Op.Ext ? Op.ExtNames[_code[i + 1]] : Op.Names[op]);
+                if (op == Op.Ext)
+                {
+                    int n = Op.ExtArity[_code[i + 1]];
+                    for (int k = 2; k <= n + 1; k++) sb.Append(' ').Append(_code[i + k]);
+                    sb.AppendLine();
+                    i += n + 2;
+                    continue;
+                }
+                int len = Op.Arity[op] + (op == Op.CallW ? _code[i + 3] : op == Op.CallR || op == Op.CallD ? _code[i + 2] : op == Op.CallL ? 2 * _code[i + 5] : op == Op.CallF ? 2 * _code[i + 4] : 0);
                 for (int k = 1; k <= len; k++) sb.Append(' ').Append(_code[i + k]);
                 sb.AppendLine();
                 i += len + 1;

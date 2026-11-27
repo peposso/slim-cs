@@ -18,7 +18,7 @@ static class Startup
 [Collection("bindings")]
 public class GeneratedBindingTests
 {
-    static string Dis(string src) => SlimScript.Parse(src).Disassemble();
+    static string Dis(string src) => new SlimScript().Parse(src).Disassemble();
 
     [Fact]
     public void UsesWrappers()
@@ -70,7 +70,7 @@ public class DelegateInvokerTests
     [Fact]
     public void UsesDelegates()
     {
-        var d = WithoutGenerated(() => SlimScript.Parse("using System.Numerics; var a = new Vector3(1, 2, 3); var b = a + a * 2; b.Length()").Disassemble());
+        var d = WithoutGenerated(() => new SlimScript().Parse("using System.Numerics; var a = new Vector3(1, 2, 3); var b = a + a * 2; b.Length()").Disassemble());
         Assert.Contains("CallD", d);
         Assert.DoesNotContain("CallW", d);
     }
@@ -78,10 +78,10 @@ public class DelegateInvokerTests
     [Fact]
     public void Results()
     {
-        Assert.Equal(new Vector3(3, 6, 9), WithoutGenerated(() => SlimScript.Parse("using System.Numerics; var a = new Vector3(1, 2, 3); a + a * 2")).Run());
-        Assert.Equal(2, WithoutGenerated(() => SlimScript.Parse("using SlimCs.Tests; var m = new Mutable(); m.Bump(); m.Bump(); m.X")).Run());
-        Assert.Equal(true, WithoutGenerated(() => SlimScript.Parse("using SlimCs.Tests; var m = new Mutable(); m.Flag = true; m.Flag")).Run());
-        Assert.Equal(1.5, WithoutGenerated(() => SlimScript.Parse("Math.Max(1.5, -2.0)")).Run());
+        Assert.Equal(new Vector3(3, 6, 9), WithoutGenerated(() => new SlimScript().Parse("using System.Numerics; var a = new Vector3(1, 2, 3); a + a * 2")).Run());
+        Assert.Equal(2, WithoutGenerated(() => new SlimScript().Parse("using SlimCs.Tests; var m = new Mutable(); m.Bump(); m.Bump(); m.X")).Run());
+        Assert.Equal(true, WithoutGenerated(() => new SlimScript().Parse("using SlimCs.Tests; var m = new Mutable(); m.Flag = true; m.Flag")).Run());
+        Assert.Equal(1.5, WithoutGenerated(() => new SlimScript().Parse("Math.Max(1.5, -2.0)")).Run());
         var f = WithoutGenerated(() => SlimScript.Compile<Counter, int>("c", "c.Add(3); c.Count += 10; c.Name = \"n\" + c.Count; c.Count"));
         var counter = new Counter();
         Assert.Equal(13, f(counter));

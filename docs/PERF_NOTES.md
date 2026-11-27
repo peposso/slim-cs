@@ -189,3 +189,21 @@
 - IL2CPP: Loop +19%, Fib +20%, Float +32%, Call +16%. Reverted. The range check (cmp + an almost never taken ja) is cheaper
   than the extra load.
 - `tools/check_vm_layout.py <player dir>` (run by run-perf.ps1 after each build) reports top / TAIL layout.
+
+## Merge of the Gumi.CsLite2 extensions (globals, MaxSteps / MaxDepth, recursive lambdas, local functions, ...)
+
+IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
+- Call 6.7 -> 9.4ms, Lambda 4.4 -> ~13ms, Linq 1.05 -> 2.3ms, Enum 1.8 -> 3.0ms, Generic 3.2 -> 4.8ms.
+- Loops / Vector3 / Dlc unchanged. Vm.Exec layout stays "top".
+- Remaining cost (accepted for now) is the host -> lambda path: Busy check, Save / Restore for recursion,
+  RunNested (try/catch + call-stack push), and the MaxSteps reload.
+
+### Generic "is this a ref slot" checks on hot paths (Set / Get / Lam.W / Lam.Rd)
+- `static readonly bool IsRef` in `SlotOf<T>`: IL2CPP does a class-init check on every read. Call +69%.
+- `IsReferenceOrContainsReferences<T>() || default(T) == null`: fast on IL2CPP, but boxes on Debug / Mono (allocation tests fail).
+- `IsReferenceOrContainsReferences<T>() || (nul && SlotOf<T>.IsNullable)`: the generic static field, even on a branch
+  that is never taken, makes IL2CPP emit `il2cpp_rgctx_method_init(method)` plus rgctx lookups in every caller.
+  Call +38%, Linq +49%.
+- Final: the caller passes a precomputed bit (`ScriptProgram.Nul` / `Lam.Nul`: bit i = parameter i, bit 31 = result).
+  Nothing T-dependent at run time except the intrinsic, which folds. Rule: no generic static fields or typeof(T) work in
+  per-call generic code.

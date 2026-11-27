@@ -15,7 +15,7 @@ namespace SlimCs
         static void TargetLambda(Expr e, Type target)
         {
             if (!(e is LambdaExpr lam) || lam.DelegateType != null) return;
-            if (!LambdaFits(lam, target)) throw new SlimCsException($"the lambda does not match {target.Name}", lam.Pos);
+            if (!LambdaFits(lam, target)) throw new SlimCsException($"ラムダが {target.Name} に合いません", lam.Pos);
             lam.DelegateType = target;
         }
 
@@ -36,6 +36,67 @@ namespace SlimCs
             return true;
         }
 
+        static bool LambdaParamsTyped(LambdaExpr lam)
+        {
+            foreach (var p in lam.Params) if (p.Type == null && p.TypeName == null) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// The delegate type of a lambda nothing gives a type to (var f = () => 1;): Func / Action of its parameter types
+        /// (written, or learned from the first call) and the type its body returns.
+        /// </summary>
+        Type NaturalLambdaType(LambdaExpr lam)
+        {
+            int n = lam.Params.Count;
+            if (n >= FuncTypes.Length) throw new SlimCsException($"ラムダの引数は {FuncTypes.Length - 1} 個までです", lam.Pos);
+            Type[] types;
+            if (LambdaParamsTyped(lam))
+            {
+                types = new Type[n];
+                for (int i = 0; i < n; i++) types[i] = lam.Params[i].Type ?? ResolveTypeOrThrow(lam.Params[i].TypeName!, lam.Params[i].Pos);
+            }
+            else if (!_hints.TryGetValue(lam.Pos, out types!) || types.Length != n)
+                throw new SlimCsException("ラムダの型が決まりません (デリゲート型の引数か変数に渡します)", lam.Pos);
+            foreach (var t in types) if (!IsSupported(t)) throw new SlimCsException($"型 '{t}' は使えません", lam.Pos);
+            var ret = InferLambdaReturn(lam, types);
+            if (ret == TVoid) return n == 0 ? ActionTypes[0] : ActionTypes[n].MakeGenericType(types);
+            var args = new Type[n + 1];
+            types.CopyTo(args, 0);
+            args[n] = ret;
+            return FuncTypes[n].MakeGenericType(args);
+        }
+
+        /// <summary>The type a lambda's body returns (void: none), from compiling a copy of it and throwing the code away.</summary>
+        Type InferLambdaReturn(LambdaExpr lam, Type[] types)
+        {
+            var copy = Parser.Reparse(lam);
+            int code = _code.Count, pool = _pool.Count, lams = _lamSizes.Count, eh = _eh.Count, busy = _busyJumps.Count, fixes = _fixInfos.Count, hidden = _hidden;
+            var saved = (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps);
+            _inferred = null;
+            try
+            {
+                CompileLambda(copy, new LambdaInfo { DelegateType = typeof(Action) }, types);
+                return _inferred!;
+            }
+            finally
+            {
+                _code.RemoveRange(code, _code.Count - code);
+                while (_posMap.Count > 0 && _posMap[_posMap.Count - 2] > code) _posMap.RemoveRange(_posMap.Count - 2, 2);
+                _pool.RemoveRange(pool, _pool.Count - pool);
+                _lamSizes.RemoveRange(lams, _lamSizes.Count - lams);
+                _eh.RemoveRange(eh, _eh.Count - eh);
+                _busyJumps.RemoveRange(busy, _busyJumps.Count - busy);
+                for (int i = fixes; i < _fixInfos.Count; i++) _fixInfos[i].Fixups = null;
+                _fixInfos.RemoveRange(fixes, _fixInfos.Count - fixes);
+                foreach (var info in _fixInfos) info.Fixups!.RemoveAll(f => f.Pos >= code);
+                _hidden = hidden;
+                (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps) = saved;
+            }
+        }
+
+        Type? _inferred; // set by CompileLambda when it only infers the return type
+
         void IntoLambda(LambdaExpr lam, int dst)
         {
             var dt = lam.DelegateType!;
@@ -44,8 +105,24 @@ namespace SlimCs
             var ret = inv.ReturnType;
             for (int i = 0; i < ps.Length; i++)
                 if (lam.Params[i].TypeName != null && ResolveTypeOrThrow(lam.Params[i].TypeName!, lam.Params[i].Pos) != ps[i].ParameterType)
-                    throw new SlimCsException($"lambda parameter '{lam.Params[i].Name}' must be {Name(ps[i].ParameterType)}", lam.Params[i].Pos);
+                    throw new SlimCsException($"ラムダの引数 '{lam.Params[i].Name}' は {Name(ps[i].ParameterType)} でなければなりません", lam.Params[i].Pos);
             if (dst < 0) dst = Temp(dt);
+            var info = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
+            int cacheSlot = CompileLambda(lam, info);
+            Emit(Op.MkLambda, dst, PoolIndex(info), cacheSlot);
+        }
+
+        /// <summary>
+        /// Compiles the lambda's code in place (jumped over) and fills info. Returns the reference slot that caches its delegate
+        /// (the third operand of MkLambda).
+        /// </summary>
+        int CompileLambda(LambdaExpr lam, LambdaInfo info, Type[]? inferFor = null)
+        {
+            var dt = info.DelegateType;
+            var inv = dt.GetMethod("Invoke")!;
+            bool infer = inferFor != null; // the return type is not known: find it (the code is thrown away)
+            var pts = inferFor ?? Array.ConvertAll(inv.GetParameters(), p => p.ParameterType);
+            var ret = inv.ReturnType;
 
             var over = new Label();
             EmitJump(Op.Jmp, over);
@@ -70,26 +147,40 @@ namespace SlimCs
             _localRef = _ref = _outerMaxRef = baseRef;
 
             int cache = _localRef++;
-            if (ret != TVoid)
+            if (infer) { _resRef = _localRef++; _resVal = _localVal; _localVal += 64; }
+            else if (ret != TVoid)
             {
                 if (IsRef(ret)) _resRef = _localRef++;
                 else { _resVal = _localVal; _localVal += SlotBytes(ret); }
             }
             int resSlot = ret == TVoid ? 0 : IsRef(ret) ? _resRef : _resVal;
+            info.BusySlot = _localVal; // 1 while the lambda runs (see LambdaInfo.BusySlot)
+            _localVal += 8;
             _val = _localVal; _ref = _localRef;
             _maxVal = Math.Max(_maxVal, _localVal); _maxRef = Math.Max(_maxRef, _localRef);
             _outerMaxVal = _localVal; _outerMaxRef = _localRef;
 
             _result = ret == TVoid ? null : ret;
-            _void = ret == TVoid;
+            _void = ret == TVoid && !infer;
             _sawVoidReturn = false;
             _end = new Label();
             _loops = new List<(Label, Label, int)>();
 
             int mark = PushScope();
-            var slots = new int[ps.Length];
-            for (int i = 0; i < ps.Length; i++) slots[i] = Declare(lam.Params[i].Name, ps[i].ParameterType, lam.Params[i].Pos).Slot;
-            if (lam.Body != null)
+            var slots = new int[pts.Length];
+            for (int i = 0; i < pts.Length; i++) slots[i] = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos).Slot;
+            if (infer)
+            {
+                if (lam.Body != null)
+                {
+                    var bt = Bind(lam.Body);
+                    if (IsMarker(bt)) throw new SlimCsException("値のない式です", lam.Body.Pos);
+                    _result = bt == TVoid ? null : bt;
+                }
+                else Statement(lam.Block!);
+                _inferred = _result == null ? TVoid : _result == TNull ? typeof(object) : _result;
+            }
+            else if (lam.Body != null)
             {
                 if (ret == TVoid)
                 {
@@ -103,7 +194,7 @@ namespace SlimCs
             else Statement(lam.Block!);
             PopScope(mark);
             Mark(_end);
-            Emit(Op.Ret);
+            Emit(Op.RetF);
 
             // ---- leave ----
             _lamSizes[index] = (_outerMaxVal - baseVal, _outerMaxRef - baseRef);
@@ -114,16 +205,130 @@ namespace SlimCs
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 
             Mark(over);
-            var info = new LambdaInfo
+            info.Entry = entry;
+            info.ParamSlots = slots;
+            info.ResultSlot = resSlot;
+            info.ParamTypes = pts;
+            info.ReturnType = ret;
+            info.ValBase = baseVal; info.ValSize = _lamSizes[index].Val; info.RefBase = baseRef; info.RefSize = _lamSizes[index].Ref;
+            return cache;
+        }
+
+        static readonly Type[] FuncTypes = { typeof(Func<>), typeof(Func<,>), typeof(Func<,,>), typeof(Func<,,,>), typeof(Func<,,,,>) };
+        static readonly Type[] ActionTypes = { typeof(Action), typeof(Action<>), typeof(Action<,>), typeof(Action<,,>), typeof(Action<,,,>) };
+
+        /// <summary>
+        /// Local functions of a statement list: declares a delegate-typed local for each and creates its delegate now, so the
+        /// functions can be called before their declarations (and call each other). The bodies are compiled where they are written
+        /// (they see the variables declared above them); the delegate reads the code address when it is invoked.
+        /// </summary>
+        void HoistFunctions(List<Stmt> stmts)
+        {
+            bool any = false;
+            foreach (var s in stmts) if (s is FuncDeclStmt) { any = true; break; }
+            if (!any) return;
+            // the types in the signatures may need the usings written above the functions
+            foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
+            foreach (var s in stmts) if (s is FuncDeclStmt fd) Hoist(fd);
+        }
+
+        void Hoist(FuncDeclStmt fd)
+        {
+            var lam = fd.Lambda;
+            int n = lam.Params.Count;
+            if (n >= FuncTypes.Length) throw new SlimCsException($"関数の引数は {FuncTypes.Length - 1} 個までです", fd.Pos);
+            var args = new List<Type>();
+            foreach (var p in lam.Params) args.Add(p.Type ?? ResolveTypeOrThrow(p.TypeName!, p.Pos));
+            if (!fd.IsVoid) args.Add(fd.ReturnType ??= ResolveTypeOrThrow(fd.ReturnTypeName!, fd.Pos));
+            foreach (var t in args) if (!IsSupported(t)) throw new SlimCsException($"型 '{t}' は使えません", fd.Pos);
+            var open = fd.IsVoid ? ActionTypes[n] : FuncTypes[n];
+            var dt = args.Count == 0 ? open : open.MakeGenericType(args.ToArray());
+            lam.DelegateType = dt;
+            lam.Type = dt;
+            if (_locals.TryGetValue(fd.Name, out var same) && same.Func != null) throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
+            var local = Declare(fd.Name, dt, fd.Pos);
+            fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
+            fd.Patch = _code.Count + 3;
+            Emit(Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled
+            _lastInc = _lastMov = -1;
+        }
+
+        readonly List<LambdaInfo> _fixInfos = new List<LambdaInfo>();
+        readonly List<int> _busyJumps = new List<int>(); // positions of the `JmpIf busy` of fast calls
+
+        /// <summary>Reserves a code word that gets info's entry / busy slot / parameter slot / result slot (see LambdaInfo.Fixups).</summary>
+        void Fix(LambdaInfo info, int what, int index = 0)
+        {
+            if (info.Fixups == null) { info.Fixups = new List<(int, int, int)>(); _fixInfos.Add(info); }
+            info.Fixups.Add((_code.Count, what, index));
+            _code.Add(0);
+        }
+
+        void ApplyFixups()
+        {
+            foreach (var info in _fixInfos)
+                foreach (var (pos, what, index) in info.Fixups!)
+                    _code[pos] = what == 0 ? info.Entry : what == 1 ? info.BusySlot : what == 2 ? info.ParamSlots[index] : info.ResultSlot;
+        }
+
+        /// <summary>
+        /// A call of a declared function. The callee is known, so the call is made of ordinary instructions:
+        ///   JmpIf busy, slow     the function is already running (recursion): the general call below
+        ///   Mov param, arg ...   the arguments go straight into the function's parameter slots
+        ///   CallGo entry, busy   push the return offset, jump
+        ///   Mov dst, result
+        ///   Jmp end
+        /// slow: CallF            (saves the function's frame region around the call; also used when the script has try)
+        /// end:
+        /// </summary>
+        void EmitFuncCall(CallExpr call, int dst)
+        {
+            var info = call.Func!;
+            var inv = (System.Reflection.MethodInfo)call.Method!;
+            var ps = inv.GetParameters();
+            var ret = inv.ReturnType;
+            var srcs = new int[ps.Length];
+            for (int i = 0; i < ps.Length; i++) srcs[i] = AnyAs(call.Args[i], ps[i].ParameterType);
+            bool hasRet = ret != TVoid;
+            if (hasRet && dst < 0) dst = Temp(ret);
+            var slow = new Label();
+            var end = new Label();
+            _lastInc = _lastMov = -1;
+
+            _busyJumps.Add(_code.Count);
+            _code.Add(Op.JmpIf); Fix(info, 1); slow.Patches.Add(_code.Count); _code.Add(0);
+            for (int i = 0; i < ps.Length; i++)
             {
-                DelegateType = dt,
-                Entry = entry,
-                ParamSlots = slots,
-                ResultSlot = resSlot,
-                ParamTypes = Array.ConvertAll(ps, p => p.ParameterType),
-                ReturnType = ret,
-            };
-            Emit(Op.MkLambda, dst, PoolIndex(info), cache);
+                var pt = ps[i].ParameterType;
+                int mop = MoveOp(pt);
+                _code.Add(mop); Fix(info, 2, i); _code.Add(srcs[i]);
+                if (mop == Op.MovBytes) _code.Add(SlimBindings.SizeOf(pt));
+            }
+            _code.Add(Op.CallGo); Fix(info, 0); Fix(info, 1);
+            _barrier = _code.Count; // the callee returns here
+            if (hasRet)
+            {
+                int mop = MoveOp(ret);
+                _code.Add(mop); _code.Add(dst); Fix(info, 3);
+                if (mop == Op.MovBytes) _code.Add(SlimBindings.SizeOf(ret));
+            }
+            EmitJump(Op.Jmp, end);
+
+            Mark(slow);
+            _code.Add(Op.CallF); _code.Add(PoolIndex(info)); _code.Add(hasRet ? KindCode(ret) : 0); _code.Add(hasRet ? dst : 0); _code.Add(ps.Length);
+            for (int i = 0; i < ps.Length; i++) { _code.Add(KindCode(ps[i].ParameterType)); _code.Add(srcs[i]); }
+            _lastInc = _lastMov = -1;
+            Mark(end);
+        }
+
+        /// <summary>The move instruction for a value of type t (operands: dst src, plus the size for a struct).</summary>
+        static int MoveOp(Type t) =>
+            IsRef(t) ? Op.MovRef : IsStruct(t) ? (SlimBindings.SizeOf(t) == 12 ? Op.Mov12 : Op.MovBytes) : Is32(t) ? Op.Mov4 : Op.Mov;
+
+        void FuncDecl(FuncDeclStmt fd)
+        {
+            if (fd.Info == null) Hoist(fd); // not in a statement list (the body of an if, ...)
+            _code[fd.Patch] = CompileLambda(fd.Lambda, fd.Info!);
         }
     }
 }

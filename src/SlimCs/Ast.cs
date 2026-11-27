@@ -11,12 +11,17 @@ namespace SlimCs
 
     internal sealed class LitExpr : Expr { public object? Value; }
     internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; }
-    internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; }
-    internal sealed class BinaryExpr : Expr { public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod; }
+    internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; public AssignExpr? Compound; }
+    internal sealed class BinaryExpr : Expr { public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
+        public Expr? Lifted; // an operand is a Nullable<T>: the expression that does the same on the values (null when one is null)
+    }
     internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; }
     internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
-    internal sealed class CallExpr : Expr { public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; }
-    internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; }
+    internal sealed class CallExpr : Expr { public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
+    internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor;
+        // `{ A = 1 }` / `{ 1, 2 }` / `{ ["k"] = v }`: assignments and Add calls on Hole (the new object)
+        public List<Expr>? Init; public HoleExpr? Hole;
+    }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
     internal sealed class IndexExpr : Expr
     {
@@ -24,6 +29,7 @@ namespace SlimCs
         public Type? Elem;                                  // array element type (null: indexer property)
         public System.Reflection.PropertyInfo? Indexer;
         public int CachedArr = -1, CachedIdx = -1;          // set while compiling a compound assignment / ++
+        public int Off;                                     // a[i + 3]: the constant part of the index (the element op adds it)
     }
     internal sealed class NewArrayExpr : Expr { public string ElemTypeName = ""; public Type? Elem; public Expr? Size; public List<Expr>? Init; }
     /// <summary>`ref x` / `out x` / `in x` / `out var x` / `out T x` argument.</summary>
@@ -43,12 +49,25 @@ namespace SlimCs
         public Type? DelegateType;
         public List<Token>? Tokens; public int TokenStart; // for re-parsing (return type inference)
     }
-    internal sealed class CastExpr : Expr { public Type To = null!; public Expr Operand = null!; }
+    internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; }
+    /// <summary>`e is T`, `e is T name`, `e is not T`, `e as T`.</summary>
+    internal sealed class IsExpr : Expr
+    {
+        public Expr Operand = null!; public Type? T; public string? TName;
+        public bool As, Not; public string? DeclName; public Local? Decl;
+    }
+    /// <summary>`typeof(T)` / `default(T)`.</summary>
+    internal sealed class TypeExpr : Expr { public Type? T; public string? TName; public bool Default; }
+    /// <summary>`target?.access`: Access is the chain after `?.`, applied to Hole (which reads the evaluated target).</summary>
+    internal sealed class NullCondExpr : Expr { public Expr Target = null!; public HoleExpr Hole = null!; public Expr Access = null!; }
+    internal sealed class HoleExpr : Expr { public int Slot = -1; }
 
     internal abstract class Stmt { public int Pos; }
     internal sealed class BlockStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
-    internal sealed class ExprStmt : Stmt { public Expr E = null!; }
+    internal sealed class ExprStmt : Stmt { public Expr E = null!; public bool IsResult; /* may be the last one a run evaluates: its value is the script's result */ }
     internal sealed class UsingStmt : Stmt { public string Namespace = ""; }
+    /// <summary>`using var x = e;`: the parser turns it and the statements after it into a try / finally (Parser.FoldUsings).</summary>
+    internal sealed class UsingDeclStmt : Stmt { public DeclStmt Decl = null!; }
     internal sealed class DeclStmt : Stmt { public string? DeclTypeName; public Type? DeclType; public List<(string Name, Expr? Init, int Pos)> Vars = new List<(string, Expr?, int)>(); }
     internal sealed class IfStmt : Stmt { public Expr Cond = null!; public Stmt Then = null!; public Stmt? Else; }
     internal sealed class WhileStmt : Stmt { public Expr Cond = null!; public Stmt Body = null!; public bool DoWhile; }
@@ -59,6 +78,21 @@ namespace SlimCs
         public BlockStmt Try = null!;
         public List<(string? TypeName, string? Var, BlockStmt Body, int Pos)> Catches = new List<(string?, string?, BlockStmt, int)>();
         public BlockStmt? Finally;
+    }
+    internal sealed class SwitchStmt : Stmt
+    {
+        public Expr Value = null!;
+        public List<(List<Expr?> Labels, List<Stmt> Body)> Sections = new List<(List<Expr?>, List<Stmt>)>(); // label null: default
+    }
+    /// <summary>
+    /// `float D(Vector3 p) { ... }` / `void F() => ...;`: a local named D holding the lambda (a Func / Action).
+    /// The local and its delegate are made at the start of the enclosing block, so D can be called before this statement.
+    /// </summary>
+    internal sealed class FuncDeclStmt : Stmt
+    {
+        public string Name = ""; public bool IsVoid; public Type? ReturnType; public string? ReturnTypeName;
+        public LambdaExpr Lambda = null!;
+        public LambdaInfo? Info; public int Patch; // set when hoisted: Patch is the code index of MkLambda's cache operand
     }
     internal sealed class ThrowStmt : Stmt { public Expr? Value; }
     internal sealed class BreakStmt : Stmt { }
@@ -72,9 +106,14 @@ namespace SlimCs
         public Type Type = null!;
         public int Slot;
         public int Size; // bytes reserved in the value area (0 for ref locals)
+        public LambdaInfo? Func; // a declared function: the local always holds this lambda (it cannot be assigned)
+        public LambdaExpr? Pending; // `var f = x => ...`: the parameter types come from the first call (the compile restarts with them)
+        public Global? Global;   // a value of the host (SetGlobal): copied into the slot when a run starts (it cannot be assigned)
+        public bool ReadOnly => Func != null || Global != null;
+        public int LamDepth;     // how deep in lambdas it was declared (0: the script itself)
     }
 
-    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup, ArrayLength }
+    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup, ArrayLength, NullableHasValue, NullableValue }
 
     /// <summary>What a NameExpr / MemberExpr resolved to (when it is not a local).</summary>
     internal sealed class Member

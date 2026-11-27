@@ -1,8 +1,8 @@
-# Generates src/SlimCs/BuiltinHints.g.cs: pre-instantiated IL2CPP method-pointer invokers for common ABI shapes,
+# Generates SlimCs/BuiltinHints.g.cs: pre-instantiated IL2CPP method-pointer invokers for common ABI shapes,
 # so most calls take the fast path without user AotHints (see PtrInvokers.ArgType/RetType/Shape).
-# Every instantiation becomes C++ code: keep the sets small. Run: python tools/gen_builtin_hints.py
+# Every instantiation becomes C++ code: keep the sets small. Run: python SlimCs/tools/gen_builtin_hints.py
 import itertools, os
-root = os.path.join(os.path.dirname(__file__), '..', 'src', 'SlimCs')
+root = os.path.join(os.path.dirname(__file__), '..')
 
 # argument classes per arity (ints / bool / enums / objects all travel as long)
 ARGS = {

@@ -58,6 +58,10 @@ namespace SlimCs
             var ps = m.GetParameters();
             foreach (var p in ps) if (p.ParameterType.IsByRef || p.ParameterType.IsPointer) return null;
             if (m.ReturnType.IsByRef || m.ReturnType.IsPointer) return null;
+            // IL2CPP: an open delegate on a method of a generic interface instantiated over value types returns garbage
+            // for struct results (IEnumerator<KeyValuePair<int, int>>.Current; measured on Unity 6000.6). Reflection is correct.
+            if (m.DeclaringType.IsInterface && m.DeclaringType.IsGenericType && m.ReturnType.IsValueType && !m.ReturnType.IsPrimitive && !m.ReturnType.IsEnum
+                && Array.Exists(m.DeclaringType.GetGenericArguments(), a => a.IsValueType)) return null;
             bool ret = m.ReturnType != typeof(void);
             var types = new List<Type>();
             Type[] delegates, invokers;

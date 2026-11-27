@@ -18,6 +18,40 @@ namespace SlimCs
         public Type[] ParamTypes = Type.EmptyTypes;
         public Type ReturnType = typeof(void);
         public EhEntry[]? Eh;                         // the program's exception table (null: no try anywhere)
+        public int ValBase, ValSize, RefBase, RefSize; // the lambda's own frame region (parameters, result, locals, temps)
+        // Recursion: the lambda's slots are fixed places in the frame, so a call that arrives while the lambda is running
+        // copies its region out first (Save) and puts it back when the nested call returns (Restore).
+        // BusySlot is an int in the region itself: 1 while the lambda runs (saved and restored with the region, so it stays
+        // 1 for the outer call when a nested one returns).
+        public int BusySlot;
+        public const int NestedMaxDepth = 64;
+        public int MaxSteps; // SlimScript.MaxSteps of the script (0: no limit)
+        public int MaxDepth = 100000; // how deep the script's lambdas may recurse (SlimScript.MaxDepth)
+
+        // compile time: code positions that take this lambda's entry (0), busy slot (1), parameter slot i (2) or result slot (3);
+        // written when the whole script is compiled (a call may come before the function's body)
+        public System.Collections.Generic.List<(int Pos, int What, int Index)>? Fixups;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public unsafe LamSaved Save(byte* s, object?[] refs, bool nested = false)
+        {
+            // recursion depth of the whole frame, in its header. Calls inside one VM loop only use the heap; a call that starts
+            // a VM loop of its own (from the host, or in a script with try) uses the native stack, so it stops earlier.
+            int max = nested && MaxDepth > NestedMaxDepth ? NestedMaxDepth : MaxDepth;
+            if (++*(int*)(s - 12) > max) { *(int*)(s - 12) = 0; throw new InvalidOperationException($"ラムダの呼び出しが深すぎます (上限 {max})"); }
+            var sv = new LamSaved { V = new byte[ValSize], R = new object?[RefSize] };
+            new ReadOnlySpan<byte>(s + ValBase, ValSize).CopyTo(sv.V);
+            Array.Copy(refs, RefBase, sv.R, 0, RefSize);
+            return sv;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public unsafe void Restore(LamSaved sv, byte* s, object?[] refs)
+        {
+            if (*(int*)(s - 12) > 0) --*(int*)(s - 12);
+            sv.V.AsSpan().CopyTo(new Span<byte>(s + ValBase, ValSize));
+            Array.Copy(sv.R, 0, refs, RefBase, RefSize);
+        }
 
         Type? _closed;
         MethodInfo? _invoke;
@@ -34,7 +68,8 @@ namespace SlimCs
                 _invoke = _closed.GetMethod("Invoke")!;
             }
             var lam = (Lam)Activator.CreateInstance(_closed)!;
-            lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot; lam.Eh = Eh;
+            lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot; lam.Eh = Eh; lam.Nul = Compiler.NullableMask(ParamTypes, ReturnType);
+            lam.Info = this;
             return Delegate.CreateDelegate(DelegateType, lam, _invoke!);
         }
 
@@ -47,16 +82,19 @@ namespace SlimCs
         }
     }
 
+    /// <summary>A lambda's frame region, copied out around a recursive call.</summary>
+    internal sealed class LamSaved { public byte[] V = null!; public object?[] R = null!; }
+
     /// <summary>Delegate target: writes the arguments into the lambda's parameter slots and runs its code.</summary>
     internal abstract unsafe class Lam
     {
         public int* Code; public byte* S; public object?[] Refs = null!; public object?[] Pool = null!; // Refs keeps the frame (and program) alive
-        public int Entry; public int[] P = null!; public int R; public EhEntry[]? Eh;
+        public int Entry; public int[] P = null!; public int R; public EhEntry[]? Eh; public int Nul; // see ScriptProgram.Nul
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        protected void W<T>(int slot, T v)
+        protected void W<T>(int slot, T v, int i)
         {
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) Refs[slot] = v;
+            if (SlotOf<T>.Hot((Nul >> i & 1) != 0)) Refs[slot] = v;
             else
             {
                 if (Unsafe.SizeOf<T>() < sizeof(int)) *(long*)(S + slot) = 0; // bool/char are read as int
@@ -65,22 +103,136 @@ namespace SlimCs
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        protected T Rd<T>() => RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? (T)Refs[R]! : Unsafe.Read<T>(S + R);
+        protected T Rd<T>() => SlotOf<T>.Hot(Nul < 0) ? (T)Refs[R]! : Unsafe.Read<T>(S + R);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        protected void Run() { if (Eh == null) Vm.Exec(Code, S, Refs, Pool, Entry); else Vm.ExecEh(Code, S, Refs, Pool, Entry, Eh); }
+        public LambdaInfo Info = null!;
+
+        /// <summary>The lambda is running on this frame (see <see cref="LambdaInfo.BusySlot"/>).</summary>
+        internal bool Busy
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)] get => *(int*)(S + Info.BusySlot) != 0;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)] set => *(int*)(S + Info.BusySlot) = value ? 1 : 0;
+        }
+
+        internal LamSaved Save() => Info.Save(S, Refs, true);
+        internal void Restore(LamSaved sv) => Info.Restore(sv, S, Refs);
+
+        /// <summary>Runs the lambda's code in a VM loop of its own (a call from C#).</summary>
+        internal void Run()
+        {
+            if (Info.MaxSteps > 0) *(int*)(S - 16) = Info.MaxSteps; // the loop limit counts again for each call from the host
+            VmHelpers.RunNested(Info, Code, S, Refs, Pool);
+        }
     }
 
-    internal sealed class LamA0 : Lam { public void Invoke() => Run(); }
-    internal sealed class LamA1<T1> : Lam { public void Invoke(T1 a1) { W(P[0], a1); Run(); } }
-    internal sealed class LamA2<T1, T2> : Lam { public void Invoke(T1 a1, T2 a2) { W(P[0], a1); W(P[1], a2); Run(); } }
-    internal sealed class LamA3<T1, T2, T3> : Lam { public void Invoke(T1 a1, T2 a2, T3 a3) { W(P[0], a1); W(P[1], a2); W(P[2], a3); Run(); } }
-    internal sealed class LamA4<T1, T2, T3, T4> : Lam { public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4) { W(P[0], a1); W(P[1], a2); W(P[2], a3); W(P[3], a4); Run(); } }
-    internal sealed class LamF0<TR> : Lam { public TR Invoke() { Run(); return Rd<TR>(); } }
-    internal sealed class LamF1<T1, TR> : Lam { public TR Invoke(T1 a1) { W(P[0], a1); Run(); return Rd<TR>(); } }
-    internal sealed class LamF2<T1, T2, TR> : Lam { public TR Invoke(T1 a1, T2 a2) { W(P[0], a1); W(P[1], a2); Run(); return Rd<TR>(); } }
-    internal sealed class LamF3<T1, T2, T3, TR> : Lam { public TR Invoke(T1 a1, T2 a2, T3 a3) { W(P[0], a1); W(P[1], a2); W(P[2], a3); Run(); return Rd<TR>(); } }
-    internal sealed class LamF4<T1, T2, T3, T4, TR> : Lam { public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4) { W(P[0], a1); W(P[1], a2); W(P[2], a3); W(P[3], a4); Run(); return Rd<TR>(); } }
+    internal sealed class LamA0 : Lam
+    {
+        public void Invoke()
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamA1<T1> : Lam
+    {
+        public void Invoke(T1 a1)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0);
+            if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamA2<T1, T2> : Lam
+    {
+        public void Invoke(T1 a1, T2 a2)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1);
+            if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamA3<T1, T2, T3> : Lam
+    {
+        public void Invoke(T1 a1, T2 a2, T3 a3)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2);
+            if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamA4<T1, T2, T3, T4> : Lam
+    {
+        public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3);
+            if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamF0<TR> : Lam
+    {
+        public TR Invoke()
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamF1<T1, TR> : Lam
+    {
+        public TR Invoke(T1 a1)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0);
+            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamF2<T1, T2, TR> : Lam
+    {
+        public TR Invoke(T1 a1, T2 a2)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1);
+            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamF3<T1, T2, T3, TR> : Lam
+    {
+        public TR Invoke(T1 a1, T2 a2, T3 a3)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2);
+            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
+    internal sealed class LamF4<T1, T2, T3, T4, TR> : Lam
+    {
+        public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
+        {
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3);
+            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
 
     internal static class LamShapes
     {

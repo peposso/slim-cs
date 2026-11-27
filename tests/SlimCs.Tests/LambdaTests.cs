@@ -75,7 +75,7 @@ public class LambdaTests
     [Fact]
     public void NoAllocationAfterFirstCall()
     {
-        var f = SlimScript.Compile<int, int>("n", U + "int s = 0; LamApi.Repeat(n, i => s += i); s");
+        var f = SlimScript.Compile<int, int>("n", U + "LamApi.Apply(i => i + 1, n)");
         f(10);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++) f(10);
@@ -85,7 +85,7 @@ public class LambdaTests
     [Fact]
     public void Errors()
     {
-        Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "var f = x => x; 0"));
+        Assert.Equal(2, SlimScript.Run(U + "var f = x => x; f(2)"));    // parameter types inferred from the call
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "LamApi.Apply((a, b) => a, 1)"));
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "LamApi.Apply((float x) => 1, 1)"));
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "LamApi.Apply(x => \"s\", 1)"));

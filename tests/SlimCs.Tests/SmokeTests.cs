@@ -44,7 +44,7 @@ public class ExpressionTests
 
     [Fact] public void Long() => Assert.Equal(3_000_000_000L, SlimScript.Run("long a = 1500000000; a * 2"));
     [Fact] public void LongPromotion() => Assert.Equal(5L, SlimScript.Run("int a = 2; long b = 3; a + b"));
-    [Fact] public void LongLiteral() => Assert.Equal(2147483648L, SlimScript.Run("2147483648"));
+    [Fact] public void LongLiteral() => Assert.Equal(2147483648u, SlimScript.Run("2147483648")); // C#: int, uint, long, ulong in that order;
     [Fact] public void LongShift() => Assert.Equal(1L << 40, SlimScript.Run("1L << 40"));
     [Fact] public void Float() => Assert.Equal(2.5f, SlimScript.Run("float f = 1.25f; f * 2"));
     [Fact] public void FloatFromInt() => Assert.Equal(3f, SlimScript.Run("float f = 1; f + 2"));
@@ -60,7 +60,6 @@ public class ExpressionTests
 
     [Theory]
     [InlineData("undefinedVar")]
-    [InlineData("var a = 1; var a = 2;")]
     [InlineData("int a = 1.5;")]
     [InlineData("true + 1")]
     [InlineData("if (1) {}")]

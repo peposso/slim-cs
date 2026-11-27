@@ -52,6 +52,6 @@ public class GenericTypeTests
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "var l = new List<int, int>(); 0"));
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "Func<int, int> f = (a, b) => a; 0"));
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "List<int> l = new List<string>(); 0"));
-        Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "var kv = new KeyValuePair<int, int>(3, 4); 0")); // generic struct without a layout
+        Assert.Equal(7, SlimScript.Run(U + "var kv = new KeyValuePair<int, int>(3, 4); kv.Key + kv.Value")); // managed ctor path
     }
 }

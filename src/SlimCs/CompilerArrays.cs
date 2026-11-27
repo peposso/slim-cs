@@ -17,34 +17,54 @@ namespace SlimCs
             var tt = Bind(ix.Target);
             if (tt.IsArray)
             {
-                if (tt.GetArrayRank() != 1 || ix.Args.Count != 1) throw new SlimCsException("only one-dimensional arrays are supported", ix.Pos);
+                if (tt.GetArrayRank() != 1 || ix.Args.Count != 1) throw new SlimCsException("配列は 1 次元だけです", ix.Pos);
                 var e = tt.GetElementType()!;
-                if (!IsSupported(e)) throw new SlimCsException($"array element type '{e}' is not supported", ix.Pos);
+                if (!IsSupported(e)) throw new SlimCsException($"配列の要素の型 '{e}' は使えません", ix.Pos);
                 var it = Bind(ix.Args[0]);
-                if (!ImplicitlyConvertible(it, TInt)) throw new SlimCsException($"cannot convert {Name(it)} to int", ix.Args[0].Pos);
+                if (!ImplicitlyConvertible(it, TInt))
+                {
+                    if (!IsIntegral(it)) throw new SlimCsException($"{Name(it)} は添字にできません (int が必要です)", ix.Args[0].Pos);
+                    ix.Args[0] = new CastExpr { Pos = ix.Args[0].Pos, To = TInt, Operand = ix.Args[0], Type = TInt }; // uint / long / ulong
+                }
                 ix.Elem = e;
                 return ix.Type = e;
             }
-            if (IsMarker(tt) || tt == TNull || !(IsRef(tt) || IsStruct(tt))) throw new SlimCsException($"cannot index {Name(tt)}", ix.Pos);
+            if (IsMarker(tt) || tt == TNull || !(IsRef(tt) || IsStruct(tt))) throw new SlimCsException($"{Name(tt)} に添字は使えません", ix.Pos);
             var props = tt.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.GetIndexParameters().Length == ix.Args.Count).ToList();
-            var getter = PickOverload(props.Select(p => p.GetGetMethod()).Where(g => g != null).Select(g => g!), ix.Args)
-                ?? throw new SlimCsException($"'{tt.Name}' has no indexer matching the arguments", ix.Pos);
-            if (!IsSupported(getter.ReturnType)) throw new SlimCsException($"indexer type '{getter.ReturnType}' is not supported", ix.Pos);
-            ix.Indexer = props.First(p => p.GetGetMethod() == getter);
+            var getter = PickOverload(props.Select(p => p.GetGetMethod(true)).Where(g => g != null).Select(g => g!), ix.Args)
+                ?? throw new SlimCsException($"'{tt.Name}' に、この引数に合う添字がありません", ix.Pos);
+            if (!IsSupported(getter.ReturnType)) throw new SlimCsException($"添字の型 '{getter.ReturnType}' は使えません", ix.Pos);
+            ix.Indexer = props.First(p => p.GetGetMethod(true) == getter);
             return ix.Type = getter.ReturnType;
         }
 
         Type BindNewArray(NewArrayExpr na)
         {
-            var e = ResolveTypeOrThrow(na.ElemTypeName, na.Pos);
-            if (na.Size != null && !ImplicitlyConvertible(Bind(na.Size), TInt)) throw new SlimCsException("array size must be an int", na.Size.Pos);
+            Type e;
+            if (na.Elem != null) e = na.Elem; // made by the compiler (a params array)
+            else if (na.ElemTypeName.Length > 0 && na.ElemTypeName[0] != '[') e = ResolveTypeOrThrow(na.ElemTypeName, na.Pos);
+            else
+            {
+                // new[] { ... }: the type every element converts to
+                Type? best = null;
+                foreach (var x in na.Init ?? throw new SlimCsException("配列には長さか初期化子が必要です", na.Pos))
+                {
+                    var xt = Bind(x);
+                    if (xt == TVoid || IsMarker(xt)) throw new SlimCsException("値のない式です", x.Pos);
+                    if (best == null || best == TNull || (ImplicitlyConvertible(best, xt) && !ImplicitlyConvertible(xt, best))) best = xt;
+                }
+                if (best == null || best == TNull) throw new SlimCsException("配列の要素の型が決まりません", na.Pos);
+                e = best;
+                for (int k = 0; k < na.ElemTypeName.Length; k += 2) e = e.MakeArrayType();
+            }
+            if (na.Size != null && !ImplicitlyConvertible(Bind(na.Size), TInt)) throw new SlimCsException("配列の長さは int でなければなりません", na.Size.Pos);
             if (na.Size is LitExpr { Value: int n } && na.Init != null && n != na.Init.Count)
-                throw new SlimCsException("array size does not match the initializer", na.Pos);
+                throw new SlimCsException($"配列の長さ {n} と要素の数 {na.Init.Count} が違います", na.Pos);
             if (na.Init != null)
                 foreach (var x in na.Init)
                 {
                     var xt = Bind(x);
-                    if (!ImplicitlyConvertible(xt, e)) throw new SlimCsException($"cannot convert {Name(xt)} to {Name(e)}", x.Pos);
+                    if (!ImplicitlyConvertible(xt, e) && !ConstFits(x, e)) throw new SlimCsException($"{Name(xt)} を {Name(e)} 型の配列の要素にできません", x.Pos);
                 }
             na.Elem = e;
             return na.Type = e.MakeArrayType();
@@ -54,16 +74,20 @@ namespace SlimCs
 
         static (int Ld, int St) ElemOps(Type e)
         {
+            if (IsBoxed(e)) return (Op.LdElemBox, Op.StElemBox); // a real T[]: not an object[]
             if (IsRef(e)) return (Op.LdElemRef, Op.StElemRef);
             if (IsStruct(e)) return (Op.LdElemS, Op.StElemS);
-            if (e == TBool) return (Op.LdElemU8, Op.StElemU8);
-            if (e == TChar) return (Op.LdElemU16, Op.StElemU16);
+            int nb = NarrowBytes(e);
+            if (nb == 1) return (Op.LdElemU8, Op.StElemU8);
+            if (nb == 2) return (Op.LdElemU16, Op.StElemU16);
             return Is32(e) ? (Op.LdElem4, Op.StElem4) : (Op.LdElem8, Op.StElem8);
         }
 
-        void EmitElem(int op, int a, int b, int c, Type e)
+        void EmitElem(int op, int a, int b, int c, Type e, int off = 0)
         {
-            _code.Add(op); _code.Add(a); _code.Add(b); _code.Add(c);
+            if (off != 0) op += Op.LdElem4I - Op.LdElem4; // the index + immediate variant
+            _code.Add(ExtOp(op)); _code.Add(a); _code.Add(b); _code.Add(c);
+            if (off != 0) _code.Add(off);
             if (op == Op.LdElemS || op == Op.StElemS) _code.Add(SlimBindings.SizeOf(e));
             _lastInc = _lastMov = -1;
         }
@@ -73,6 +97,21 @@ namespace SlimCs
         {
             if (ix.CachedArr >= 0) return (ix.CachedArr, ix.CachedIdx);
             int arr = Any(ix.Target);
+            ix.Off = 0;
+            // a[i + 3] / a[3 + i] / a[i - 3]: the constant goes into the element instruction
+            if (!IsStruct(ix.Elem!) && !IsBoxed(ix.Elem!) && ix.Args[0] is BinaryExpr { OpMethod: null } b && b.OpType == TInt && (b.Op == "+" || b.Op == "-"))
+            {
+                if (IsIntConst(b.Right, out int imm) && Bind(b.Left) == TInt && imm != int.MinValue)
+                {
+                    ix.Off = b.Op == "+" ? imm : -imm;
+                    return (arr, Any(b.Left));
+                }
+                if (b.Op == "+" && IsIntConst(b.Left, out imm) && Bind(b.Right) == TInt)
+                {
+                    ix.Off = imm;
+                    return (arr, Any(b.Right));
+                }
+            }
             int idx = AnyAs(ix.Args[0], TInt);
             return (arr, idx);
         }
@@ -84,21 +123,36 @@ namespace SlimCs
             if (ix.Elem != null)
             {
                 var (arr, idx) = ArrIdx(ix);
-                EmitElem(ElemOps(t).Ld, dst, arr, idx, t);
+                EmitElem(ElemOps(t).Ld, dst, arr, idx, t, ix.Off);
                 return;
             }
-            EmitCall(ix.Indexer!.GetGetMethod()!, ix.Target, ix.Args, dst);
+            if (ix.Target.Type == TString) { Emit(Op.LdChar, dst, Any(ix.Target), AnyAs(ix.Args[0], TInt)); return; }
+            EmitCall(ix.Indexer!.GetGetMethod(true)!, ix.Target, ix.Args, dst);
         }
 
         void StoreIndex(IndexExpr ix, int arr, int idx, int src)
         {
-            if (ix.Elem != null) { EmitElem(ElemOps(ix.Type!).St, arr, idx, src, ix.Type!); return; }
-            var setter = ix.Indexer!.GetSetMethod() ?? throw new SlimCsException("indexer is read-only", ix.Pos);
+            if (ix.Elem != null) { EmitElem(ElemOps(ix.Type!).St, arr, idx, src, ix.Type!, ix.Off); return; }
+            var setter = ix.Indexer!.GetSetMethod(true) ?? throw new SlimCsException("この添字には代入できません (set がありません)", ix.Pos);
             var ps = setter.GetParameters();
             var ops = new int[ps.Length];
             for (int i = 0; i < ix.Args.Count; i++) ops[i] = AnyAs(ix.Args[i], ps[i].ParameterType);
             ops[ps.Length - 1] = src;
             EmitCallRaw(setter, ix.Target, ops, -1);
+        }
+
+        /// <summary>
+        /// The value to store into an array element of type e. A narrow element keeps only its low bits, so the cast in
+        /// `bytes[i] = (byte)n` needs no instruction: the int itself is stored.
+        /// </summary>
+        int AnyForStore(Expr value, Type e)
+        {
+            if (NarrowBytes(e) > 0 && e != TBool && value is CastExpr ce && Bind(value) == e)
+            {
+                int n = Num(Bind(ce.Operand));
+                if (n >= 1 && n <= 7) return Any(ce.Operand);
+            }
+            return AnyAs(value, e);
         }
 
         void AssignIndex(AssignExpr a, IndexExpr ix, int dst)
@@ -107,7 +161,7 @@ namespace SlimCs
             int arr = -1, idx = -1;
             if (ix.Elem != null) { (arr, idx) = ArrIdx(ix); ix.CachedArr = arr; ix.CachedIdx = idx; }
             int src;
-            if (a.Compound == null) src = AnyAs(a.Value, et);
+            if (a.Compound == null) src = ix.Elem != null ? AnyForStore(a.Value, et) : AnyAs(a.Value, et);
             else
             {
                 var bt = a.Compound.Type!;
@@ -160,7 +214,7 @@ namespace SlimCs
         {
             int mark = PushScope();
             var ct = Bind(fe.Coll);
-            if (ct == TNull || IsMarker(ct) || ct == TVoid) throw new SlimCsException($"cannot iterate over {Name(ct)}", fe.Coll.Pos);
+            if (ct == TNull || IsMarker(ct) || ct == TVoid) throw new SlimCsException($"{Name(ct)} は foreach できません", fe.Coll.Pos);
             int n = _hidden++;
             var coll = Declare("$c" + n, ct, fe.Pos);
             IntoAs(fe.Coll, coll.Slot, ct);
@@ -187,13 +241,14 @@ namespace SlimCs
             var et = Bind(elem);
             Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : et);
             bool castRef = IsRef(et) && IsRef(vt) && !vt.IsAssignableFrom(et); // e.g. foreach (string s in arrayList)
-            if (!castRef && !ExplicitlyConvertible(et, vt)) throw new SlimCsException($"cannot convert {Name(et)} to {Name(vt)}", fe.Pos);
+            if (!castRef && !ExplicitlyConvertible(et, vt)) throw new SlimCsException($"{Name(et)} を {Name(vt)} の変数に入れられません (暗黙の変換がありません)", fe.Pos);
 
             var top = new Label();
             var cont = new Label();
             var brk = new Label();
             EmitJump(Op.JGeI32, brk, i.Slot, len.Slot);
             Mark(top);
+            Step(fe.Pos);
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (castRef) Emit(Op.CastRef, v.Slot, Any(elem), PoolIndex(vt));
@@ -213,10 +268,14 @@ namespace SlimCs
 
         static bool HasIntIndexer(Type t)
         {
+            // a dictionary keyed by int has Count and this[int] too, but its elements are the pairs
+            if (typeof(System.Collections.IDictionary).IsAssignableFrom(t)) return false;
+            foreach (var i in t.GetInterfaces())
+                if (i.IsGenericType && (i.GetGenericTypeDefinition() == typeof(IDictionary<,>) || i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>))) return false;
             foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
                 var ip = p.GetIndexParameters();
-                if (ip.Length == 1 && ip[0].ParameterType == TInt && p.GetGetMethod() != null) return true;
+                if (ip.Length == 1 && ip[0].ParameterType == TInt && p.GetGetMethod(true) != null) return true;
             }
             return false;
         }
@@ -238,7 +297,7 @@ namespace SlimCs
                 foreach (var it in SelfAndInterfaces(ct))
                     if (it.IsGenericType && it.GetGenericTypeDefinition() == typeof(System.Collections.Generic.IEnumerable<>)) { getEnum = it.GetMethod("GetEnumerator"); break; }
                 if (getEnum == null && typeof(System.Collections.IEnumerable).IsAssignableFrom(ct)) getEnum = typeof(System.Collections.IEnumerable).GetMethod("GetEnumerator");
-                if (getEnum == null) throw new SlimCsException($"foreach needs an array, a Count/Length + int indexer, or GetEnumerator() ('{ct.Name}')", fe.Coll.Pos);
+                if (getEnum == null) throw new SlimCsException($"'{ct.Name}' は foreach できません (配列でも、Count / Length と int の添字を持つ型でも、GetEnumerator() を持つ型でもありません)", fe.Coll.Pos);
                 et = getEnum.ReturnType;
             }
             int n = _hidden++;
@@ -250,9 +309,9 @@ namespace SlimCs
             Expr MoveNext() => new CallExpr { Pos = fe.Pos, Callee = new MemberExpr { Pos = fe.Pos, Target = EnumName(), Name = "MoveNext" } };
             var current = new MemberExpr { Pos = fe.Pos, Target = EnumName(), Name = "Current" };
             var ct2 = Bind(current);
-            if (Bind(MoveNext()) != TBool) throw new SlimCsException($"'{et!.Name}.MoveNext()' must return bool", fe.Coll.Pos);
+            if (Bind(MoveNext()) != TBool) throw new SlimCsException($"'{et!.Name}.MoveNext()' は bool を返さなければなりません", fe.Coll.Pos);
             Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : ct2);
-            if (!ExplicitlyConvertible(ct2, vt) && !(IsRef(ct2) && IsRef(vt))) throw new SlimCsException($"cannot convert {Name(ct2)} to {Name(vt)}", fe.Pos);
+            if (!ExplicitlyConvertible(ct2, vt) && !(IsRef(ct2) && IsRef(vt))) throw new SlimCsException($"{Name(ct2)} を {Name(vt)} の変数に入れられません (暗黙の変換がありません)", fe.Pos);
 
             var top = new Label();
             var cont = new Label();
@@ -260,25 +319,45 @@ namespace SlimCs
             Jump(MoveNext(), false, brk); // rotated loop
             EndStatement();
             Mark(top);
+            Step(fe.Pos);
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (IsRef(ct2) && IsRef(vt) && !vt.IsAssignableFrom(ct2)) Emit(Op.CastRef, v.Slot, Any(current), PoolIndex(vt)); // object Current -> typed variable (checked, like C#)
             else IntoAs(current, v.Slot, vt);
             EndStatement();
             _loops.Add((brk, cont, _fins.Count));
+            _enums.Add((e, _lamDepth));
             Statement(fe.Body);
+            _enums.RemoveAt(_enums.Count - 1);
             _loops.RemoveAt(_loops.Count - 1);
             PopScope(inner);
             Mark(cont);
             Jump(MoveNext(), true, top);
             EndStatement();
             Mark(brk);
-            if (typeof(IDisposable).IsAssignableFrom(et))
-            {
-                EmitCall(typeof(IDisposable).GetMethod("Dispose")!, EnumName(), Array.Empty<Expr>(), -1);
-                EndStatement();
-            }
+            DisposeEnumerator(e);
+            EndStatement();
             PopScope(mark);
+        }
+
+        // enumerators of the foreach loops being compiled: disposed at the loop's end, at a break and at a return.
+        // (Not when an exception leaves the loop: a try / finally would put every such script on the slower VM loop.)
+        readonly List<(Local E, int Depth)> _enums = new List<(Local, int)>();
+
+        void DisposeEnumerator(Local e)
+        {
+            var et = e.Type;
+            Expr name = new NameExpr { Pos = 0, Name = e.Name, Local = e, Type = et };
+            if (typeof(IDisposable).IsAssignableFrom(et)) { EmitCall(typeof(IDisposable).GetMethod("Dispose")!, name, Array.Empty<Expr>(), -1); return; }
+            if (et.IsValueType || et.IsSealed) return;
+            // an IEnumerator whose class may be disposable: (e as IDisposable)?.Dispose()
+            var hole = new HoleExpr { Pos = 0 };
+            Into(new NullCondExpr
+            {
+                Pos = 0, Hole = hole,
+                Target = new IsExpr { Pos = 0, Operand = name, As = true, T = typeof(IDisposable) },
+                Access = new CallExpr { Pos = 0, Callee = new MemberExpr { Pos = 0, Target = hole, Name = "Dispose" } },
+            }, -1);
         }
 
         static bool HasEnumeratorShape(Type t) =>

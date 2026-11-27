@@ -10,15 +10,23 @@ namespace SlimCs
 
         Parser(List<Token> tokens) { _t = tokens; }
 
-        public static List<Stmt> Parse(string src)
+        public static List<Stmt> Parse(string src, int maxNesting = 64) => Parse(src, null, null, maxNesting);
+
+        /// <summary>globals / used: the names of `globals` that appear in the source are added to `used`.</summary>
+        public static List<Stmt> Parse(string src, Dictionary<string, Global>? globals, List<string>? used, int maxNesting = 64)
         {
-            var p = new Parser(Lexer.Lex(src));
+            var tokens = Lexer.Lex(src);
+            if (globals != null && globals.Count > 0)
+                foreach (var t in tokens)
+                    if (t.Kind == Tk.Ident && globals.ContainsKey(t.Text) && !used!.Contains(t.Text)) used.Add(t.Text);
+            var p = new Parser(tokens) { _maxNesting = maxNesting };
             var list = new List<Stmt>();
             while (p.Cur.Kind != Tk.Eof)
             {
                 var s = p.Statement(topLevel: true);
                 list.Add(s);
             }
+            FoldUsings(list);
             return list;
         }
 
@@ -29,7 +37,7 @@ namespace SlimCs
         bool Accept(string text) { if (Is(text)) { _p++; return true; } return false; }
         Token Expect(string text)
         {
-            if (!Is(text)) throw new SlimCsException($"expected '{text}' but got '{Cur.Text}'", Cur.Pos);
+            if (!Is(text)) throw new SlimCsException($"'{text}' が必要です ('{Cur.Text}' があります)", Cur.Pos);
             return Next();
         }
 
@@ -42,12 +50,32 @@ namespace SlimCs
             "bool" => typeof(bool),
             "char" => typeof(char),
             "string" => typeof(string),
+            "object" => typeof(object),
+            "byte" => typeof(byte),
+            "sbyte" => typeof(sbyte),
+            "short" => typeof(short),
+            "ushort" => typeof(ushort),
+            "uint" => typeof(uint),
+            "ulong" => typeof(ulong),
+            "decimal" => typeof(decimal),
             _ => null,
         };
 
         // ---- statements ----
 
+        // nesting of statements and expressions: deep recursion here would overflow the stack (on IL2CPP that ends the app)
+        int _maxNesting = 64;
+        int _depth;
+        void Enter() { if (++_depth > _maxNesting) throw new SlimCsException($"入れ子が深すぎます (上限 {_maxNesting})", Cur.Pos); }
+
         Stmt Statement(bool topLevel = false)
+        {
+            Enter();
+            try { return Statement2(topLevel); }
+            finally { _depth--; }
+        }
+
+        Stmt Statement2(bool topLevel)
         {
             var tok = Cur;
             int pos = tok.Pos;
@@ -59,10 +87,11 @@ namespace SlimCs
                     var b = new BlockStmt { Pos = pos };
                     while (!Is("}"))
                     {
-                        if (Cur.Kind == Tk.Eof) throw new SlimCsException("expected '}'", Cur.Pos);
+                        if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
                         b.Body.Add(Statement());
                     }
                     Next();
+                    FoldUsings(b.Body);
                     return b;
                 }
                 if (tok.Text == ";") { Next(); return new EmptyStmt { Pos = pos }; }
@@ -120,12 +149,37 @@ namespace SlimCs
                         else if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); fe.DeclType = ArraySuffix(kt); }
                         else fe.DeclTypeName = GenericName() + ArraySuffixName();
                         var id = Next();
-                        if (id.Kind != Tk.Ident) throw new SlimCsException("expected identifier", id.Pos);
+                        if (id.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", id.Pos);
                         fe.Name = id.Text;
                         Expect("in");
                         fe.Coll = Expression(); Expect(")");
                         fe.Body = Statement();
                         return fe;
+                    }
+                    case "switch":
+                    {
+                        Next(); Expect("(");
+                        var sw = new SwitchStmt { Pos = pos, Value = Expression() };
+                        Expect(")"); Expect("{");
+                        while (!Is("}"))
+                        {
+                            var labels = new List<Expr?>();
+                            while (Is("case") || (Is("default") && IsPunct(1, ":")))
+                            {
+                                if (Next().Text == "case") labels.Add(Expression()); else labels.Add(null);
+                                Expect(":");
+                            }
+                            if (labels.Count == 0) throw new SlimCsException("case か default が必要です", Cur.Pos);
+                            var body = new List<Stmt>();
+                            while (!Is("case") && !(Is("default") && IsPunct(1, ":")) && !Is("}"))
+                            {
+                                if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                                body.Add(Statement());
+                            }
+                            sw.Sections.Add((labels, body));
+                        }
+                        Next();
+                        return sw;
                     }
                     case "try":
                     {
@@ -144,7 +198,7 @@ namespace SlimCs
                             ts.Catches.Add((tn, v, Block(), cp));
                         }
                         if (Accept("finally")) ts.Finally = Block();
-                        if (ts.Catches.Count == 0 && ts.Finally == null) throw new SlimCsException("try needs a catch or a finally", pos);
+                        if (ts.Catches.Count == 0 && ts.Finally == null) throw new SlimCsException("catch か finally が必要です", Cur.Pos);
                         return ts;
                     }
                     case "throw":
@@ -166,13 +220,40 @@ namespace SlimCs
                     }
                 }
             }
-            if (topLevel && tok.Kind == Tk.Keyword && tok.Text == "using")
+            if (tok.Kind == Tk.Keyword && tok.Text == "using" && IsPunct(1, "("))
+            {
+                // using (var x = e) body  =>  { var x = e; try body finally { ((IDisposable)x)?.Dispose(); } }
+                Next(); Next();
+                DeclStmt decl;
+                if (IsDeclStart())
+                {
+                    decl = Declaration();
+                    if (decl.Vars.Count != 1) throw new SlimCsException("using で宣言できる変数は 1 つです", pos);
+                }
+                else
+                {
+                    decl = new DeclStmt { Pos = pos };
+                    decl.Vars.Add(("$u" + pos, Expression(), pos));
+                }
+                Expect(")");
+                return MakeUsing(decl, Statement(), pos);
+            }
+            if (tok.Kind == Tk.Keyword && tok.Text == "using")
             {
                 Next();
+                if (IsDeclStart())
+                {
+                    // using var x = e;  (until the end of the enclosing block)
+                    var ud = Declaration();
+                    if (ud.Vars.Count != 1) throw new SlimCsException("using で宣言できる変数は 1 つです", pos);
+                    EndStatement(topLevel);
+                    return new UsingDeclStmt { Pos = pos, Decl = ud };
+                }
                 var ns = QualifiedName();
                 EndStatement(topLevel);
                 return new UsingStmt { Pos = pos, Namespace = ns };
             }
+            if (IsFuncDecl()) return FuncDecl();
             if (IsDeclStart())
             {
                 var d = Declaration();
@@ -184,9 +265,46 @@ namespace SlimCs
             return new ExprStmt { Pos = pos, E = e };
         }
 
+        internal static Stmt UsingOf(UsingDeclStmt u) => MakeUsing(u.Decl, new BlockStmt { Pos = u.Pos }, u.Pos);
+
+        /// <summary>{ decl; try body finally { ((IDisposable)x)?.Dispose(); } }</summary>
+        static Stmt MakeUsing(DeclStmt decl, Stmt body, int pos)
+        {
+            var hole = new HoleExpr { Pos = pos };
+            var dispose = new NullCondExpr
+            {
+                Pos = pos, Hole = hole,
+                Target = new CastExpr { Pos = pos, To = typeof(IDisposable), Operand = new NameExpr { Pos = pos, Name = decl.Vars[0].Name } },
+                Access = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = hole, Name = "Dispose" } },
+            };
+            var fin = new BlockStmt { Pos = pos };
+            fin.Body.Add(new ExprStmt { Pos = pos, E = dispose });
+            var tryBody = body as BlockStmt;
+            if (tryBody == null) { tryBody = new BlockStmt { Pos = pos }; tryBody.Body.Add(body); }
+            var outer = new BlockStmt { Pos = pos };
+            outer.Body.Add(decl);
+            outer.Body.Add(new TryStmt { Pos = pos, Try = tryBody, Finally = fin });
+            return outer;
+        }
+
+        /// <summary>`using var x = e;` covers the statements after it in its list: they become the body of a using statement.</summary>
+        static void FoldUsings(List<Stmt> list)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!(list[i] is UsingDeclStmt u)) continue;
+                var body = new BlockStmt { Pos = u.Pos };
+                body.Body.AddRange(list.GetRange(i + 1, list.Count - i - 1));
+                FoldUsings(body.Body);
+                list.RemoveRange(i, list.Count - i);
+                list.Add(MakeUsing(u.Decl, body, u.Pos));
+                return;
+            }
+        }
+
         BlockStmt Block()
         {
-            if (!Is("{")) throw new SlimCsException("expected '{'", Cur.Pos);
+            if (!Is("{")) throw new SlimCsException("'{' が必要です", Cur.Pos);
             return (BlockStmt)Statement();
         }
 
@@ -197,10 +315,53 @@ namespace SlimCs
             Expect(";");
         }
 
+        /// <summary>`[static] Type Name ( ... ) {` or `=>`: a local function.</summary>
+        bool IsFuncDecl()
+        {
+            int k = Cur.Kind == Tk.Ident && Cur.Text == "static" ? 1 : 0;
+            k = Peek(k).Kind == Tk.Keyword && Peek(k).Text == "void" ? k + 1 : SkipTypeName(k);
+            if (k < 0 || Peek(k).Kind != Tk.Ident || !IsPunct(k + 1, "(")) return false;
+            int depth = 0;
+            for (k++; ; k++)
+            {
+                var t = Peek(k);
+                if (t.Kind == Tk.Eof) return false;
+                if (t.Kind != Tk.Punct) continue;
+                if (t.Text == "(") depth++;
+                else if (t.Text == ")" && --depth == 0) break;
+            }
+            return IsPunct(k + 1, "{") || IsPunct(k + 1, "=>");
+        }
+
+        Stmt FuncDecl()
+        {
+            if (Cur.Kind == Tk.Ident && Cur.Text == "static") Next();
+            var fd = new FuncDeclStmt { Pos = Cur.Pos };
+            if (Cur.Kind == Tk.Keyword && Cur.Text == "void") { Next(); fd.IsVoid = true; }
+            else TypeRef(out fd.ReturnType, out fd.ReturnTypeName);
+            var name = Next();
+            fd.Name = name.Text;
+            fd.Pos = name.Pos;
+            var lam = fd.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
+            Expect("(");
+            if (!Is(")"))
+                do
+                {
+                    TypeRef(out var pt, out var ptn);
+                    var id = Next();
+                    if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
+                    lam.Params.Add((id.Text, ptn, pt, id.Pos));
+                } while (Accept(","));
+            Expect(")");
+            if (Accept("=>")) { lam.Body = Expression(); Expect(";"); }
+            else lam.Block = Block();
+            return fd;
+        }
+
         bool IsDeclStart()
         {
             if (Cur.Kind == Tk.Keyword)
-                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipBrackets(1)).Kind == Tk.Ident;
+                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipBrackets(SkipNullable(1))).Kind == Tk.Ident;
             if (Cur.Kind != Tk.Ident) return false;
             // TypeName(.Ident)*(<args>)?([])* Ident ( '=' | ';' | ',' )
             int k = SkipTypeName(0) - 1;
@@ -208,6 +369,29 @@ namespace SlimCs
             var after = Peek(k + 2);
             return after.Kind == Tk.Eof || (after.Kind == Tk.Punct && (after.Text == "=" || after.Text == ";" || after.Text == ","));
         }
+
+        /// <summary>
+        /// Whether the `?` at Peek(k) is the one of a nullable type (int? x, (int?)e, List&lt;int?&gt;) and not a conditional's:
+        /// what follows cannot start an expression, or is the name a declaration gives.
+        /// </summary>
+        bool NullableAt(int k)
+        {
+            if (!IsPunct(k, "?")) return false;
+            var t = Peek(k + 1);
+            if (t.Kind == Tk.Eof) return true;
+            if (t.Kind == Tk.Punct) return t.Text == ")" || t.Text == ">" || t.Text == ">>" || t.Text == "," || t.Text == ";" || t.Text == "[" || t.Text == "??";
+            if (t.Kind != Tk.Ident) return false;
+            var u = Peek(k + 2);
+            return u.Kind == Tk.Eof || (u.Kind == Tk.Punct && (u.Text == "=" || u.Text == ";" || u.Text == "," || u.Text == ")" || u.Text == "=>"))
+                || (u.Kind == Tk.Keyword && u.Text == "in");
+        }
+
+        int SkipNullable(int k) => NullableAt(k) ? k + 1 : k;
+
+        /// <summary>Consumes the `?` of a nullable type.</summary>
+        bool AcceptNullable() { if (!NullableAt(0)) return false; _p++; return true; }
+
+        static Type NullableOf(Type t) => t.IsValueType && Nullable.GetUnderlyingType(t) == null ? typeof(Nullable<>).MakeGenericType(t) : t;
 
         int SkipBrackets(int k)
         {
@@ -241,7 +425,7 @@ namespace SlimCs
                     if (t.Text == "<") depth++;
                     else if (t.Text == ">") depth--;
                     else if (t.Text == ">>") depth -= 2;
-                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]") return -1;
+                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]" && t.Text != "?") return -1;
                     if (depth == 0) return k + 1;
                     if (depth < 0) return -1;
                 }
@@ -252,11 +436,11 @@ namespace SlimCs
         /// <summary>Index after a type name (Ident(.Ident)*&lt;args&gt;?([])*) starting at Peek(k), or -1.</summary>
         int SkipTypeName(int k)
         {
-            if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipBrackets(k + 1) : -1;
+            if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipBrackets(SkipNullable(k + 1)) : -1;
             if (Peek(k).Kind != Tk.Ident) return -1;
             while (IsPunct(k + 1, ".") && Peek(k + 2).Kind == Tk.Ident) k += 2;
             k = SkipTypeArgs(k + 1);
-            return k < 0 ? -1 : SkipBrackets(k);
+            return k < 0 ? -1 : SkipBrackets(SkipNullable(k));
         }
 
         /// <summary>`Name.Name&lt;T, U&gt;` as a string the compiler resolves (no array suffix).</summary>
@@ -288,14 +472,14 @@ namespace SlimCs
 
         string TypeArg()
         {
-            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null) return Next().Text + ArraySuffixName();
-            return GenericName() + ArraySuffixName();
+            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null) return Next().Text + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+            return GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName();
         }
 
         string QualifiedName()
         {
             var t = Next();
-            if (t.Kind != Tk.Ident) throw new SlimCsException("expected a name", t.Pos);
+            if (t.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", t.Pos);
             var name = t.Text;
             while (Is(".") && Peek(1).Kind == Tk.Ident) { Next(); name += "." + Next().Text; }
             return name;
@@ -308,13 +492,13 @@ namespace SlimCs
             if (Cur.Kind == Tk.Keyword)
             {
                 var kw = Next();
-                d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(TypeKeyword(kw.Text)!) };
+                d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(AcceptNullable() ? NullableOf(TypeKeyword(kw.Text)!) : TypeKeyword(kw.Text)!) };
             }
-            else d = new DeclStmt { Pos = pos, DeclTypeName = GenericName() + ArraySuffixName() };
+            else d = new DeclStmt { Pos = pos, DeclTypeName = GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
             do
             {
                 var name = Next();
-                if (name.Kind != Tk.Ident) throw new SlimCsException("expected identifier", name.Pos);
+                if (name.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", name.Pos);
                 Expr? init = Accept("=") ? Expression() : null;
                 d.Vars.Add((name.Text, init, name.Pos));
             } while (Accept(","));
@@ -325,7 +509,7 @@ namespace SlimCs
 
         Expr Expression() => Assignment();
 
-        static readonly HashSet<string> AssignOps = new HashSet<string> { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" };
+        static readonly HashSet<string> AssignOps = new HashSet<string> { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "??=" };
 
         Expr Assignment()
         {
@@ -334,9 +518,10 @@ namespace SlimCs
             if (Cur.Kind == Tk.Punct && AssignOps.Contains(Cur.Text))
             {
                 var op = Next();
-                if (!(left is NameExpr || left is MemberExpr || left is IndexExpr)) throw new SlimCsException("left side of assignment must be a variable, field or property", op.Pos);
+                int vpos = Cur.Pos;
+                if (!(left is NameExpr || left is MemberExpr || left is IndexExpr)) throw new SlimCsException("代入できない式です", vpos);
                 var value = Assignment();
-                return new AssignExpr { Pos = op.Pos, Op = op.Text, Target = left, Value = value };
+                return new AssignExpr { Pos = vpos, Op = op.Text, Target = left, Value = value };
             }
             return left;
         }
@@ -380,7 +565,7 @@ namespace SlimCs
                         if (Cur.Kind == Tk.Keyword) kt = ArraySuffix(TypeKeyword(Next().Text)!);
                         else tn = GenericName() + ArraySuffixName();
                         var id = Next();
-                        if (id.Kind != Tk.Ident) throw new SlimCsException("expected a parameter name", id.Pos);
+                        if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                         lam.Params.Add((id.Text, tn, kt, id.Pos));
                     } while (Accept(","));
                 Expect(")");
@@ -391,9 +576,26 @@ namespace SlimCs
             return lam;
         }
 
+        /// <summary>A type: keyword type or a (generic) name, with array suffixes.</summary>
+        void TypeRef(out Type? type, out string? name)
+        {
+            type = null; name = null;
+            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); }
+            else name = GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+        }
+
+        // a ?? b (right-associative, binds looser than ||)
+        Expr Coalesce()
+        {
+            var left = Binary(0);
+            if (!Is("??")) return left;
+            var op = Next();
+            return new BinaryExpr { Pos = op.Pos, Op = "??", Left = left, Right = Coalesce() };
+        }
+
         Expr Conditional()
         {
-            var c = Binary(0);
+            var c = Coalesce();
             if (Is("?"))
             {
                 int pos = Next().Pos;
@@ -423,18 +625,44 @@ namespace SlimCs
         Expr Binary(int minPrec)
         {
             var left = Unary();
-            while (Cur.Kind == Tk.Punct)
+            while (true)
             {
+                if (Cur.Kind == Tk.Keyword && (Cur.Text == "is" || Cur.Text == "as"))
+                {
+                    if (7 <= minPrec) break; // relational precedence
+                    var kw = Next();
+                    bool not = kw.Text == "is" && Cur.Kind == Tk.Ident && Cur.Text == "not";
+                    if (not) Next();
+                    if (kw.Text == "is" && Cur.Kind == Tk.Literal && Cur.Text == "null")
+                    {
+                        left = new BinaryExpr { Pos = kw.Pos, Op = not ? "!=" : "==", Left = left, Right = new LitExpr { Pos = Next().Pos, Value = null, Type = typeof(NullType) } };
+                        continue;
+                    }
+                    var ie = new IsExpr { Pos = kw.Pos, Operand = left, As = kw.Text == "as", Not = not };
+                    TypeRef(out ie.T, out ie.TName);
+                    if (!ie.As && !not && Cur.Kind == Tk.Ident) ie.DeclName = Next().Text;
+                    left = ie;
+                    continue;
+                }
+                if (Cur.Kind != Tk.Punct) break;
                 int p = Prec(Cur.Text);
                 if (p < 0 || p <= minPrec) break;
                 var op = Next();
+                int rpos = Cur.Pos; // errors of a binary operator are reported at its right operand (as CsLite did)
                 var right = Binary(p);
-                left = new BinaryExpr { Pos = op.Pos, Op = op.Text, Left = left, Right = right };
+                left = new BinaryExpr { Pos = rpos, Op = op.Text, Left = left, Right = right };
             }
             return left;
         }
 
         Expr Unary()
+        {
+            Enter();
+            try { return Unary2(); }
+            finally { _depth--; }
+        }
+
+        Expr Unary2()
         {
             var tok = Cur;
             if (tok.Kind == Tk.Punct)
@@ -451,10 +679,13 @@ namespace SlimCs
                             switch (lit.Value)
                             {
                                 case int i: lit.Value = -i; lit.Pos = tok.Pos; return lit;
-                                case long l when l == 2147483648L: lit.Value = int.MinValue; lit.Type = typeof(int); lit.Pos = tok.Pos; return lit;
+                                case uint u when u == 2147483648u: lit.Value = int.MinValue; lit.Type = typeof(int); lit.Pos = tok.Pos; return lit;
+                                case uint u: lit.Value = -(long)u; lit.Type = typeof(long); lit.Pos = tok.Pos; return lit;
                                 case long l: lit.Value = -l; lit.Pos = tok.Pos; return lit;
+                                case ulong ul when ul == 9223372036854775808ul: lit.Value = long.MinValue; lit.Type = typeof(long); lit.Pos = tok.Pos; return lit;
                                 case float f: lit.Value = -f; lit.Pos = tok.Pos; return lit;
                                 case double d: lit.Value = -d; lit.Pos = tok.Pos; return lit;
+                                case decimal m: lit.Value = -m; lit.Pos = tok.Pos; return lit;
                             }
                         }
                         return new UnaryExpr { Pos = tok.Pos, Op = "-", Operand = operand };
@@ -467,16 +698,121 @@ namespace SlimCs
                         Next();
                         return new UnaryExpr { Pos = tok.Pos, Op = tok.Text, Operand = Unary() };
                     case "(":
-                        // cast: '(' type-keyword ')'
-                        if (Peek(1).Kind == Tk.Keyword && TypeKeyword(Peek(1).Text) is Type ct && Peek(2).Kind == Tk.Punct && Peek(2).Text == ")")
+                    {
+                        // cast: '(' type ')' followed by something that can only start an operand (C#'s rule)
+                        int k = SkipTypeName(1);
+                        if (k > 0 && IsPunct(k, ")") && (Peek(1).Kind == Tk.Keyword || CastFollows(Peek(k + 1))))
                         {
-                            _p += 3;
-                            return new CastExpr { Pos = tok.Pos, To = ct, Operand = Unary() };
+                            Next();
+                            var ce = new CastExpr { Pos = tok.Pos };
+                            TypeRef(out var ct, out ce.ToName);
+                            if (ct != null) ce.To = ct;
+                            Expect(")");
+                            ce.Operand = Unary();
+                            return ce;
                         }
                         break;
+                    }
                 }
             }
             return Postfix(Primary());
+        }
+
+        static bool CastFollows(Token t) =>
+            t.Kind == Tk.Ident || t.Kind == Tk.Literal
+            || (t.Kind == Tk.Keyword && (t.Text == "new" || t.Text == "typeof" || t.Text == "default" || TypeKeyword(t.Text) != null))
+            || (t.Kind == Tk.Punct && (t.Text == "(" || t.Text == "!" || t.Text == "~"));
+
+        /// <summary>The member after a `.` / `?.` (with explicit generic method arguments).</summary>
+        MemberExpr MemberAfter(Expr target, int pos)
+        {
+            var name = Next();
+            if (name.Kind != Tk.Ident) throw new SlimCsException("メンバーの名前が必要です", name.Pos);
+            var me = new MemberExpr { Pos = name.Pos, Target = target, Name = name.Text };
+            // generic method call: Name<T, ...>(  (only when the type list closes and a call follows)
+            if (Is("<") && SkipTypeArgs(0) is int k && k > 0 && IsPunct(k, "("))
+            {
+                Next();
+                me.TypeArgs = new List<string>();
+                do me.TypeArgs.Add(TypeArg()); while (Accept(","));
+                CloseTypeArgs();
+            }
+            return me;
+        }
+
+        /// <summary>`{ A = 1, B = 2 }`, `{ 1, 2 }`, `{ { k, v } }`, `{ [k] = v }` after `new T(...)`; the '{' is consumed.</summary>
+        void Initializer(NewExpr n)
+        {
+            var hole = n.Hole = new HoleExpr { Pos = n.Pos };
+            n.Init = new List<Expr>();
+            while (!Is("}"))
+            {
+                int pos = Cur.Pos;
+                if (Cur.Kind == Tk.Ident && IsPunct(1, "="))
+                {
+                    var name = Next(); Next();
+                    n.Init.Add(new AssignExpr { Pos = pos, Op = "=", Target = new MemberExpr { Pos = pos, Target = hole, Name = name.Text }, Value = Expression() });
+                }
+                else if (Is("["))
+                {
+                    var ix = new IndexExpr { Pos = Next().Pos, Target = hole };
+                    do ix.Args.Add(Expression()); while (Accept(","));
+                    Expect("]");
+                    Expect("=");
+                    n.Init.Add(new AssignExpr { Pos = pos, Op = "=", Target = ix, Value = Expression() });
+                }
+                else
+                {
+                    var add = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = hole, Name = "Add" } };
+                    if (Accept("{"))
+                    {
+                        do add.Args.Add(Expression()); while (Accept(","));
+                        Expect("}");
+                    }
+                    else add.Args.Add(Expression());
+                    n.Init.Add(add);
+                }
+                if (!Accept(",")) break;
+            }
+            Expect("}");
+        }
+
+        /// <summary>$"a{x}b" becomes "a" + x + "b"; {x:F2} calls ToString("F2"), {x,5} pads.</summary>
+        Expr Interpolated(Token tok)
+        {
+            Expr Lit(object v, int pos) => new LitExpr { Pos = pos, Value = v, Type = v.GetType() };
+            Expr Call(Expr target, string name, object arg, int pos)
+            {
+                var c = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = target, Name = name } };
+                c.Args.Add(Lit(arg, pos));
+                return c;
+            }
+            Expr acc = Lit("", tok.Pos);
+            bool first = true;
+            foreach (var part in (List<object>)tok.Value!)
+            {
+                Expr pe;
+                if (part is string s) pe = Lit(s, tok.Pos);
+                else
+                {
+                    var h = (InterpHole)part;
+                    var toks = Lexer.Lex(h.Src);
+                    for (int k = 0; k < toks.Count; k++) toks[k] = new Token(toks[k].Kind, toks[k].Text, toks[k].Value, toks[k].Pos + h.Pos);
+                    var sub = new Parser(toks);
+                    pe = sub.Expression();
+                    if (sub.Cur.Kind != Tk.Eof) throw new SlimCsException($"補間文字列の中に '{sub.Cur.Text}' は書けません", sub.Cur.Pos);
+                    if (h.Format != null) pe = Call(pe, "ToString", h.Format, h.Pos);
+                    if (h.Align != null)
+                    {
+                        if (!int.TryParse(h.Align, out int w)) throw new SlimCsException("補間の幅は整数でなければなりません", h.Pos);
+                        pe = Call(new BinaryExpr { Pos = h.Pos, Op = "+", Left = Lit("", h.Pos), Right = pe }, w < 0 ? "PadRight" : "PadLeft", Math.Abs(w), h.Pos);
+                    }
+                }
+                // a leading string part replaces the empty seed
+                acc = first && part is string ? pe : new BinaryExpr { Pos = tok.Pos, Op = "+", Left = acc, Right = pe };
+                first = false;
+            }
+            return acc;
         }
 
         Expr Postfix(Expr e)
@@ -491,18 +827,14 @@ namespace SlimCs
                 else if (Cur.Text == ".")
                 {
                     var dot = Next();
-                    var name = Next();
-                    if (name.Kind != Tk.Ident) throw new SlimCsException("expected a member name", name.Pos);
-                    var me = new MemberExpr { Pos = dot.Pos, Target = e, Name = name.Text };
-                    // generic method call: Name<T, ...>(  (only when the type list closes and a call follows)
-                    if (Is("<") && SkipTypeArgs(0) is int k && k > 0 && IsPunct(k, "("))
-                    {
-                        Next();
-                        me.TypeArgs = new List<string>();
-                        do me.TypeArgs.Add(TypeArg()); while (Accept(","));
-                        CloseTypeArgs();
-                    }
-                    e = me;
+                    e = MemberAfter(e, dot.Pos);
+                }
+                else if (Cur.Text == "?.")
+                {
+                    // the rest of the chain runs only when e is not null
+                    var q = Next();
+                    var hole = new HoleExpr { Pos = q.Pos };
+                    e = new NullCondExpr { Pos = q.Pos, Target = e, Hole = hole, Access = Postfix(MemberAfter(hole, q.Pos)) };
                 }
                 else if (Cur.Text == "[")
                 {
@@ -515,6 +847,7 @@ namespace SlimCs
                 {
                     var call = new CallExpr { Pos = Cur.Pos, Callee = e };
                     Arguments(call.Args);
+                    call.Pos = _t[_p - 1].Pos; // errors of a call are reported at its `)` (as CsLite did)
                     e = call;
                 }
                 else break;
@@ -570,11 +903,31 @@ namespace SlimCs
             {
                 case Tk.Literal:
                     return new LitExpr { Pos = tok.Pos, Value = tok.Value, Type = tok.Value?.GetType() ?? typeof(NullType) };
+                case Tk.Interp:
+                    return Interpolated(tok);
+                case Tk.Ident when tok.Text == "nameof" && Is("("):
+                {
+                    Next();
+                    var x = Expression();
+                    Expect(")");
+                    string nm = x is NameExpr nx ? nx.Name : x is MemberExpr mx ? mx.Name : throw new SlimCsException("nameof には名前が必要です", x.Pos);
+                    return new LitExpr { Pos = tok.Pos, Value = nm, Type = typeof(string) };
+                }
                 case Tk.Ident:
                     return new NameExpr { Pos = tok.Pos, Name = tok.Text };
+                case Tk.Keyword when (tok.Text == "typeof" || tok.Text == "default") && Is("("):
+                {
+                    Next();
+                    var te = new TypeExpr { Pos = tok.Pos, Default = tok.Text == "default" };
+                    TypeRef(out te.T, out te.TName);
+                    Expect(")");
+                    return te;
+                }
                 case Tk.Keyword when tok.Text == "new":
                 {
-                    string tn = Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName();
+                    // `new[] { ... }`: the element type comes from the initializer
+                    int tnPos = Cur.Pos;
+                    string tn = Is("[") ? "" : Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName();
                     if (Is("["))
                     {
                         Next();
@@ -592,11 +945,12 @@ namespace SlimCs
                             }
                             Expect("}");
                         }
-                        else if (na.Size == null) throw new SlimCsException("array creation needs a size or an initializer", tok.Pos);
+                        else if (na.Size == null) throw new SlimCsException("配列には長さか初期化子が必要です", tok.Pos);
                         return na;
                     }
-                    var n = new NewExpr { Pos = tok.Pos, TypeName = tn };
-                    Arguments(n.Args);
+                    var n = new NewExpr { Pos = tnPos, TypeName = tn };
+                    if (!Is("{")) Arguments(n.Args);
+                    if (Accept("{")) Initializer(n);
                     return n;
                 }
                 case Tk.Keyword when TypeKeyword(tok.Text) != null && Is("."):
@@ -609,7 +963,7 @@ namespace SlimCs
                     return e;
                 }
             }
-            throw new SlimCsException($"unexpected '{tok.Text}'", tok.Pos);
+            throw new SlimCsException($"式が必要です ('{tok.Text}' があります)", tok.Pos);
         }
     }
 

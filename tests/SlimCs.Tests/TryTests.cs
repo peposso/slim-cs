@@ -56,8 +56,8 @@ namespace SlimCs.Tests
         public void PlainScriptsDoNotUseTheEhLoop()
         {
             var eh = typeof(ScriptProgram).GetField("Eh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            Assert.Null(eh.GetValue(SlimScript.Parse("1 + 2")));
-            Assert.NotNull(eh.GetValue(SlimScript.Parse("int r = 0; try { r = 1; } catch { } r")));
+            Assert.Null(eh.GetValue(new SlimScript().Parse("1 + 2")));
+            Assert.NotNull(eh.GetValue(new SlimScript().Parse("int r = 0; try { r = 1; } catch { } r")));
         }
 
         [Fact]

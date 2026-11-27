@@ -26,9 +26,7 @@ namespace SlimCs
 
         static bool IsUnmanagedStruct(Type t)
         {
-            if (!t.IsValueType || t.IsPrimitive || t.IsEnum || t.IsPointer) return false;
-            // Marshal.SizeOf/OffsetOf reject generic structs: only ones with a generated layout are usable
-            if (t.IsGenericType && !SlimBindings.Layouts.ContainsKey(t)) return false;
+            if (!t.IsValueType || t.IsPrimitive || t.IsEnum || t.IsPointer || t.IsByRefLike) return false;
             lock (UnmanagedCache)
             {
                 if (UnmanagedCache.TryGetValue(t, out var r)) return r;
@@ -45,7 +43,14 @@ namespace SlimCs
         static bool Is32(Type t) => KindOf(t) == Kind.I32 || KindOf(t) == Kind.F32;
 
         /// <summary>Struct fields narrower than an int slot: accessed through LdU8/StU8/LdU16/StU16.</summary>
-        static bool IsNarrowField(Member m) => m.Kind == MemberKind.StructField && (m.Field!.FieldType == TBool || m.Field.FieldType == TChar);
+        static bool IsNarrowField(Member m) => m.Kind == MemberKind.StructField && NarrowBytes(m.Field!.FieldType) > 0;
+
+        /// <summary>Storage width of a type narrower than its int slot (1: bool / byte / sbyte, 2: char / short / ushort), else 0.</summary>
+        static int NarrowBytes(Type t)
+        {
+            t = Under(t);
+            return t == TBool || t == TByte || t == TSByte ? 1 : t == TChar || t == TShort || t == TUShort ? 2 : 0;
+        }
 
         /// <summary>Bytes a value of t occupies in the value area (multiple of 8).</summary>
         static int SlotBytes(Type t) => IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8;
@@ -100,6 +105,12 @@ namespace SlimCs
         Type? ResolveType(string name)
         {
             if (name.EndsWith("[]")) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
+            if (name.EndsWith("?"))
+            {
+                // T?: Nullable<T> of a value type (a reference type stays itself)
+                var inner = ResolveType(name.Substring(0, name.Length - 1));
+                return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? typeof(Nullable<>).MakeGenericType(inner) : inner;
+            }
             int lt = name.IndexOf('<');
             if (lt > 0 && name.EndsWith(">"))
             {
@@ -136,8 +147,8 @@ namespace SlimCs
 
         Type ResolveTypeOrThrow(string name, int pos)
         {
-            var t = ResolveType(name) ?? throw new SlimCsException($"unknown type '{name}'", pos);
-            if (!IsSupported(t)) throw new SlimCsException($"type '{t}' is not supported", pos);
+            var t = ResolveType(name) ?? throw new SlimCsException($"型 '{name}' が見つかりません", pos);
+            if (!IsSupported(t)) throw new SlimCsException($"型 '{t}' は使えません", pos);
             return t;
         }
 
@@ -154,7 +165,7 @@ namespace SlimCs
                 n.M = new Member { Kind = MemberKind.Namespace, Namespace = n.Name };
                 return n.Type = TNamespace;
             }
-            throw new SlimCsException($"undefined variable '{n.Name}'", n.Pos);
+            throw new SlimCsException($"'{n.Name}' が見つかりません (変数でも型でもありません。ホストから渡す値は、Parse の前に SetGlobal で登録します)", n.Pos);
         }
 
         static Member? MemberOf(Expr e) => e is NameExpr n ? n.M : e is MemberExpr m ? m.M : null;
@@ -168,20 +179,27 @@ namespace SlimCs
                 var full = tm!.Namespace + "." + m.Name;
                 if (FindType(full) is Type t) { m.M = new Member { Kind = MemberKind.Type, StaticType = t }; return m.Type = TTypeRef; }
                 if (IsNamespace(full)) { m.M = new Member { Kind = MemberKind.Namespace, Namespace = full }; return m.Type = TNamespace; }
-                throw new SlimCsException($"'{m.Name}' does not exist in namespace '{tm.Namespace}'", m.Pos);
+                throw new SlimCsException($"名前空間 '{tm.Namespace}' に '{m.Name}' がありません", m.Pos);
             }
             bool isStatic = tt == TTypeRef;
-            if (tt == TMethodGroup) throw new SlimCsException("method group has no members", m.Pos);
+            if (tt == TMethodGroup) throw new SlimCsException("メソッドの名前にメンバーはありません", m.Pos);
             var owner = isStatic ? tm!.StaticType! : tt;
-            var flags = BindingFlags.Public | (isStatic ? BindingFlags.Static : BindingFlags.Instance);
+            // private members too (a script is the host's own code)
+            var flags = BindingFlags.Public | BindingFlags.NonPublic | (isStatic ? BindingFlags.Static : BindingFlags.Instance);
 
             if (!isStatic && owner.IsArray && m.Name == "Length")
             {
                 m.M = new Member { Kind = MemberKind.ArrayLength };
                 return m.Type = TInt;
             }
+            if (!isStatic && IsNullable(owner) && (m.Name == "HasValue" || m.Name == "Value"))
+            {
+                bool has = m.Name == "HasValue";
+                m.M = new Member { Kind = has ? MemberKind.NullableHasValue : MemberKind.NullableValue };
+                return m.Type = has ? TBool : Nullable.GetUnderlyingType(owner)!;
+            }
             if (owner.IsInterface && !isStatic) owner = InterfaceDeclaring(owner, m.Name);
-            var field = owner.GetField(m.Name, flags);
+            var field = FindField(owner, m.Name, flags);
             if (field != null)
             {
                 if (field.IsLiteral)
@@ -189,31 +207,92 @@ namespace SlimCs
                     m.M = new Member { Kind = MemberKind.Const, ConstValue = field.GetRawConstantValue() };
                     return m.Type = field.FieldType.IsEnum ? field.FieldType : field.FieldType;
                 }
-                if (!IsSupported(field.FieldType)) throw new SlimCsException($"field type '{field.FieldType}' is not supported", m.Pos);
+                if (!IsSupported(field.FieldType)) throw new SlimCsException($"フィールドの型 '{field.FieldType}' は使えません", m.Pos);
                 if (!isStatic && IsStruct(owner))
                     m.M = new Member { Kind = MemberKind.StructField, Field = field, Offset = SlimBindings.OffsetOf(owner, field) };
                 else
                     m.M = new Member { Kind = MemberKind.Field, Field = field, IsStatic = isStatic };
                 return m.Type = field.FieldType;
             }
-            var prop = owner.GetProperty(m.Name, flags);
+            var prop = FindProperty(owner, m.Name, flags);
             if (prop != null && prop.GetIndexParameters().Length == 0)
             {
-                if (!IsSupported(prop.PropertyType)) throw new SlimCsException($"property type '{prop.PropertyType}' is not supported", m.Pos);
+                if (!IsSupported(prop.PropertyType)) throw new SlimCsException($"プロパティの型 '{prop.PropertyType}' は使えません", m.Pos);
                 m.M = new Member { Kind = MemberKind.Property, Property = prop, IsStatic = isStatic };
                 return m.Type = prop.PropertyType;
             }
-            if (owner.GetMethods(flags).Any(x => x.Name == m.Name))
+            if (AllMethods(owner, flags).Any(x => x.Name == m.Name))
             {
                 m.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = owner, IsStatic = isStatic };
                 return m.Type = TMethodGroup;
+            }
+            if (isStatic && owner.GetNestedType(m.Name, BindingFlags.Public | BindingFlags.NonPublic) is Type nested)
+            {
+                m.M = new Member { Kind = MemberKind.Type, StaticType = nested };
+                return m.Type = TTypeRef;
             }
             if (!isStatic && FindExtensions(m.Name) is { Count: > 0 } ext)
             {
                 m.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = owner, Extensions = ext };
                 return m.Type = TMethodGroup;
             }
-            throw new SlimCsException($"'{owner.Name}' has no public {(isStatic ? "static " : "")}member '{m.Name}'", m.Pos);
+            if (isStatic && StrippedConst(owner, m.Name) is object known)
+            {
+                m.M = new Member { Kind = MemberKind.Const, ConstValue = known };
+                return m.Type = known.GetType();
+            }
+            throw new SlimCsException($"{owner.FullName} に '{m.Name}' がありません (拡張メソッドなら、その名前空間を using してください。IL2CPP のビルドで削除された可能性もあります)", m.Pos);
+        }
+
+        /// <summary>
+        /// Constants of the core library that IL2CPP's stripping removes (a const field has no code, so nothing keeps its metadata):
+        /// Math.PI, int.MaxValue, float.Epsilon... Looked up only when reflection does not find the field.
+        /// </summary>
+        static object? StrippedConst(Type owner, string name)
+        {
+            if (owner == typeof(Math)) return name == "PI" ? Math.PI : name == "E" ? (object)Math.E : null;
+            if (owner == typeof(MathF)) return name == "PI" ? MathF.PI : name == "E" ? (object)MathF.E : null;
+            if (name == "MaxValue")
+                return owner == TInt ? int.MaxValue : owner == TLong ? long.MaxValue : owner == TFloat ? float.MaxValue : owner == TDouble ? double.MaxValue
+                    : owner == TByte ? byte.MaxValue : owner == TSByte ? sbyte.MaxValue : owner == TShort ? short.MaxValue : owner == TUShort ? ushort.MaxValue
+                    : owner == TUInt ? uint.MaxValue : owner == TULong ? ulong.MaxValue : owner == TChar ? (object)char.MaxValue : null;
+            if (name == "MinValue")
+                return owner == TInt ? int.MinValue : owner == TLong ? long.MinValue : owner == TFloat ? float.MinValue : owner == TDouble ? double.MinValue
+                    : owner == TByte ? byte.MinValue : owner == TSByte ? sbyte.MinValue : owner == TShort ? short.MinValue : owner == TUShort ? ushort.MinValue
+                    : owner == TUInt ? uint.MinValue : owner == TULong ? ulong.MinValue : owner == TChar ? (object)char.MinValue : null;
+            if (owner == TFloat)
+                return name == "Epsilon" ? float.Epsilon : name == "NaN" ? float.NaN : name == "PositiveInfinity" ? float.PositiveInfinity
+                    : name == "NegativeInfinity" ? (object)float.NegativeInfinity : null;
+            if (owner == TDouble)
+                return name == "Epsilon" ? double.Epsilon : name == "NaN" ? double.NaN : name == "PositiveInfinity" ? double.PositiveInfinity
+                    : name == "NegativeInfinity" ? (object)double.NegativeInfinity : null;
+            return null;
+        }
+
+        // Members by name, private ones included. Reflection on a derived type does not return the private members of its
+        // base types, so those are looked up type by type.
+        static FieldInfo? FindField(Type owner, string name, BindingFlags flags)
+        {
+            for (Type? t = owner; t != null; t = t.BaseType)
+                if (t.GetField(name, flags | BindingFlags.DeclaredOnly) is FieldInfo f) return f;
+            return owner.GetField(name, flags | BindingFlags.FlattenHierarchy);
+        }
+
+        static PropertyInfo? FindProperty(Type owner, string name, BindingFlags flags)
+        {
+            for (Type? t = owner; t != null; t = t.BaseType)
+                foreach (var p in t.GetProperties(flags | BindingFlags.DeclaredOnly))
+                    if (p.Name == name && p.GetIndexParameters().Length == 0) return p;
+            if (owner.IsInterface) return owner.GetProperty(name, flags);
+            return null;
+        }
+
+        static IEnumerable<MethodInfo> AllMethods(Type owner, BindingFlags flags)
+        {
+            foreach (var m in owner.GetMethods(flags)) yield return m;
+            for (Type? t = owner.BaseType; t != null; t = t.BaseType)
+                foreach (var m in t.GetMethods(flags | BindingFlags.DeclaredOnly))
+                    if (m.IsPrivate) yield return m;
         }
 
         /// <summary>The interface (owner or one it inherits) that declares a member named name.</summary>
@@ -306,11 +385,124 @@ namespace SlimCs
         {
             var at = Bind(arg);
             if (at == param) return 3;
-            if (ImplicitlyConvertible(at, param)) return 1;
+            if (IsBoxing(at, param)) return 0; // boxing loses to every other conversion
+            if (ImplicitlyConvertible(at, param) || ConstFits(arg, param)) return 1;
             return -1;
         }
 
+        /// <summary>
+        /// The best candidate for the arguments. When none takes them as written, the ones that do with their optional
+        /// parameters left out, then with a params array: args is then rewritten to the full list (defaults / new T[] { ... }).
+        /// </summary>
         T? PickOverload<T>(IEnumerable<T> candidates, List<Expr> args) where T : MethodBase
+        {
+            var list = candidates as IList<T> ?? candidates.ToList();
+            return PickExact(list, args) ?? PickExpanded(list, args, false) ?? PickExpanded(list, args, true);
+        }
+
+        T? PickExpanded<T>(IList<T> candidates, List<Expr> args, bool paramsForm) where T : MethodBase
+        {
+            T? best = null;
+            int bestScore = -1;
+            foreach (var c in candidates)
+            {
+                if (c.IsGenericMethodDefinition) continue;
+                var ps = c.GetParameters();
+                int fixedCount;
+                Type? elem = null;
+                if (paramsForm)
+                {
+                    if (ps.Length == 0 || !ps[ps.Length - 1].IsDefined(typeof(ParamArrayAttribute), false) || args.Count < ps.Length - 1) continue;
+                    fixedCount = ps.Length - 1;
+                    elem = ps[fixedCount].ParameterType.GetElementType()!;
+                    if (!IsSupported(elem)) continue;
+                }
+                else
+                {
+                    if (args.Count >= ps.Length) continue;
+                    bool optional = true;
+                    for (int i = args.Count; i < ps.Length && optional; i++) optional = ps[i].IsOptional && IsSupported(ps[i].ParameterType);
+                    if (!optional) continue;
+                    fixedCount = args.Count;
+                }
+                int score = 0;
+                for (int i = 0; i < args.Count && score >= 0; i++)
+                {
+                    int s;
+                    if (i < fixedCount)
+                    {
+                        var p = ps[i];
+                        if (p.ParameterType.IsPointer || (!p.ParameterType.IsByRef && !IsSupported(p.ParameterType))) s = -1;
+                        else s = ArgScore(args[i], p);
+                    }
+                    else s = args[i] is RefArgExpr || args[i] is LambdaExpr ? -1 : ArgScore(args[i], elem!);
+                    score = s < 0 ? -1 : score + s;
+                }
+                if (score > bestScore) { best = c; bestScore = score; }
+            }
+            if (best == null) return null;
+            var bps = best.GetParameters();
+            if (paramsForm)
+            {
+                int n = bps.Length - 1;
+                var arr = new NewArrayExpr { Pos = args.Count > n ? args[n].Pos : 0, Elem = bps[n].ParameterType.GetElementType(), Init = args.GetRange(n, args.Count - n) };
+                args.RemoveRange(n, args.Count - n);
+                args.Add(arr);
+            }
+            else
+                for (int i = args.Count; i < bps.Length; i++) args.Add(DefaultArg(bps[i]));
+            return best;
+        }
+
+        /// <summary>The expression for a parameter's default value.</summary>
+        static Expr DefaultArg(ParameterInfo p)
+        {
+            var t = p.ParameterType;
+            object? v = p.HasDefaultValue ? p.DefaultValue : null;
+            if (v == null || v is DBNull || v is Missing) return new TypeExpr { T = t, Default = true };
+            if (t.IsEnum) return new CastExpr { To = t, Operand = Lit(ConstOf(Enum.ToObject(t, v), t)) };
+            if (v.GetType() != t && Num(t) > 0) v = Convert.ChangeType(v, t, System.Globalization.CultureInfo.InvariantCulture);
+            return Lit(v);
+        }
+
+        static LitExpr Lit(object v) => new LitExpr { Value = v, Type = v.GetType() };
+
+        /// <summary>The message for a call nothing fits: the argument types and the candidates.</summary>
+        string NoMatch(string what, List<Expr> args, IEnumerable<MethodBase> candidates)
+        {
+            var types = new List<string>();
+            foreach (var a in args)
+            {
+                string t;
+                try { t = a is LambdaExpr ? "ラムダ" : a is RefArgExpr ra ? ra.Mod + " " + (ra.Operand != null ? Name(Bind(ra.Operand)) : "var") : Name(Bind(a)); }
+                catch (SlimCsException) { t = "?"; }
+                types.Add(t);
+            }
+            var list = string.Join("\n  ", candidates.Select(m => m.ToString()));
+            return $"{what}({string.Join(", ", types)}) に合うものがありません。候補:\n  {(list == "" ? "(なし: 拡張メソッドなら、その名前空間を using してください。IL2CPP のビルドで削除された可能性もあります)" : list)}";
+        }
+
+        /// <summary>
+        /// Between two candidates that take the arguments equally well: a is better when each of its parameter types is the same as
+        /// b's or converts to it (float is better than double, a class better than its base), or when b is generic and a is not.
+        /// </summary>
+        static bool Better(MethodBase a, MethodBase b)
+        {
+            var pa = a.GetParameters(); var pb = b.GetParameters();
+            bool better = false;
+            for (int i = 0; i < pa.Length; i++)
+            {
+                Type ta = pa[i].ParameterType, tb = pb[i].ParameterType;
+                if (ta == tb) continue;
+                if (ta.IsByRef || tb.IsByRef) return false;
+                bool ab = StdImplicit(ta, tb), ba = StdImplicit(tb, ta);
+                if (ab && !ba) better = true;
+                else return false;
+            }
+            return better || (b.IsGenericMethod && !a.IsGenericMethod);
+        }
+
+        T? PickExact<T>(IList<T> candidates, List<Expr> args) where T : MethodBase
         {
             T? best = null;
             int bestScore = -1;
@@ -327,29 +519,50 @@ namespace SlimCs
                     if (s < 0) { score = -1; break; }
                     score += s;
                 }
-                if (score > bestScore) { best = c; bestScore = score; }
+                if (score > bestScore || (score == bestScore && score >= 0 && Better(c, best!))) { best = c; bestScore = score; }
             }
             return best;
         }
 
         Type BindCall(CallExpr c)
         {
+            if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
+                && !IsMarker(Bind(pm.Target)) && FindExtensions(pm.Name) is { Count: > 0 } pext)
+            {
+                // list.Count(): a property of that name exists, but the call means the extension method
+                pm.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = pm.Target.Type, Extensions = pext };
+                pm.Type = TMethodGroup;
+            }
             if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup)
             {
                 // invoking a delegate value: d(args) == d.Invoke(args)
+                if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)
+                {
+                    var types = new Type[c.Args.Count];
+                    for (int i = 0; i < types.Length; i++)
+                    {
+                        var at = Bind(c.Args[i]);
+                        if (at == TVoid || IsMarker(at)) throw new SlimCsException("値のない式です", c.Args[i].Pos);
+                        types[i] = at == TNull ? typeof(object) : at;
+                    }
+                    if (types.Length != pending.Pending.Params.Count) throw new SlimCsException($"ラムダの引数は {pending.Pending.Params.Count} 個です ({types.Length} 個渡しました)", c.Pos);
+                    throw new LambdaHint(pending.Pending.Pos, types);
+                }
                 var dt = Bind(c.Callee);
                 if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
-                    throw new SlimCsException("only methods and delegates can be called", c.Pos);
+                    throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
                 var inv = dt.GetMethod("Invoke")!;
-                if (PickOverload(new[] { inv }, c.Args) == null) throw new SlimCsException("the arguments do not match the delegate", c.Pos);
-                if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"return type '{inv.ReturnType}' is not supported", c.Pos);
+                if (PickOverload(new[] { inv }, c.Args) == null)
+                    throw new SlimCsException(inv.GetParameters().Length != c.Args.Count ? $"ラムダの引数は {inv.GetParameters().Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
+                if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"戻り値の型 '{inv.ReturnType}' は使えません", c.Pos);
                 FinalizeRefArgs(inv, c.Args);
                 c.Method = inv;
                 c.Receiver = c.Callee;
+                if (c.Callee is NameExpr fn && fn.Local?.Func != null) c.Func = fn.Local.Func; // a declared function: the callee is known now
                 return c.Type = inv.ReturnType;
             }
             var g = callee.M!;
-            var flags = BindingFlags.Public | (g.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
+            var flags = BindingFlags.Public | BindingFlags.NonPublic | (g.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
             Type[]? explicitArgs = null;
             if (callee.TypeArgs != null)
             {
@@ -358,7 +571,7 @@ namespace SlimCs
             }
             MethodInfo? method = null;
             if (g.Extensions == null)
-                method = PickOverload(Expand(g.DeclaringType!.GetMethods(flags).Where(x => x.Name == callee.Name), explicitArgs, c.Args), c.Args);
+                method = PickOverload(Expand(AllMethods(g.DeclaringType!, flags).Where(x => x.Name == callee.Name), explicitArgs, c.Args), c.Args);
             bool viaExtension = false;
             if (method == null && !g.IsStatic)
             {
@@ -367,11 +580,11 @@ namespace SlimCs
                 var args2 = new List<Expr>(c.Args.Count + 1) { callee.Target };
                 args2.AddRange(c.Args);
                 method = PickOverload(Expand(exts, explicitArgs, args2), args2);
-                if (method != null) { c.Args.Insert(0, callee.Target); viaExtension = true; }
+                if (method != null) { c.Args.Clear(); c.Args.AddRange(args2); viaExtension = true; }
             }
-            if (method == null) throw new SlimCsException($"no overload of '{callee.Name}' matches the arguments", c.Pos);
+            if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? AllMethods(g.DeclaringType!, flags).Where(x => x.Name == callee.Name) : g.Extensions), c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
-                throw new SlimCsException($"return type '{method.ReturnType}' is not supported", c.Pos);
+                throw new SlimCsException($"戻り値の型 '{method.ReturnType}' は使えません", c.Pos);
             FinalizeRefArgs(method, c.Args);
             c.Method = method;
             c.Receiver = g.IsStatic || viaExtension ? null : callee.Target;
@@ -501,11 +714,20 @@ namespace SlimCs
         Type BindNew(NewExpr n)
         {
             var t = ResolveTypeOrThrow(n.TypeName, n.Pos);
-            if (IsStruct(t) && n.Args.Count == 0) return n.Type = t; // zero-init
+            if ((IsStruct(t) || IsBoxed(t)) && n.Args.Count == 0) { n.Type = t; BindInitializer(n); return t; } // zero-init
             n.Ctor = PickOverload(t.GetConstructors(), n.Args)
-                ?? throw new SlimCsException($"no constructor of '{t.Name}' matches the arguments", n.Pos);
+                ?? throw new SlimCsException(NoMatch(t.Name + " のコンストラクタ", n.Args, t.GetConstructors()), n.Pos);
             FinalizeRefArgs(n.Ctor, n.Args);
-            return n.Type = t;
+            n.Type = t;
+            BindInitializer(n);
+            return t;
+        }
+
+        void BindInitializer(NewExpr n)
+        {
+            if (n.Init == null) return;
+            n.Hole!.Type = n.Type;
+            foreach (var x in n.Init) Bind(x);
         }
 
         /// <summary>Declares `out var` locals and checks that ref/out/in operands are variables.</summary>
@@ -521,13 +743,14 @@ namespace SlimCs
                 if (ra.Operand == null)
                 {
                     // locals live below the temps: a declaration after temps were taken would overlap them
-                    if (_val != _localVal || _ref != _localRef) throw new SlimCsException("'out' variable declaration is not supported here; declare the variable first", ra.Pos);
+                    if (_val != _localVal || _ref != _localRef) throw new SlimCsException("ここでは out の変数は宣言できません (先に変数を宣言します)", ra.Pos);
                     Declare(ra.DeclName!, et, ra.Pos);
                     ra.Operand = new NameExpr { Pos = ra.Pos, Name = ra.DeclName! };
                 }
                 Bind(ra.Operand);
-                bool ok = ra.Operand is NameExpr { Local: { } } || ra.Operand is IndexExpr { Elem: { } } || TryPlace(ra.Operand, out _);
-                if (!ok) throw new SlimCsException($"a '{ra.Mod}' argument must be a variable, an array element or a field of a struct variable", ra.Pos);
+                bool ok = ra.Operand is NameExpr { Local: { } } || ra.Operand is IndexExpr { Elem: { } } || TryPlace(ra.Operand, out _)
+                    || ra.Operand is MemberExpr { M: { Kind: MemberKind.Field } }; // a field of an object: copied in and back
+                if (!ok) throw new SlimCsException($"{ra.Mod} には代入先が必要です", ra.Operand.Pos);
                 Bind(ra);
             }
         }
@@ -560,7 +783,7 @@ namespace SlimCs
             var cands = new List<MethodInfo>();
             foreach (var t in new[] { lt, rt }.Distinct())
                 if (!t.IsPrimitive && t != TString && t != TNull && !IsMarker(t))
-                    cands.AddRange(t.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(m => m.Name == name));
+                    cands.AddRange(t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy).Where(m => m.Name == name));
             return cands.Count == 0 ? null : PickOverload(cands, new List<Expr> { l, r });
         }
 
@@ -571,6 +794,7 @@ namespace SlimCs
         {
             Bind(e);
             if (e is NameExpr n && n.Local != null && !IsRef(n.Local.Type)) { addr = n.Local.Slot; return true; }
+            if (e is HoleExpr h && !IsRef(h.Type!)) { addr = h.Slot; return true; }
             if (e is MemberExpr m && m.M!.Kind == MemberKind.StructField && !IsNarrowField(m.M) && TryPlace(m.Target, out var a)) { addr = a + m.M.Offset; return true; }
             addr = -1;
             return false;
@@ -600,26 +824,105 @@ namespace SlimCs
                 case MemberKind.ArrayLength:
                     Emit(Op.ArrLen, dst < 0 ? Temp(TInt) : dst, Any(m.Target));
                     return;
+                case MemberKind.NullableHasValue:
+                    Emit(Op.IsNotNull, dst < 0 ? Temp(TBool) : dst, Any(m.Target));
+                    return;
+                case MemberKind.NullableValue:
+                    EmitConvert(dst < 0 ? Temp(m.Type!) : dst, Any(m.Target), m.Target.Type!, m.Type!);
+                    return;
                 case MemberKind.StructField:
                     if (dst < 0) return;
-                    if (IsNarrowField(mm)) Emit(m.Type == TBool ? Op.LdU8 : Op.LdU16, dst, StructAddr(m.Target) + mm.Offset);
+                    if (IsNarrowField(mm)) Emit(NarrowBytes(m.Type!) == 1 ? Op.LdU8 : Op.LdU16, dst, StructAddr(m.Target) + mm.Offset);
                     else EmitMove(dst, StructAddr(m.Target) + mm.Offset, m.Type!);
                     return;
                 case MemberKind.Field:
                     EmitMemberAccess(SiteKind.FieldGet, mm.Field!, null, mm.IsStatic ? null : m.Target, null, dst < 0 ? Temp(m.Type!) : dst, m.Type!);
                     return;
                 case MemberKind.Property:
-                    var getter = mm.Property!.GetGetMethod() ?? throw new SlimCsException($"property '{m.Name}' has no getter", m.Pos);
+                    if (!mm.IsStatic && m.Target.Type == TString && m.Name == "Length") { Emit(Op.StrLen, dst < 0 ? Temp(TInt) : dst, Any(m.Target)); return; }
+                    var getter = mm.Property!.GetGetMethod(true) ?? throw new SlimCsException($"プロパティ '{m.Name}' は読めません (get がありません)", m.Pos);
                     EmitCall(getter, mm.IsStatic ? null : m.Target, Array.Empty<Expr>(), dst < 0 ? Temp(m.Type!) : dst);
                     return;
             }
-            throw new SlimCsException($"'{m.Name}' is not a value", m.Pos);
+            throw new SlimCsException($"'{m.Name}' は値ではありません", m.Pos);
         }
 
         static object ConstOf(object? v, Type t)
         {
-            if (t.IsEnum) return Convert.ToInt64(v) is var l && (Type.GetTypeCode(t) == TypeCode.Int64 || Type.GetTypeCode(t) == TypeCode.UInt64) ? (object)l : (int)l;
+            if (t.IsEnum)
+            {
+                var code = Type.GetTypeCode(t);
+                if (code == TypeCode.UInt64) return unchecked((long)Convert.ToUInt64(v));
+                long l = Convert.ToInt64(v);
+                return code == TypeCode.Int64 ? (object)l : unchecked((int)l);
+            }
             return v!;
+        }
+
+        /// <summary>Whether a changed copy of the struct e evaluates to can be written back to where it came from.</summary>
+        static bool CanStoreBack(Expr e)
+        {
+            if (e is IndexExpr) return true;
+            if (!(e is MemberExpr m) || m.M == null) return false;
+            switch (m.M.Kind)
+            {
+                case MemberKind.Field: return true;
+                case MemberKind.Property: return m.M.Property!.GetSetMethod(true) != null;
+                case MemberKind.StructField: return true; // its container is a place or can be stored back (checked when storing)
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Before writing into the boxed struct a variable holds: gives the variable a box of its own (another variable, or the
+        /// host, may hold the same box). Returns false when e is not a variable (its value is then a fresh box already).
+        /// </summary>
+        bool OwnBox(Expr e)
+        {
+            if (e is HoleExpr) return true; // the object being built by `new T { ... }`
+            if (e is NameExpr n && n.Local != null)
+            {
+                if (n.Local.ReadOnly) throw new SlimCsException($"'{n.Name}' には代入できません", e.Pos);
+                if (n.Name.Length == 0 || n.Name[0] != '$') Emit(Op.CloneBox, n.Local.Slot, n.Local.Slot); // hidden locals have one owner
+                return true;
+            }
+            return false;
+        }
+
+        static bool MayMutate(MethodBase method)
+        {
+            if (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) return false;
+            if (method.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute), false)) return false;
+            return !method.DeclaringType!.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute), false);
+        }
+
+        void StoreBack(Expr target, int src)
+        {
+            if (target is MemberExpr m) { StoreToMember(m, src); return; }
+            var ix = (IndexExpr)target;
+            int arr = -1, idx = -1;
+            if (ix.Elem != null) (arr, idx) = ArrIdx(ix);
+            StoreIndex(ix, arr, idx, src);
+        }
+
+        /// <summary>
+        /// A struct in a field or an array element is a variable in C#: a method called on it changes it in place.
+        /// Here the call runs on a copy, so the copy is written back (not for readonly methods and property getters).
+        /// </summary>
+        static bool NeedsWriteBack(Expr receiver, MethodBase method)
+        {
+            if (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) return false;
+            if (method.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute), false)) return false;
+            if (method.DeclaringType!.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute), false)) return false;
+            for (var e = receiver; ; )
+            {
+                if (e is IndexExpr ix) return ix.Elem != null;
+                if (!(e is MemberExpr m) || m.M == null) return false;
+                if (m.M.Kind == MemberKind.Field) return !m.M.Field!.IsInitOnly;
+                if (m.M.Kind == MemberKind.Property) return m.M.Property!.GetSetMethod(true) != null; // not C#: the convenient reading (as CsLite did)
+                if (m.M.Kind != MemberKind.StructField) return false;
+                e = m.Target;
+            }
         }
 
         /// <summary>Stores the value of `value` (already of the member's type) into a non-local target.</summary>
@@ -630,19 +933,39 @@ namespace SlimCs
             {
                 case MemberKind.StructField:
                     if (!TryPlace(m.Target, out var a))
-                        throw new SlimCsException($"cannot modify '{m.Name}': the containing struct is not a variable", m.Pos);
-                    if (IsNarrowField(mm)) Emit(m.Type == TBool ? Op.StU8 : Op.StU16, a + mm.Offset, src);
+                    {
+                        // the struct sits in a field, a property or an element: read it, change the copy, write it back
+                        // (C# does that only for variables; for a property or an indexer it is the convenient reading)
+                        if (!CanStoreBack(m.Target)) throw new SlimCsException($"'{m.Name}' に代入できません (構造体が変数に入っていません)", m.Pos);
+                        int copy = Temp(m.Target.Type!);
+                        Into(m.Target, copy);
+                        if (IsNarrowField(mm)) Emit(NarrowBytes(m.Type!) == 1 ? Op.StU8 : Op.StU16, copy + mm.Offset, src);
+                        else EmitMove(copy + mm.Offset, src, m.Type!);
+                        StoreBack(m.Target, copy);
+                        return;
+                    }
+                    if (IsNarrowField(mm)) Emit(NarrowBytes(m.Type!) == 1 ? Op.StU8 : Op.StU16, a + mm.Offset, src);
                     else EmitMove(a + mm.Offset, src, m.Type!);
                     return;
                 case MemberKind.Field:
+                    if (!mm.IsStatic && IsBoxedStruct(Bind(m.Target)))
+                    {
+                        if (OwnBox(m.Target)) { EmitMemberAccess(SiteKind.FieldSet, mm.Field!, src, m.Target, null, -1, null); return; }
+                        // the struct sits in a field, a property or an element: read it (a box of its own), change it, write it back
+                        if (!CanStoreBack(m.Target)) throw new SlimCsException($"'{m.Name}' に代入できません (構造体が変数に入っていません)", m.Pos);
+                        var hole = new HoleExpr { Pos = m.Pos, Type = m.Target.Type, Slot = Any(m.Target) };
+                        EmitMemberAccess(SiteKind.FieldSet, mm.Field!, src, hole, null, -1, null);
+                        StoreBack(m.Target, hole.Slot);
+                        return;
+                    }
                     EmitMemberAccess(SiteKind.FieldSet, mm.Field!, src, mm.IsStatic ? null : m.Target, null, -1, null);
                     return;
                 case MemberKind.Property:
-                    var setter = mm.Property!.GetSetMethod() ?? throw new SlimCsException($"property '{m.Name}' is read-only", m.Pos);
+                    var setter = mm.Property!.GetSetMethod(true) ?? throw new SlimCsException($"プロパティ '{m.Name}' には代入できません (set がありません)", m.Pos);
                     EmitCallRaw(setter, mm.IsStatic ? null : m.Target, new[] { src }, -1);
                     return;
             }
-            throw new SlimCsException($"cannot assign to '{m.Name}'", m.Pos);
+            throw new SlimCsException($"'{m.Name}' には代入できません", m.Pos);
         }
 
         void EmitCall(MethodBase method, Expr? receiver, IList<Expr> args, int dst)
@@ -650,6 +973,7 @@ namespace SlimCs
             var ps = method.GetParameters();
             var argOps = new int[args.Count];
             List<(IndexExpr Ix, int Arr, int Idx, int Tmp)>? writeBack = null;
+            List<(MemberExpr M, int Tmp)>? fieldBack = null;
             for (int i = 0; i < args.Count; i++)
             {
                 var pt = ps[i].ParameterType;
@@ -661,15 +985,24 @@ namespace SlimCs
                     var (arr, idx) = ArrIdx(ix);
                     int tmp = Temp(et);
                     var ops = ElemOps(et);
-                    if (ra.Mod != "out") EmitElem(ops.Ld, tmp, arr, idx, et);
+                    if (ra.Mod != "out") EmitElem(ops.Ld, tmp, arr, idx, et, ix.Off);
                     if (ra.Mod != "in") (writeBack ??= new List<(IndexExpr, int, int, int)>()).Add((ix, arr, idx, tmp));
+                    argOps[i] = tmp;
+                }
+                else if (args[i] is RefArgExpr { Operand: MemberExpr { M: { Kind: MemberKind.Field } } fm } fra && !TryPlace(fm, out _))
+                {
+                    // a field of an object: copy in, pass the copy by reference, copy back after the call
+                    int tmp = Temp(et);
+                    if (fra.Mod != "out") IntoMember(fm, tmp);
+                    if (fra.Mod != "in") (fieldBack ??= new List<(MemberExpr, int)>()).Add((fm, tmp));
                     argOps[i] = tmp;
                 }
                 else argOps[i] = RefOperand(args[i], et);
             }
             EmitCallRaw(method, receiver, argOps, dst);
+            if (fieldBack != null) foreach (var (fm, tmp) in fieldBack) StoreToMember(fm, tmp);
             if (writeBack != null)
-                foreach (var (ix, arr, idx, tmp) in writeBack) EmitElem(ElemOps(ix.Type!).St, arr, idx, tmp, ix.Type!);
+                foreach (var (ix, arr, idx, tmp) in writeBack) EmitElem(ElemOps(ix.Type!).St, arr, idx, tmp, ix.Type!, ix.Off);
         }
 
         void EmitCallRaw(MethodBase method, Expr? receiver, int[] argOps, int dst)
@@ -680,14 +1013,66 @@ namespace SlimCs
             var ops = new List<int>();
             if (hasRet) ops.Add(dst);
             Type? recvType = null;
+            Expr? writeBackTo = null; int writeBackSlot = -1;
             if (receiver != null && !(method is ConstructorInfo))
             {
                 recvType = Bind(receiver);
-                ops.Add(IsStruct(recvType) ? StructAddr(receiver) : Any(receiver));
+                if (!IsRef(recvType) && !method.DeclaringType!.IsValueType)
+                {
+                    // a method of object / ValueType / Enum / an interface on a value: the receiver is a box
+                    int boxed = Temp(typeof(object));
+                    Emit(Op.Box, boxed, IsStruct(recvType) ? StructAddr(receiver) : Any(receiver), PoolIndex(recvType));
+                    ops.Add(boxed);
+                }
+                else if (IsBoxedStruct(recvType) && method.DeclaringType!.IsValueType && MayMutate(method) && !OwnBox(receiver) && CanStoreBack(receiver))
+                {
+                    writeBackTo = receiver;
+                    ops.Add(writeBackSlot = Any(receiver));
+                }
+                else if (IsStruct(recvType) && !TryPlace(receiver, out _) && NeedsWriteBack(receiver, method))
+                {
+                    writeBackTo = receiver;
+                    ops.Add(writeBackSlot = Any(receiver));
+                }
+                else ops.Add(IsStruct(recvType) ? StructAddr(receiver) : Any(receiver));
                 recvType = method.DeclaringType!.IsValueType ? recvType : method.DeclaringType;
             }
             ops.AddRange(argOps);
-            if (SlimBindings.UseGeneratedWrappers && SlimBindings.Wrappers.TryGetValue(method, out var fn))
+            int lambdaSkip = -1;
+            if (receiver != null && method.Name == "Invoke" && typeof(Delegate).IsAssignableFrom(method.DeclaringType) && SlimBindings.UseDirectLambdaCalls)
+            {
+                // a delegate value: CallL runs it in place when it turns out to be a lambda of this frame, and skips the regular call below
+                var lps = method.GetParameters();
+                bool direct = true;
+                foreach (var lp in lps) if (lp.ParameterType.IsByRef) direct = false;
+                if (direct)
+                {
+                    _code.Add(Op.CallL);
+                    lambdaSkip = _code.Count; _code.Add(0);
+                    int k = hasRet ? 1 : 0;
+                    _code.Add(ops[k]);
+                    _code.Add(hasRet ? KindCode(ret) : 0); _code.Add(hasRet ? ops[0] : 0);
+                    _code.Add(lps.Length);
+                    for (int i = 0; i < lps.Length; i++) { _code.Add(KindCode(lps[i].ParameterType)); _code.Add(ops[k + 1 + i]); }
+                    _lastInc = _lastMov = -1;
+                }
+            }
+            bool boxedTypes = (hasRet && IsBoxed(ret)) || (recvType != null && IsBoxed(recvType));
+            foreach (var bp in method.GetParameters()) boxedTypes |= IsBoxed(bp.ParameterType.IsByRef ? bp.ParameterType.GetElementType()! : bp.ParameterType);
+            if (boxedTypes)
+            {
+                // boxes travel as objects: only reflection takes them as they are
+                var site = new CallSite
+                {
+                    Kind = method is ConstructorInfo ? SiteKind.Ctor : SiteKind.Method,
+                    Method = method,
+                    ResultType = hasRet ? ret : null,
+                    ReceiverType = recvType,
+                    ArgTypes = method.GetParameters().Select(x => x.ParameterType).ToArray(),
+                };
+                _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
+            }
+            else if (SlimBindings.UseGeneratedWrappers && SlimBindings.Wrappers.TryGetValue(method, out var fn))
             {
                 long p = (long)fn;
                 _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);
@@ -723,7 +1108,12 @@ namespace SlimCs
                 _code.AddRange(ops);
                 _lastInc = _lastMov = -1;
                 if (refDst >= 0) Emit(Op.PtrToRef, refDst, ops[0]);
+                if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
                 return;
+            }
+            else if (SlimBindings.UseDelegateInvokers && method is ConstructorInfo mc && ManagedCtors.Get(mc) is Invoker cinv)
+            {
+                _code.Add(Op.CallD); _code.Add(PoolIndex(cinv)); _code.Add(ops.Count);
             }
             else if (SlimBindings.UseDelegateInvokers && method is MethodInfo dm && DelegateInvokers.Get(dm) is Invoker inv)
             {
@@ -743,10 +1133,37 @@ namespace SlimCs
             }
             _code.AddRange(ops);
             _lastInc = _lastMov = -1;
+            if (lambdaSkip >= 0) { _code[lambdaSkip] = _code.Count; _barrier = _code.Count; }
+            if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
         }
+
+        /// <summary>Value kind of a CallL operand: 1 four bytes, 2 eight bytes, 3 reference, 16 + n a struct of n bytes.</summary>
+        static int KindCode(Type t) => IsRef(t) ? 3 : IsStruct(t) ? 16 + SlimBindings.SizeOf(t) : Is32(t) ? 1 : 2;
 
         void EmitMemberAccess(SiteKind kind, FieldInfo field, int? valueOp, Expr? receiver, object? _, int dst, Type? resultType)
         {
+            if (receiver != null && SlimBindings.UseFieldOffsets && !field.IsStatic && !field.IsLiteral)
+            {
+                var ft = field.FieldType;
+                var rt = Bind(receiver);
+                bool set = kind == SiteKind.FieldSet;
+                // an object's field of a plain type: in place. (Structs kept as boxes, and writes to readonly fields, go through reflection.)
+                if (!rt.IsValueType && rt != TNull && !IsBoxed(ft) && !ft.IsPointer && !ft.IsByRefLike && !(set && field.IsInitOnly)
+                    && SlimBindings.ClassFieldOffset(rt, field) is int off && off >= 0)
+                {
+                    int nb = NarrowBytes(ft);
+                    string n = IsRef(ft) ? "Ref" : IsStruct(ft) ? "S" : nb == 1 ? "U8" : nb == 2 ? "U16" : Is32(ft) ? "4" : "8";
+                    int op = set
+                        ? n switch { "Ref" => Op.StFldRef, "S" => Op.StFldS, "U8" => Op.StFldU8, "U16" => Op.StFldU16, "4" => Op.StFld4, _ => Op.StFld8 }
+                        : n switch { "Ref" => Op.LdFldRef, "S" => Op.LdFldS, "U8" => Op.LdFldU8, "U16" => Op.LdFldU16, "4" => Op.LdFld4, _ => Op.LdFld8 };
+                    int obj = Any(receiver);
+                    if (set) { _code.Add(op); _code.Add(obj); _code.Add(off); _code.Add(valueOp!.Value); }
+                    else { _code.Add(op); _code.Add(dst); _code.Add(obj); _code.Add(off); }
+                    if (n == "S") _code.Add(SlimBindings.SizeOf(ft));
+                    _lastInc = _lastMov = -1;
+                    return;
+                }
+            }
             var ops = new List<int>();
             if (kind == SiteKind.FieldGet) ops.Add(dst);
             Type? recvType = null;
@@ -779,7 +1196,20 @@ namespace SlimCs
 
         void IntoNew(NewExpr n, int dst)
         {
+            if (n.Init != null)
+            {
+                // built in a temp: dst may be a variable the initializer reads
+                int tmp = Temp(n.Type!);
+                if (n.Ctor == null && IsBoxed(n.Type!)) { EmitConst(tmp, ConvertConstDefault(n.Type!), n.Type!); Emit(Op.CloneBox, tmp, tmp); }
+                else if (n.Ctor == null) Emit(Op.ZeroBytes, tmp, SlimBindings.SizeOf(n.Type!));
+                else EmitCall(n.Ctor, null, n.Args, tmp);
+                n.Hole!.Slot = tmp;
+                foreach (var x in n.Init) Into(x, -1);
+                if (dst >= 0) EmitMove(dst, tmp, n.Type!);
+                return;
+            }
             if (dst < 0) dst = Temp(n.Type!);
+            if (n.Ctor == null && IsBoxed(n.Type!)) { EmitConst(dst, ConvertConstDefault(n.Type!), n.Type!); return; }
             if (n.Ctor == null) { Emit(Op.ZeroBytes, dst, SlimBindings.SizeOf(n.Type!)); return; }
             EmitCall(n.Ctor, null, n.Args, dst);
         }

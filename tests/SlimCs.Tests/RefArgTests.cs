@@ -92,7 +92,7 @@ public class RefArgTests
     [Fact]
     public void UsesWrappers()
     {
-        var d = SlimScript.Parse(U + "int x = 1; RefApi.Inc(ref x); RefApi.Split(47, out int hi, out var lo); var v = new Vector3(); RefApi.Scale(ref v, 2); x").Disassemble();
+        var d = new SlimScript().Parse(U + "int x = 1; RefApi.Inc(ref x); RefApi.Split(47, out int hi, out var lo); var v = new Vector3(); RefApi.Scale(ref v, 2); x").Disassemble();
         Assert.Contains("CallW", d);
         Assert.DoesNotContain("CallR", d);
     }
@@ -104,6 +104,6 @@ public class RefArgTests
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "int x = 1; RefApi.Inc(out x); 0"));  // wrong modifier
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "long x = 1; RefApi.Inc(ref x); 0")); // exact type required
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "RefApi.Inc(ref 3); 0"));             // not a variable
-        Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "int.TryParse(\"1\", out var n); int n = 2; 0")); // redeclared
+        Assert.Equal(2, SlimScript.Run(U + "int.TryParse(\"1\", out var n); int n = 2; n"));                  // redeclaring hides (CsLite)
     }
 }
