@@ -169,6 +169,14 @@
 - 2 runs (3 + 5 rounds, ABBA): Loop 2.56 -> 2.22ms (-13%), Fib -8..-16%, Float -17%, Ref -17..-27%, Call -4..-12%,
   Enum -3..-12%. Others within noise (Linq +2% / +25% across the two runs = noise).
 - Matches the earlier observation that ExecEh (loop inside try) ran ~20% faster than Exec with identical cases.
-  Most likely MSVC's block layout / register allocation of the giant switch changes when the loop is an EH region
-  (locals live across the try are kept differently). Not visible in IL2CPP's C++ beyond the try wrapper itself.
+- Cause, confirmed in the machine code (llvm-pdbutil publics -> llvm-objdump on GameAssembly.dll, prev vs cur):
+  - without try: every case ends with `jmp tail` (132 of them). The tail at the end of the function loads the
+    opcode, range-checks it, does `xor r11d, r11d` (a hoisted zero kept in r11 for a zero-initialised local),
+    then `jmp top`, which does lea base / cltq / table load / `jmp *rcx`. That is 2 direct jumps + 1 indirect per op.
+  - with try: the cases jump straight to the dispatch at the top (`movslq (rbx)` / cmp / table / `jmp *rcx`).
+    That is 1 direct jump + 1 indirect per op, and there is no r11 re-zeroing. Locals that live across the EH
+    region are kept in stack slots instead (rsp references 14 -> 38, all in cold paths).
+  - Both versions have a single shared indirect jump, so this is not a threaded dispatch either way.
+- Adding unrelated cases can flip MSVC back to the "tail block" layout; that is why +4 cases once cost +23%.
+  Check the layout with the commands above (count `jmp` targets) after changing the switch.
 - Takeaway: the hot dispatch function's code layout is worth 10-20%; re-measure whenever the switch changes.
