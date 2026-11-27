@@ -3,6 +3,7 @@ using BenchmarkDotNet.Running;
 using SlimCs;
 
 [assembly: SlimCsExport(typeof(System.Numerics.Vector3))]
+[assembly: SlimCsExport(typeof(System.MathF))]
 
 if (args.Length > 0 && args[0] == "quick") { Quick.Run(); return; }
 BenchmarkSwitcher.FromAssembly(typeof(LoopBench).Assembly).Run(args);
@@ -38,6 +39,12 @@ static class Quick
             "var p = Vector3.Zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; } p");
         SlimBindings.UseGeneratedWrappers = true;
         Row("Vec3(dlg)", () => NativeVec(System.Numerics.Vector3.One, n / 10), () => vecD(System.Numerics.Vector3.One, n / 10));
+        // miniray (C ray marcher, see Workloads/MiniRay.cs): every 10th pixel of 600x220, 3 bounces, many calls / Vector3 / MathF
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var ray = SlimScript.Compile<int, long>("step", SlimCs.Workloads.MiniRay.Script);
+        Console.WriteLine($"MiniRay compile {sw.Elapsed.TotalMilliseconds:F1} ms");
+        if (ray(10) != SlimCs.Workloads.MiniRay.Native(10)) throw new Exception("MiniRay: checksums differ");
+        Row("MiniRay", () => SlimCs.Workloads.MiniRay.Native(10), () => ray(10));
     }
 
     static System.Numerics.Vector3 NativeVec(System.Numerics.Vector3 v, int n)

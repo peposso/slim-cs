@@ -262,3 +262,18 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
 - IL2CPP Win: Call 9.5 -> 7.1ms (-25%, pre-merge 6.7). Android: 27.4 -> 21.6ms (-21%).
 - Rule: in per-call host-facing code, avoid generic *methods* (rgctx) and extra call levels. Put the code in methods of
   the generic class itself.
+
+## MiniRay (C ray marcher from wasm2cil, Workloads/MiniRay.cs)
+
+- A translation of miniray.c. The native version is plain C# with System.Numerics.Vector3 + MathF. The script version
+  uses local functions, captured globals and recursion (R -> R).
+- Every 10th pixel of 600x220 (1320 pixels). The checksum equals the C original's (gcc -O2): 5136049.
+- ms, median:
+  | | native | SlimCs | ratio | compile |
+  |---|---|---|---|---|
+  | C, gcc -O2 (Win x64) | 15 | | | |
+  | CoreCLR (.NET 10) | 18.1 | 229 | 12.6x | 12 |
+  | IL2CPP Win x64 | 32.5 | 236 | 7.3x | 7.4 |
+  | IL2CPP Android ARM64 (G127D) | 78.4 | 759 | 9.7x | 28.7 |
+- CoreCLR without `[SlimCsExport(typeof(MathF))]` (MathF through delegate invokers): 320ms. MathF calls are hot here.
+- Full image (step 1) in C: 1437ms.

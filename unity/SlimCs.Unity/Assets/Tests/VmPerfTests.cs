@@ -25,6 +25,7 @@ namespace SlimCs.PerfTests
     {
         const int N = 1_000_000;
         static int _sinkI;
+        static long _sinkL;
         static double _sinkD;
 
         const int CtorN = 100_000;
@@ -286,6 +287,16 @@ namespace SlimCs.PerfTests
                 var f = SlimScript.Compile<UnityEngine.Vector3, int, UnityEngine.Vector3>("v", "n", VecSrc);
                 Assert.AreEqual(NativeVec(UnityEngine.Vector3.one, VecN), f(UnityEngine.Vector3.one, VecN));
                 return () => _sinkV = f(UnityEngine.Vector3.one, VecN);
+            },
+            // miniray: a C ray marcher (MiniRay.cs), every 10th pixel of 600x220. Calls, Vector3, MathF, recursion
+            ["MiniRay.Native"] = () => () => _sinkL = SlimCs.Workloads.MiniRay.Native(10),
+            ["MiniRay.SlimCs"] = () =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var f = SlimScript.Compile<int, long>("step", SlimCs.Workloads.MiniRay.Script);
+                UnityEngine.Debug.Log($"[SlimCs] MiniRay compile: {sw.Elapsed.TotalMilliseconds:F1} ms");
+                Assert.AreEqual(SlimCs.Workloads.MiniRay.Native(10), f(10));
+                return () => _sinkL = f(10);
             },
             // delegate call overhead: many short calls
             ["Call.Native"] = () =>
