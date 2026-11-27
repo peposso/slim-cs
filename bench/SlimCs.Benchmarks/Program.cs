@@ -47,6 +47,16 @@ static class Quick
         Console.WriteLine($"MiniRay compile {sw.Elapsed.TotalMilliseconds:F1} ms");
         if (ray(10) != SlimCs.Workloads.MiniRay.Native(10)) throw new Exception("MiniRay: checksums differ");
         Row("MiniRay", () => SlimCs.Workloads.MiniRay.Native(10), () => ray(10));
+        // the same miniray as WebAssembly in WACS (pure C# wasm interpreter), each execution mode
+        foreach (var mode in new[] { SlimCs.Workloads.MiniRayWasm.Mode.Plain, SlimCs.Workloads.MiniRayWasm.Mode.Super, SlimCs.Workloads.MiniRayWasm.Mode.Switch, SlimCs.Workloads.MiniRayWasm.Mode.SwitchSuper })
+        {
+            sw.Restart();
+            var w = SlimCs.Workloads.MiniRayWasm.Load(mode);
+            double load = sw.Elapsed.TotalMilliseconds;
+            long got = w(10);
+            Console.Write($"(WACS {mode}: load {load:F1} ms, checksum {got}{(got == SlimCs.Workloads.MiniRay.Native(10) ? "" : " DIFFERS")}) ");
+            Row("Ray WACS", () => SlimCs.Workloads.MiniRay.Native(10), () => w(10));
+        }
         Work("Fannkuch", SlimCs.Workloads.Fannkuch.Script, n => SlimCs.Workloads.Fannkuch.Native(n), 9);
         Work("NBody", SlimCs.Workloads.NBody.Script, n => SlimCs.Workloads.NBody.Native(n), 200000);
         Work("BinTrees", SlimCs.Workloads.BinaryTrees.Script, n => SlimCs.Workloads.BinaryTrees.Native(n), 12);

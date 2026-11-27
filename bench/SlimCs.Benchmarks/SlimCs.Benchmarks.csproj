@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageReference Include="WACS" Version="0.16.14" />
   </ItemGroup>
 
   <PropertyGroup>

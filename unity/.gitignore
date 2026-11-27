@@ -18,3 +18,5 @@ SlimCs.Unity/Assets/Resources.meta
 SlimCs.Unity/Assets/Gen/
 SlimCs.Unity/Assets/Gen.meta
 SlimCs.Unity/Assets/Plugins/SlimCsGenerator/*.dll
+SlimCs.Unity/Assets/Plugins/Wacs/
+SlimCs.Unity/Assets/Plugins/Wacs.meta

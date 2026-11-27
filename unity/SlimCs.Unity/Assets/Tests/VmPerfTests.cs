@@ -298,6 +298,9 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.MiniRay.Native(10), f(10));
                 return () => _sinkL = f(10);
             },
+            // the same miniray as WebAssembly (MiniRayWasm.cs) in WACS, a pure C# wasm interpreter: default and fastest mode
+            ["MiniRay.WACS"] = () => Wacs(SlimCs.Workloads.MiniRayWasm.Mode.Plain),
+            ["MiniRay.WACSSwitch"] = () => Wacs(SlimCs.Workloads.MiniRayWasm.Mode.SwitchSuper),
             // Workloads.cs: fannkuch-redux, n-body, binary-trees, A* (native C# vs the same program as a script)
             ["Fannkuch.Native"] = () => () => _sinkL = SlimCs.Workloads.Fannkuch.Native(9),
             ["Fannkuch.SlimCs"] = () =>
@@ -339,6 +342,15 @@ namespace SlimCs.PerfTests
                 return () => { float s = 0; for (int i = 0; i < 1_000_000; i++) s += f(i); _sinkD = s; };
             },
         };
+
+        static Action Wacs(SlimCs.Workloads.MiniRayWasm.Mode mode)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var f = SlimCs.Workloads.MiniRayWasm.Load(mode);
+            UnityEngine.Debug.Log($"[WACS] {mode} load: {sw.Elapsed.TotalMilliseconds:F1} ms");
+            Assert.AreEqual(SlimCs.Workloads.MiniRay.Native(10), f(10));
+            return () => _sinkL = f(10);
+        }
 
         static List<int> Ints(int n) { var l = new List<int>(n); for (int i = 0; i < n; i++) l.Add(i); return l; }
 

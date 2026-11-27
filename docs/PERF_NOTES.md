@@ -301,3 +301,22 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   and clears its refs, so the pool does not keep script objects alive.
 - BinTrees: CoreCLR 94 -> 70ms, IL2CPP Win 343 -> 183ms (-47%), Android 1244 -> 610ms (-51%).
   MiniRay (R recurses) -4% on Android. The others are unchanged.
+
+## MiniRay as WebAssembly in WACS (pure C# wasm interpreter, 0.16.14)
+
+- The module is miniray.c with a `run(step)` export (tools/wasm). It is built with wasi-sdk 34 using wasm2cil's flags
+  (-O3 -ffast-math), has no imports, and is embedded as base64 in MiniRayWasm.cs. The checksum equals the C and
+  SlimCs ones (5136049).
+- Every 10th pixel, ms (median):
+  | | native C# | SlimCs | WACS default | WACS super | WACS switch | WACS switch+super |
+  |---|---|---|---|---|---|---|
+  | CoreCLR | 17-19 | 224-303 | 2115 | 1951 | 1620 | 1630 |
+  | IL2CPP Win x64 | 32.6 | 252 | 9041 | | | 4047 |
+  | Android ARM64 | 78.3 | 849 | | | | 13399 |
+  SlimCs is 6-7x faster than WACS's fastest mode on CoreCLR, 16x faster on IL2CPP and Android.
+- WACS module load (parse + instantiate): CoreCLR 13-235ms, IL2CPP 37-88ms, Android 495ms.
+  SlimCs compiles the script in 7-29ms.
+- CoreCLR SlimCs MiniRay varied 224-303ms over this session without code changes (long runs warmed the CPU);
+  it was 207ms earlier.
+- The original miniray.wasm (wasm2cil repo) imports wasi_unstable and renders the full 600x220 image. A full image in
+  WACS takes minutes, so the step version is what is measured.

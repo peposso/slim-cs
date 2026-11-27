@@ -21,7 +21,8 @@
         "Lua.dll",
         "Jint.dll",
         "Acornima.dll",
-        "DynamicExpresso.Core.dll"
+        "DynamicExpresso.Core.dll",
+        "Wacs.Core.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [

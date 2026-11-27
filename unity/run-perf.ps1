@@ -49,6 +49,13 @@ function Update-SlimCsDll {
     foreach ($f in 'SlimCs.dll', 'SlimCs.pdb', 'System.Runtime.CompilerServices.Unsafe.dll') {
         Copy-Item (Join-Path $out $f) $dst -Force
     }
+    # WACS (wasm interpreter, MiniRayWasm.cs) and its dependencies, from the NuGet cache (restored by bench/SlimCs.Benchmarks)
+    $nuget = Join-Path $env:USERPROFILE '.nuget/packages'
+    $wacsDst = Join-Path $proj 'Assets/Plugins/Wacs'
+    New-Item -ItemType Directory -Force $wacsDst | Out-Null
+    foreach ($f in 'wacs/0.16.14/lib/netstandard2.1/Wacs.Core.dll', 'fluentvalidation/11.10.0/lib/netstandard2.1/FluentValidation.dll', 'microsoft.extensions.objectpool/9.0.0/lib/netstandard2.0/Microsoft.Extensions.ObjectPool.dll') {
+        Copy-Item (Join-Path $nuget $f) $wacsDst -Force
+    }
     dotnet build (Join-Path $root 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'dotnet build (generator) failed' }
     # the .meta next to it (tracked) labels it RoslynAnalyzer
