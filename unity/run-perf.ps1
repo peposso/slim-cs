@@ -109,6 +109,9 @@ if ($Mode -eq 'rutt') {
             --allow-dirty-build --no-provenance --no-tail --log-file (Join-Path $results 'build.log') --non-interactive | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "build failed (see $results/build.log)" }
         Export-VmCpp
+        # machine-code layout of the dispatch loop (docs/PERF_NOTES.md): warn when MSVC fell back to the slow tail block
+        python (Join-Path $root 'tools/check_vm_layout.py') $cur (Join-Path $results 'Vm_Exec.asm') | Out-Host
+        if ($LASTEXITCODE -eq 2) { Write-Warning 'Vm.Exec dispatch uses the slow tail-block layout (expect +10-25% on VM-bound workloads)' }
     }
 
     $hasPrev = Test-Path (Join-Path $prev 'test.exe')

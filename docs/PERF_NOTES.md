@@ -180,3 +180,12 @@
 - Adding unrelated cases can flip MSVC back to the "tail block" layout; that is why +4 cases once cost +23%.
   Check the layout with the commands above (count `jmp` targets) after changing the switch.
 - Takeaway: the hot dispatch function's code layout is worth 10-20%; re-measure whenever the switch changes.
+
+## Tried: byte switch with a dense 0..255 table (to drop the dispatch range check) — rejected
+
+- `switch ((byte)*ip)` plus `case 154: ... case 255:` falling into default. The `cmp 0x99 / ja` is gone, but MSVC
+  then builds a two-level table (byte -> case index -> address: `movzbl tbl1(rax)` then `movl tbl2(,rax,4)`) because
+  many values share one target. That adds a dependent load to every dispatch.
+- IL2CPP: Loop +19%, Fib +20%, Float +32%, Call +16%. Reverted. The range check (cmp + an almost never taken ja) is cheaper
+  than the extra load.
+- `tools/check_vm_layout.py <player dir>` (run by run-perf.ps1 after each build) reports top / TAIL layout.
