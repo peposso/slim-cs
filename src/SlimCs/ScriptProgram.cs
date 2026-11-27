@@ -135,6 +135,7 @@ namespace SlimCs
             for (int i = 0; i + 1 < PosMap.Length; i += 2) if (PosMap[i] > ip) return PosMap[i + 1];
             return 0;
         }
+        internal bool Prep; // Globals != null || MaxSteps > 0 (one test per run)
         internal int MaxSteps; // > 0: loops count their iterations down from this in the frame header (the Step instruction)
         internal SlimScript? Engine; // null: compiled by the static entry points (exceptions leave as they are)
         internal int Nul; // Nullable<T> (kept in a ref slot) by position: bit i = parameter i, bit 31 = result (see SlotOf.Hot)
@@ -166,7 +167,7 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         Frame Rent()
         {
-            if (_busy || _frame == null || FreshFrames) return RentSlow();
+            if (_busy || _frame == null) return RentSlow(); // FreshFrames: _frame stays null, so every run comes here
             _busy = true;
             return _frame;
         }
@@ -225,28 +226,44 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void Exec(Frame f)
         {
-            if (Globals != null) LoadGlobals(f);
-            if (MaxSteps > 0) *(int*)(f.S - 16) = MaxSteps;
+            if (Prep) Prepare(f);
             // The VM runs on raw pointers whose owners (this, f) free them in finalizers. Every caller reads `this` and `f`
             // after Exec (Get / BoxResult / Return), so both stay reachable for the whole call: no GC.KeepAlive needed
             // (on IL2CPP it cost two out-of-line calls + a class-init check per call).
             try { if (Eh == null) Vm.Exec(_codePtr, f.S, f.Refs, _pool); else Vm.ExecEh(_codePtr, f.S, f.Refs, _pool, 0, Eh); }
             catch (Exception e)
             {
-                int at = *(int*)(f.S - 24);
-                *(int*)(f.S - 24) = -1;
-                f.Unwind(0); Return(f);
-                if (e is SlimCsException ce) { if (ce.Line != 0) throw; throw SlimCsException.At(Source, ce.Position, ce.Text, ce.InnerException); }
-                if (Engine == null) throw;
-                while (e is System.Reflection.TargetInvocationException && e.InnerException != null) e = e.InnerException;
-                throw SlimCsException.At(Source, at < 0 ? 0 : SourcePos(at), $"{e.GetType().Name}: {e.Message}", e);
+                var report = Failed(f, e); // out of line: keeps the hot caller small
+                if (report == null) throw;
+                throw report;
             }
+        }
+
+        /// <summary>Values to copy in before a run (SetGlobal) and the loop step limit.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void Prepare(Frame f)
+        {
+            if (Globals != null) LoadGlobals(f);
+            if (MaxSteps > 0) *(int*)(f.S - 16) = MaxSteps;
+        }
+
+        /// <summary>An exception left the VM: resets the frame, and returns the exception to throw (null: rethrow e as it is).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        Exception? Failed(Frame f, Exception e)
+        {
+            int at = *(int*)(f.S - 24);
+            *(int*)(f.S - 24) = -1;
+            f.Unwind(0); Return(f);
+            if (e is SlimCsException ce) return ce.Line != 0 ? null : SlimCsException.At(Source, ce.Position, ce.Text, ce.InnerException);
+            if (Engine == null) return null;
+            while (e is System.Reflection.TargetInvocationException && e.InnerException != null) e = e.InnerException;
+            return SlimCsException.At(Source, at < 0 ? 0 : SourcePos(at), $"{e.GetType().Name}: {e.Message}", e);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void Set<T>(Frame f, int slot, T value, int i)
         {
-            if (SlotOf<T>.Hot((Nul >> i & 1) != 0)) f.Refs[slot] = value;
+            if (Slot.IsRef<T>((Nul >> i & 1) != 0)) f.Refs[slot] = value;
             else
             {
                 if (Unsafe.SizeOf<T>() < sizeof(int)) *(long*)(f.S + slot) = 0; // bool/char are read as int
@@ -257,7 +274,7 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         T Get<T>(Frame f)
         {
-            if (SlotOf<T>.Hot(Nul < 0)) return (T)f.Refs[0]!;
+            if (Slot.IsRef<T>(Nul < 0)) return (T)f.Refs[0]!;
             return Unsafe.Read<T>(f.S);
         }
 

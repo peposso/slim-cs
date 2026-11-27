@@ -23,7 +23,7 @@ def main():
     if not (os.path.exists(dll) and os.path.exists(pdb)):
         print('layout: GameAssembly.dll / .pdb not found'); return 1
     pub = run('llvm-pdbutil', 'dump', '--publics', pdb)
-    m = re.search(r'`' + prefix + r'[0-9A-F]+`\s*\n\s*flags = function, addr = (\d+):(\d+)', pub)
+    m = re.search(r'`' + prefix + r'[0-9A-F]+(?:_gshared)?`\s*\n\s*flags = function, addr = (\d+):(\d+)', pub)
     if not m:
         print('layout: symbol not found (llvm-pdbutil missing?)'); return 1
     sec, off = int(m.group(1)), int(m.group(2))

@@ -30,6 +30,10 @@ public class HostTierTests
     [InlineData("Hook.F = x => x <= 0 ? 0 : (new Hook(x - 1) + 10); Hook.F(3)", 30)]
     [InlineData("Hook.F = x => x <= 0 ? 0 : (\"\" + new Hook(x - 1)).Length + x; Hook.F(3)", 4)]  // F(n) = len(F(n-1) as text) + n
     [InlineData("Hook.F = x => x <= 0 ? 0 : Hook.Get(x - 1) + x; Hook.F(4)", 10)]
+    // in-VM calls (CallL) of a local delegate: the light path there too
+    [InlineData("Func<int, int> f = x => x <= 0 ? 0 : new Hook(x - 1).Val + 10; Hook.F = f; f(3)", 30)]
+    [InlineData("Func<int, int> f = x => (x & 7) * 2; int s = 0; for (int i = 0; i < 10; i++) s += f(i); s", 58)]
+    [InlineData("Func<int, int> f = x => Hook.Throws(x); int r = 0; for (int i = 0; i < 4; i++) { try { r += f(i); } catch { r += 100; } } r", 104)]
     public void CallbacksFromHostCode(string src, int expected) => Assert.Equal(expected, SlimScript.Run(U + src));
 
     [Fact]

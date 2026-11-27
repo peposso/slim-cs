@@ -234,3 +234,21 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   Generic is unchanged (in-VM CallL path, not host).
 - Android ARM64 (3 rounds): Lambda 40.7 -> 22.5 (-45%), Linq 8.1 -> 5.4 (-33%), Enum 10.9 -> 9.0 (-17%).
   Float -16% and Fib -9% too, without any change to Vm.Exec: code placement in libil2cpp.so.
+
+## In-VM calls of light lambdas, IL2CPP class-init checks in generic helpers, the Call path
+
+- CallL of a lambda of this frame with HostTier != 0 (and not Busy) runs its Ret-terminated copy in a nested Vm.Exec
+  (VmHelpers.CallLight). There is no call record (PushSlow) and no RetF -> ReturnSlow.
+  Generic 5.07 -> 3.49ms on Win (pre-merge 3.2), Android 15.3 -> 12.2ms.
+- **A static method of a generic class that has a static field costs a class-init check on every call on IL2CPP.**
+  This holds even if the method does not touch the field. `SlotOf<T>.Hot()` (the class has `static readonly IsNullable`)
+  showed `testb 0x135(class)` / `cmpl 0xe4(class)` / `il2cpp_runtime_class_init` in every Set<T>.
+  Moved to `Slot.IsRef<T>(bool)` in a non-generic class with no static fields; the checks are gone.
+- Call path: Rent drops the redundant FreshFrames test, Globals / MaxSteps become one `Prep` flag, and the catch body moved
+  out of line (Failed). Small effect on Win (Call ~9.4 -> 8.7ms); Android 32.8 -> 27.4ms (-17%).
+- What remains per call (Win asm): Fn.Invoke -> ScriptProgram.Invoke -> Exec (not inlined: has try) -> Vm.Exec,
+  plus Get<T> not inlined by MSVC, plus two rgctx-init tests (generic methods).
+- Android: Fib / Float / Loop / Vector3 move ±10-16% between builds with no change to Vm.Exec (libil2cpp.so placement).
+  Compare VM-only changes over several builds there.
+- How to look at a hot function: `python tools/check_vm_layout.py <player> out.asm <symbol prefix>`
+  (the regex now also takes `_gshared` names).

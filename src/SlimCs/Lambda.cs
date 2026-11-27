@@ -87,6 +87,8 @@ namespace SlimCs
     internal sealed class LamSaved { public byte[] V = null!; public object?[] R = null!; }
 
     /// <summary>Delegate target: writes the arguments into the lambda's parameter slots and runs its code.</summary>
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal abstract unsafe class Lam
     {
         public int* Code; public byte* S; public object?[] Refs = null!; public object?[] Pool = null!; // Refs keeps the frame (and program) alive
@@ -95,7 +97,7 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         protected void W<T>(int slot, T v, int i)
         {
-            if (SlotOf<T>.Hot((Nul >> i & 1) != 0)) Refs[slot] = v;
+            if (Slot.IsRef<T>((Nul >> i & 1) != 0)) Refs[slot] = v;
             else
             {
                 if (Unsafe.SizeOf<T>() < sizeof(int)) *(long*)(S + slot) = 0; // bool/char are read as int
@@ -104,7 +106,7 @@ namespace SlimCs
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        protected T Rd<T>() => SlotOf<T>.Hot(Nul < 0) ? (T)Refs[R]! : Unsafe.Read<T>(S + R);
+        protected T Rd<T>() => Slot.IsRef<T>(Nul < 0) ? (T)Refs[R]! : Unsafe.Read<T>(S + R);
 
         public LambdaInfo Info = null!;
 
@@ -138,6 +140,8 @@ namespace SlimCs
         }
     }
 
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA0 : Lam
     {
         public void Invoke()
@@ -150,6 +154,8 @@ namespace SlimCs
             try { Run(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA1<T1> : Lam
     {
         public void Invoke(T1 a1)
@@ -162,6 +168,8 @@ namespace SlimCs
             try { Run(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA2<T1, T2> : Lam
     {
         public void Invoke(T1 a1, T2 a2)
@@ -174,6 +182,8 @@ namespace SlimCs
             try { Run(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA3<T1, T2, T3> : Lam
     {
         public void Invoke(T1 a1, T2 a2, T3 a3)
@@ -186,6 +196,8 @@ namespace SlimCs
             try { Run(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA4<T1, T2, T3, T4> : Lam
     {
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
@@ -198,6 +210,8 @@ namespace SlimCs
             try { Run(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF0<TR> : Lam
     {
         public TR Invoke()
@@ -210,6 +224,8 @@ namespace SlimCs
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF1<T1, TR> : Lam
     {
         public TR Invoke(T1 a1)
@@ -222,6 +238,8 @@ namespace SlimCs
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF2<T1, T2, TR> : Lam
     {
         public TR Invoke(T1 a1, T2 a2)
@@ -234,6 +252,8 @@ namespace SlimCs
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF3<T1, T2, T3, TR> : Lam
     {
         public TR Invoke(T1 a1, T2 a2, T3 a3)
@@ -246,6 +266,8 @@ namespace SlimCs
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF4<T1, T2, T3, T4, TR> : Lam
     {
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4)

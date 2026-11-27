@@ -112,14 +112,18 @@ namespace SlimCs
     {
         public static readonly bool IsNullable = Nullable.GetUnderlyingType(typeof(T)) != null;
         public static bool IsRef => RuntimeHelpers.IsReferenceOrContainsReferences<T>() || IsNullable;
+    }
 
-        /// <summary>
-        /// For hot paths: `nul` is the caller's precomputed "this position is Nullable" bit. Nothing here depends on T at run
-        /// time: a generic static field (IsNullable), even on a branch never taken, makes IL2CPP initialise the method's
-        /// generic context on every call (il2cpp_rgctx_method_init); `default(T) == null` boxes on Debug / Mono.
-        /// </summary>
+    /// <summary>
+    /// For hot paths: `nul` is the caller's precomputed "this position is Nullable" bit. Nothing here depends on T at run
+    /// time, and the class has no static fields: a static method of SlotOf&lt;T&gt; (which has one) makes IL2CPP check the
+    /// class init on every call; a generic static field read even on a branch never taken adds il2cpp_rgctx_method_init;
+    /// `default(T) == null` boxes on Debug / Mono.
+    /// </summary>
+    internal static class Slot
+    {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool Hot(bool nul) => RuntimeHelpers.IsReferenceOrContainsReferences<T>() || nul;
+        public static bool IsRef<T>(bool nul) => RuntimeHelpers.IsReferenceOrContainsReferences<T>() || nul;
     }
 
     /// <summary>A value registered with SetGlobal: small unmanaged values as bits, everything else as an object (structs boxed).</summary>

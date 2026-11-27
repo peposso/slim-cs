@@ -151,7 +151,7 @@ namespace SlimCs
                 foreach (var l in c._globals.Values)
                     globals[gi++] = new GlobalSlot { G = l.Global!, Slot = l.Slot, Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
             }
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { FreshFrames = c._captures, PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Source = source, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType) };
+            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { FreshFrames = c._captures, PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Source = source, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
         /// <summary>Which parameters (bit i) and the result (bit 31) are Nullable&lt;T&gt;: they live in ref slots.</summary>

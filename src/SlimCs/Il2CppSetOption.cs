@@ -99,7 +99,28 @@ namespace SlimCs
             int* a = ip + 6;
             var lam = (refs[ip[2]] as System.Delegate)?.Target as Lam;
             if (lam == null || lam.S != s) return a + 2 * n;
-            return Enter(lam.Info, ip[1], ip[3], ip[4], a, n, s, refs, pool, code);
+            var info = lam.Info;
+            // light path (Compiler.HostCopy): run the Ret-terminated copy in a nested loop; no call record, no RetF slow return
+            if (info.HostTier != 0 && *(int*)(s + info.BusySlot) == 0) { CallLight(info, ip[3], ip[4], a, n, s, refs, pool, code); return code + ip[1]; }
+            return Enter(info, ip[1], ip[3], ip[4], a, n, s, refs, pool, code);
+        }
+
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+        [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+        static unsafe void CallLight(LambdaInfo info, int kind, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code)
+        {
+            var p = info.ParamSlots;
+            for (int i = 0; i < n; i++) CopyKind(a[2 * i], s, refs, p[i], a[2 * i + 1]);
+            if (info.HostTier == 1) Vm.Exec(code, s, refs, pool, info.HostEntry); // pure: cannot be entered again while it runs
+            else
+            {
+                int* busy = (int*)(s + info.BusySlot);
+                *busy = 1;
+                try { Vm.Exec(code, s, refs, pool, info.HostEntry); }
+                catch { *busy = 0; throw; }
+                *busy = 0;
+            }
+            if (kind != 0) CopyKind(kind, s, refs, dst, info.ResultSlot);
         }
 
         /// <summary>CallF: a call of a declared function (the callee is in the pool). Operands: info dstKind dst n (kind src)*n</summary>
