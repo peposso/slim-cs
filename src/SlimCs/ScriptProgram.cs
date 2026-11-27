@@ -36,6 +36,7 @@ namespace SlimCs
         Frame? _frame;
         bool _busy;
 
+        internal EhEntry[]? Eh; // exception table; null when the script has no try (plain, faster VM loop)
         internal int[] Code => _code;
         internal int ValCount => _valCount;
         internal long[] ConstInit => _constInit;
@@ -88,7 +89,7 @@ namespace SlimCs
             // The VM runs on raw pointers whose owners (this, f) free them in finalizers. Every caller reads `this` and `f`
             // after Exec (Get / BoxResult / Return), so both stay reachable for the whole call: no GC.KeepAlive needed
             // (on IL2CPP it cost two out-of-line calls + a class-init check per call).
-            try { Vm.Exec(_codePtr, f.S, f.Refs, _pool); }
+            try { if (Eh == null) Vm.Exec(_codePtr, f.S, f.Refs, _pool); else Vm.ExecEh(_codePtr, f.S, f.Refs, _pool, 0, Eh); }
             catch { Return(f); throw; }
         }
 

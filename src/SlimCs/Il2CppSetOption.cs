@@ -24,6 +24,20 @@ namespace SlimCs
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         public static void ThrowIndex(object? a) => throw (a == null ? new System.NullReferenceException() : (System.Exception)new System.IndexOutOfRangeException());
         public static object? CastRef(object? o, System.Type t) => o == null || t.IsInstanceOfType(o) ? o : throw new System.InvalidCastException();
+        public static void Throw(object? e) => throw (e as System.Exception ?? new System.NullReferenceException());
+        public static void Rethrow(object? e) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture((System.Exception)e!).Throw();
+
+        /// <summary>Innermost handler of the code body starting at `owner` that covers ip and accepts ex; -1 if none.</summary>
+        public static int FindHandler(EhEntry[] eh, int owner, int ip, System.Exception ex)
+        {
+            for (int i = 0; i < eh.Length; i++)
+            {
+                var e = eh[i];
+                if (e.Owner == owner && ip >= e.Start && ip < e.End && (e.CatchType == null || e.CatchType.IsInstanceOfType(ex))) return i;
+            }
+            return -1;
+        }
+
         public static void BadOpcode(int op) => throw new System.InvalidOperationException("bad opcode " + op);
     }
 }

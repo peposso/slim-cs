@@ -108,6 +108,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 1 次元配列: `T[]` 型、`new T[n]` / `new T[] { ... }`、`a[i]`（代入・複合代入・`++`）、`a.Length`
 - インデクサ（`list[i]`、`s[i]` など。get/set）
 - `foreach`: 配列・string・`Count`/`Length` + int インデクサを持つ型（`List<T>` 等）は添字ループに展開。それ以外は C# と同じダックタイピング（`GetEnumerator()` → `MoveNext()` / `Current`、IDisposable なら Dispose）。参照を含む構造体の列挙子（HashSet 等）は `IEnumerable<T>` 経由。非ジェネリック IEnumerable からの型付き変数はチェック付きキャスト
+- `try` / `catch (T e)` / `catch` / `finally`、`throw e;` / `throw;`。finally は break / continue / return でも実行。ラムダ内の try、ラムダから外側の catch への伝播も可
 - 拡張メソッド構文（`l.Where(x => x > 2).Select(x => x * 10).Sum()`、`using` した名前空間のみ。インスタンスメソッドが合わないときに探す）
 - ラムダの戻り値からの型推論（`Select(x => x.ToString())` で TResult = string。式ラムダのみ）
 - ジェネリックメソッド: 明示 `go.GetComponent<Transform>()` / `Array.Empty<int>()`、推論 `Array.IndexOf(a, 3)` / `Enumerable.Sum(list)`（T・T[]・List<T>/IEnumerable<T> などから。ラムダ以外の引数で決めてからラムダを型付け: `Enumerable.Where(l, x => x > 1)`）
@@ -122,7 +123,7 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - 参照を含む構造体
 
 ### 後回し
-- ラムダの自然型（`var f = x => ...`）、ブロックラムダの戻り値推論、例外時の列挙子 Dispose（try/finally なし）、式中のジェネリック型（`List<int>.X`）、レイアウト未登録のジェネリック構造体（`KeyValuePair<,>` 等）
+- ラムダの自然型（`var f = x => ...`）、ブロックラムダの戻り値推論、foreach 列挙子の例外時 Dispose、`catch when`、式中のジェネリック型（`List<int>.X`）、レイアウト未登録のジェネリック構造体（`KeyValuePair<,>` 等）
 - `async/await`・コルーチン（中断と再開）
 - 文字列補間、`switch` 文 / 式、`out var`、タプル
 

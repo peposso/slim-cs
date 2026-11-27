@@ -17,6 +17,7 @@ namespace SlimCs
         public int ResultSlot;                       // value offset or refs index, by result type
         public Type[] ParamTypes = Type.EmptyTypes;
         public Type ReturnType = typeof(void);
+        public EhEntry[]? Eh;                         // the program's exception table (null: no try anywhere)
 
         Type? _closed;
         MethodInfo? _invoke;
@@ -33,7 +34,7 @@ namespace SlimCs
                 _invoke = _closed.GetMethod("Invoke")!;
             }
             var lam = (Lam)Activator.CreateInstance(_closed)!;
-            lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot;
+            lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot; lam.Eh = Eh;
             return Delegate.CreateDelegate(DelegateType, lam, _invoke!);
         }
 
@@ -50,7 +51,7 @@ namespace SlimCs
     internal abstract unsafe class Lam
     {
         public int* Code; public byte* S; public object?[] Refs = null!; public object?[] Pool = null!; // Refs keeps the frame (and program) alive
-        public int Entry; public int[] P = null!; public int R;
+        public int Entry; public int[] P = null!; public int R; public EhEntry[]? Eh;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         protected void W<T>(int slot, T v)
@@ -67,7 +68,7 @@ namespace SlimCs
         protected T Rd<T>() => RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? (T)Refs[R]! : Unsafe.Read<T>(S + R);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        protected void Run() => Vm.Exec(Code, S, Refs, Pool, Entry);
+        protected void Run() { if (Eh == null) Vm.Exec(Code, S, Refs, Pool, Entry); else Vm.ExecEh(Code, S, Refs, Pool, Entry, Eh); }
     }
 
     internal sealed class LamA0 : Lam { public void Invoke() => Run(); }

@@ -16,7 +16,12 @@ namespace SlimCs
         readonly List<object?> _pool = new List<object?>();
         readonly Dictionary<string, Local> _locals = new Dictionary<string, Local>();
         readonly List<string> _scopeNames = new List<string>();
-        List<(Label Break, Label Continue)> _loops = new List<(Label, Label)>();
+        List<(Label Break, Label Continue, int Fin)> _loops = new List<(Label, Label, int)>(); // Fin: finally depth at the loop
+        List<(Label Fin, int Ret)> _fins = new List<(Label, int)>();    // enclosing finally subroutines (innermost last)
+        List<int> _catchEx = new List<int>();                           // exception slots of enclosing catch blocks (for `throw;`)
+        readonly List<EhEntry> _eh = new List<EhEntry>();
+        int _owner;                                                     // entry offset of the code body being compiled (0 / lambda)
+        bool _ehOps;                                                    // emitted an ExecEh-only instruction (throw outside any try)
 
         // slot 0 of each array is the result slot
         // value slots are byte offsets into the frame (8-byte aligned); ref slots are indices into refs[]
@@ -74,7 +79,10 @@ namespace SlimCs
             var constInit = new long[c._resBytes / 8 + consts.Count];
             foreach (var kv in consts) constInit[kv.Value / 8] = kv.Key;
             var resType = isVoid ? typeof(void) : c._result ?? typeof(void);
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit);
+            // Throw / CallFin / ... exist only in Vm.ExecEh: any program that uses them runs there (even with an empty table)
+            EhEntry[]? eh = c._eh.Count == 0 && !c._ehOps ? null : c._eh.ToArray();
+            if (eh != null) foreach (var o in c._pool) if (o is LambdaInfo li) li.Eh = eh;
+            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Eh = eh };
         }
 
         int[] _paramSlots = Array.Empty<int>();
@@ -918,7 +926,7 @@ namespace SlimCs
                     var brk = new Label();
                     if (!w.DoWhile) { Jump(w.Cond, false, brk); EndStatement(); } // rotated loop: test once at entry
                     Mark(top);
-                    _loops.Add((brk, cont));
+                    _loops.Add((brk, cont, _fins.Count));
                     Scoped(w.Body);
                     _loops.RemoveAt(_loops.Count - 1);
                     Mark(cont);
@@ -936,7 +944,7 @@ namespace SlimCs
                     var brk = new Label();
                     if (f.Cond != null) { Jump(f.Cond, false, brk); EndStatement(); } // rotated loop
                     Mark(top);
-                    _loops.Add((brk, cont));
+                    _loops.Add((brk, cont, _fins.Count));
                     Scoped(f.Body);
                     _loops.RemoveAt(_loops.Count - 1);
                     Mark(cont);
@@ -951,15 +959,35 @@ namespace SlimCs
                     PopScope(mark);
                     return;
                 }
+                case TryStmt ts:
+                    Try(ts);
+                    return;
+                case ThrowStmt th:
+                    if (th.Value == null)
+                    {
+                        if (_catchEx.Count == 0) throw new SlimCsException("'throw;' is only allowed in a catch block", th.Pos);
+                        Emit(Op.Rethrow, _catchEx[_catchEx.Count - 1]);
+                    }
+                    else
+                    {
+                        var tt = Bind(th.Value);
+                        if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull) throw new SlimCsException($"cannot throw {Name(tt)}", th.Pos);
+                        Emit(Op.Throw, Any(th.Value));
+                        _ehOps = true;
+                    }
+                    EndStatement();
+                    return;
                 case ForeachStmt fe:
                     Foreach(fe);
                     return;
                 case BreakStmt br:
                     if (_loops.Count == 0) throw new SlimCsException("break outside of loop", br.Pos);
+                    LeaveFinallies(_loops[_loops.Count - 1].Fin);
                     EmitJump(Op.Jmp, _loops[_loops.Count - 1].Break);
                     return;
                 case ContinueStmt co:
                     if (_loops.Count == 0) throw new SlimCsException("continue outside of loop", co.Pos);
+                    LeaveFinallies(_loops[_loops.Count - 1].Fin);
                     EmitJump(Op.Jmp, _loops[_loops.Count - 1].Continue);
                     return;
                 case ReturnStmt r:
@@ -974,6 +1002,7 @@ namespace SlimCs
                         if (_sawVoidReturn) throw new SlimCsException("a return value is required", r.Pos);
                         ReturnValue(r.Value);
                     }
+                    LeaveFinallies(0);
                     EmitJump(Op.Jmp, _end);
                     EndStatement();
                     return;

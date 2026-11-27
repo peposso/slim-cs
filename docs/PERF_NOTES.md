@@ -154,3 +154,11 @@
 - インターフェイス型のメンバー探索は継承元インターフェイスも見る（`IEnumerator<T>.MoveNext` は `IEnumerator` 側に宣言）。
 - `HashSet<T>.Enumerator` のような参照を含む構造体の列挙子はフレームに置けない → `IEnumerable<T>.GetEnumerator()`（ボックス化 1 回）。
 - IL2CPP: `foreach (var x in l.Where(...))`（1000 要素 × 100）2.06ms、native 0.45ms（4.6x）。MoveNext / Current は delegate 方式（同梱の `SF1<object, …>` ヒントで賄える）。
+
+## try / catch / finally
+
+- try（または throw）を含むプログラムだけ `Vm.ExecEh`（ディスパッチループ全体を try/catch で包み、例外時に命令位置で例外表を引く）。他は従来の `Vm.Exec` のまま。
+- 例外表のエントリはコード本体（0 = スクリプト、ラムダは入口オフセット）ごと。ラムダ本体は外側の try 範囲の中にインライン配置されるので、所有者で絞らないとラムダ内の例外が外側の catch に飛ぶ。
+- finally は 1 回だけコンパイルしたサブルーチン（`CallFin slot target` が戻り先をスロットに保存、`RetFin slot` で戻る）。通常終了・catch 終了・例外（実行後 `Rethrow`）・break / continue / return から呼ぶ。同じ AST を 2 回コンパイルすると Bind のキャッシュ（Local のスロット）がずれるので複製はしない。
+- **重要: 普通の `Exec` の switch に命令を 4 つ足しただけで IL2CPP（MSVC）の Loop が +23%、Fib +14%、Float +9%**。C++ の中身はラベル番号以外同一。ExecEh 専用命令を `Exec` から外したら元に戻った（Loop 3.23 → 2.61ms）。ホットループの switch には使わない命令を入れない。
+- 逆に ExecEh（ループ全体が C++ try 内）の TryLoop は 1.97ms と、同じ Loop の Exec（2.6ms）より速い。MSVC のコード配置次第で 20〜30% 動く。

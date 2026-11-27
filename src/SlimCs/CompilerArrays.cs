@@ -199,7 +199,7 @@ namespace SlimCs
             if (castRef) Emit(Op.CastRef, v.Slot, Any(elem), PoolIndex(vt));
             else IntoAs(elem, v.Slot, vt);
             EndStatement();
-            _loops.Add((brk, cont));
+            _loops.Add((brk, cont, _fins.Count));
             Statement(fe.Body);
             _loops.RemoveAt(_loops.Count - 1);
             PopScope(inner);
@@ -265,7 +265,7 @@ namespace SlimCs
             if (IsRef(ct2) && IsRef(vt) && !vt.IsAssignableFrom(ct2)) Emit(Op.CastRef, v.Slot, Any(current), PoolIndex(vt)); // object Current -> typed variable (checked, like C#)
             else IntoAs(current, v.Slot, vt);
             EndStatement();
-            _loops.Add((brk, cont));
+            _loops.Add((brk, cont, _fins.Count));
             Statement(fe.Body);
             _loops.RemoveAt(_loops.Count - 1);
             PopScope(inner);

@@ -127,6 +127,33 @@ namespace SlimCs
                         fe.Body = Statement();
                         return fe;
                     }
+                    case "try":
+                    {
+                        Next();
+                        var ts = new TryStmt { Pos = pos, Try = Block() };
+                        while (Is("catch"))
+                        {
+                            int cp = Next().Pos;
+                            string? tn = null, v = null;
+                            if (Accept("("))
+                            {
+                                tn = GenericName();
+                                if (Cur.Kind == Tk.Ident) v = Next().Text;
+                                Expect(")");
+                            }
+                            ts.Catches.Add((tn, v, Block(), cp));
+                        }
+                        if (Accept("finally")) ts.Finally = Block();
+                        if (ts.Catches.Count == 0 && ts.Finally == null) throw new SlimCsException("try needs a catch or a finally", pos);
+                        return ts;
+                    }
+                    case "throw":
+                    {
+                        Next();
+                        Expr? v = Is(";") ? null : Expression();
+                        EndStatement(topLevel);
+                        return new ThrowStmt { Pos = pos, Value = v };
+                    }
                     case "break": Next(); Expect(";"); return new BreakStmt { Pos = pos };
                     case "continue": Next(); Expect(";"); return new ContinueStmt { Pos = pos };
                     case "return":
@@ -155,6 +182,12 @@ namespace SlimCs
             var e = Expression();
             EndStatement(topLevel);
             return new ExprStmt { Pos = pos, E = e };
+        }
+
+        BlockStmt Block()
+        {
+            if (!Is("{")) throw new SlimCsException("expected '{'", Cur.Pos);
+            return (BlockStmt)Statement();
         }
 
         // the final top-level statement may omit ';'

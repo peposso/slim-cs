@@ -54,6 +54,13 @@ namespace SlimCs
     internal sealed class WhileStmt : Stmt { public Expr Cond = null!; public Stmt Body = null!; public bool DoWhile; }
     internal sealed class ForStmt : Stmt { public List<Stmt> Init = new List<Stmt>(); public Expr? Cond; public List<Expr> Iter = new List<Expr>(); public Stmt Body = null!; }
     internal sealed class ForeachStmt : Stmt { public string? DeclTypeName; public Type? DeclType; public string Name = ""; public Expr Coll = null!; public Stmt Body = null!; }
+    internal sealed class TryStmt : Stmt
+    {
+        public BlockStmt Try = null!;
+        public List<(string? TypeName, string? Var, BlockStmt Body, int Pos)> Catches = new List<(string?, string?, BlockStmt, int)>();
+        public BlockStmt? Finally;
+    }
+    internal sealed class ThrowStmt : Stmt { public Expr? Value; }
     internal sealed class BreakStmt : Stmt { }
     internal sealed class ContinueStmt : Stmt { }
     internal sealed class ReturnStmt : Stmt { public Expr? Value; }

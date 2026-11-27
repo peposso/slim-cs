@@ -54,6 +54,8 @@ namespace SlimCs
 
             // ---- enter: own frame region, own return target ----
             var saved = (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef);
+            var savedEh = (_fins, _catchEx, _owner);
+            _fins = new List<(Label, int)>(); _catchEx = new List<int>(); _owner = entry;
             int index = _lamSizes.Count;
             _lamSizes.Add((0, 0));
             bool pass2 = _lamVal >= 0;
@@ -82,7 +84,7 @@ namespace SlimCs
             _void = ret == TVoid;
             _sawVoidReturn = false;
             _end = new Label();
-            _loops = new List<(Label, Label)>();
+            _loops = new List<(Label, Label, int)>();
 
             int mark = PushScope();
             var slots = new int[ps.Length];
@@ -107,6 +109,7 @@ namespace SlimCs
             _lamSizes[index] = (_outerMaxVal - baseVal, _outerMaxRef - baseRef);
             int nextVal = _lamVal, nextRef = _lamRef;
             (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef) = saved;
+            (_fins, _catchEx, _owner) = savedEh;
             _lamDepth--;
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 

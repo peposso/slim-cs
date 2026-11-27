@@ -79,6 +79,11 @@ add('LdAddr', 2, '*(long*)(s + ip[1]) = (long)(s + ip[2]);')
 add('MkLambda', 3, 'refs[ip[1]] = refs[ip[3]] ?? (refs[ip[3]] = ((LambdaInfo)pool[ip[2]]!).Create(code, s, refs, pool));')
 # checked reference cast (foreach over non-generic IEnumerable into a typed variable): pool[ip[3]] is the Type
 add('CastRef', 3, 'refs[ip[1]] = VmHelpers.CastRef(refs[ip[2]], (System.Type)pool[ip[3]]!);')
+# exceptions: finally blocks are subroutines (return offset in an int slot); throw / rethrow a reference slot
+add('CallFin', 2, '*(int*)(s + ip[1]) = (int)(ip - code) + 3; ip = code + ip[2]; continue;')
+add('RetFin', 1, 'ip = code + *(int*)(s + ip[1]); continue;')
+add('Throw', 1, 'VmHelpers.Throw(refs[ip[1]]);')
+add('Rethrow', 1, 'VmHelpers.Rethrow(refs[ip[1]]);')
 add('NewArr', 3, 'refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3]));')
 add('ArrLen', 2, f'*(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length;')
 def chk(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)*(int*)(s + ip[{a + 1}]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a); '
@@ -101,6 +106,17 @@ with open(os.path.join(root, 'Op.g.cs'), 'w', newline='\n') as f:
     f.write('        public static readonly byte[] Arity = { ' + ', '.join(str(c) for _, c, _ in ops) + ' };\n')
     f.write('        public static readonly string[] Names = { ' + ', '.join(f'"{n}"' for n, _, _ in ops) + ' };\n')
     f.write('    }\n}\n')
+EH_ONLY = {'CallFin', 'RetFin', 'Throw', 'Rethrow'}  # only programs with `try` emit them, and those run on ExecEh
+
+def cases(indent, eh):
+    out = []
+    for n, c, body in ops:
+        if n in EH_ONLY and not eh:
+            continue  # keep the plain loop exactly as it was: extra cases cost the hot switch (IL2CPP/MSVC, measured)
+        tail = f' ip += {c + 1}; continue;' if not body.startswith('return') and not body.startswith('ip = ') and not body.endswith('continue;') else ''
+        out.append(f'{indent}case Op.{n}: {body}{tail}\n')
+    out.append(f'{indent}default: VmHelpers.BadOpcode(*ip); return;\n')
+    return ''.join(out)
 with open(os.path.join(root, 'Vm.g.cs'), 'w', newline='\n') as f:
     f.write(H + '''using Unity.IL2CPP.CompilerServices;
 
@@ -117,13 +133,33 @@ namespace SlimCs
             {
                 switch (*ip)
                 {
-''')
-    for n, c, body in ops:
-        f.write(f'                    case Op.{n}: {body}')
-        if not body.endswith('return;') and not body.endswith('continue;'):
-            pass
-        f.write(f' ip += {c + 1}; continue;\n' if not body.startswith('return') and not body.startswith('ip = ') and not body.endswith('continue;') else '\n')
-    f.write('''                    default: VmHelpers.BadOpcode(*ip); return;
+''' + cases('                    ', False) + '''                }
+            }
+        }
+
+        /// <summary>Same VM with try/catch around the dispatch loop: only programs that contain `try` use it.</summary>
+        [Il2CppSetOption(Option.NullChecks, false)]
+        [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
+        public static void ExecEh(int* code, byte* s, object?[] refs, object?[] pool, int entry, EhEntry[] eh)
+        {
+            int* ip = code + entry;
+            while (true)
+            {
+                try
+                {
+                    while (true)
+                    {
+                        switch (*ip)
+                        {
+''' + cases('                            ', True) + '''                        }
+                    }
+                }
+                catch (System.Exception ex)
+                {
+                    int h = VmHelpers.FindHandler(eh, entry, (int)(ip - code), ex);
+                    if (h < 0) throw;
+                    refs[eh[h].ExRef] = ex;
+                    ip = code + eh[h].Handler;
                 }
             }
         }
