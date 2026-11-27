@@ -344,3 +344,15 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   Android native 78.1 / WACS AOT 160 (2.0x) / SlimCs 858.
   Ahead-of-time wasm -> C# -> IL2CPP is 3-5x faster than SlimCs here. It is the option for shipped code without
   hot reload; SlimCs is the option when code has to be loaded at run time (the WACS interpreter is 16x slower).
+
+## Opcode profile (SLIMCS_PROF, 2026-11-28)
+
+`cd bench/SlimCs.Benchmarks; dotnet run -c Release -p:DefineConstants=SLIMCS_PROF -- prof` counts dynamic opcodes and prev>op pairs (`Prof.Hit` in Exec/ExecEh, generated only under the define).
+
+- Every workload runs at about 1.1 ns/op on CoreCLR (MiniRay 208M ops / 239 ms; NBody 112M ops / 121 ms). **Dispatch-bound: the only lever is the op count**, not the op bodies.
+- MiniRay: Mov12 12.5% + Mov4 12.3% (Vector3 / arg copies; Mov4>CallGo 4.1%), MulF32>AddF32 9.1% (multiply-add fusion candidate), CallGo+RetF 12.8%.
+- NBody: LdElem8>MulF64 17% (`a[i]*x` fusion), AddF64>StElem8 8%, StElem8>LdElem8 10.7%.
+- Fannkuch: LdElem4>StElem4 11.3% (`a[i]=a[j]` element copy), IncI32>AddI32Imm>JLtI32 6.6%.
+- BinTrees: ConstRef>RefEq>JmpIfNot 5.4% each (`x == null` should be one JRefNull/JRefNotNull), JmpIf>CallF 10.7%.
+- AStar: JNeI32Imm>Const4 4.5%, MulI32Imm>AddI32Imm 2.9% (`y*W+x` index).
+- IL2CPP C++ (Vm_Exec.cpp): the op bodies are lean (no checks). Mov12 reloads `ip[1]`/`ip[2]` for its second store, because MSVC cannot rule out the store aliasing the code → read operands into locals once in multi-store ops.

@@ -8,6 +8,9 @@ using SlimCs;
 [assembly: SlimCsExport(typeof(SlimCs.Workloads.TreeNode))]
 
 if (args.Length > 0 && args[0] == "quick") { Quick.Run(); return; }
+#if SLIMCS_PROF
+if (args.Length > 0 && args[0] == "prof") { ProfRun.Run(); return; }
+#endif
 BenchmarkSwitcher.FromAssembly(typeof(LoopBench).Assembly).Run(args);
 
 /// <summary>Seconds-long Stopwatch check for day-to-day work: `dotnet run -c Release -- quick`.</summary>
@@ -188,3 +191,35 @@ public class FloatBench
     [Benchmark] public double SlimCs() => _slim(N);
 
 }
+
+#if SLIMCS_PROF
+/// <summary>`dotnet run -c Release -p:DefineConstants=SLIMCS_PROF -- prof`: dynamic opcode mix per workload.</summary>
+static class ProfRun
+{
+    public static void Run()
+    {
+        var names = new string[1024];
+        foreach (var f in typeof(SlimScript).Assembly.GetType("SlimCs.Op")!.GetFields())
+            if (f.IsLiteral && f.FieldType == typeof(int) && (int)f.GetValue(null)! is >= 0 and < 1024) names[(int)f.GetValue(null)!] = f.Name;
+        SlimCs.Generated.SlimCsBindings.Register();
+        void One(string name, Action run)
+        {
+            run(); Prof.Reset(); run();
+            long tot = 0; foreach (var c in Prof.Ops) tot += c;
+            Console.WriteLine($"== {name}: {tot:N0} ops");
+            var idx = Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(i => Prof.Ops[i]).Take(14);
+            foreach (var i in idx) Console.WriteLine($"  {names[i],-14} {Prof.Ops[i] * 100.0 / tot,5:F1}%");
+            var pr = Enumerable.Range(0, 1024 * 1024).Where(i => Prof.Pairs[i] > 0).OrderByDescending(i => Prof.Pairs[i]).Take(8);
+            Console.Write("  pairs:");
+            foreach (var i in pr) Console.Write($" {names[i / 1024]}>{names[i % 1024]} {Prof.Pairs[i] * 100.0 / tot:F1}%;");
+            Console.WriteLine();
+        }
+        var ray = SlimScript.Compile<int, long>("step", SlimCs.Workloads.MiniRay.Script);
+        One("MiniRay", () => ray(10));
+        var fk = SlimScript.Compile<int, long>("n", SlimCs.Workloads.Fannkuch.Script); One("Fannkuch", () => fk(9));
+        var nb = SlimScript.Compile<int, double>("n", SlimCs.Workloads.NBody.Script); One("NBody", () => nb(20000));
+        var bt = SlimScript.Compile<int, long>("n", SlimCs.Workloads.BinaryTrees.Script); One("BinTrees", () => bt(12));
+        var asr = SlimScript.Compile<int, long>("n", SlimCs.Workloads.AStar.Script); One("AStar", () => asr(40));
+    }
+}
+#endif

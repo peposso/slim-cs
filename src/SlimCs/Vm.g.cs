@@ -15,6 +15,9 @@ namespace SlimCs
             {
                 while (true)
                 {
+#if SLIMCS_PROF
+                    Prof.Hit(*ip);
+#endif
                     switch (*ip)
                     {
                         case Op.Ret: return;
@@ -235,6 +238,9 @@ namespace SlimCs
                 {
                     while (true)
                     {
+#if SLIMCS_PROF
+                        Prof.Hit(*ip);
+#endif
                         switch (*ip)
                         {
                             case Op.Ret: return;

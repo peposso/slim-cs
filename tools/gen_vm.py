@@ -275,6 +275,9 @@ namespace SlimCs
             {
                 while (true)
                 {
+#if SLIMCS_PROF
+                    Prof.Hit(*ip);
+#endif
                     switch (*ip)
                     {
 ''' + cases('                        ', False) + '''                    }
@@ -296,6 +299,9 @@ namespace SlimCs
                 {
                     while (true)
                     {
+#if SLIMCS_PROF
+                        Prof.Hit(*ip);
+#endif
                         switch (*ip)
                         {
 ''' + cases('                            ', True) + '''                        }
