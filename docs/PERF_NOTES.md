@@ -207,3 +207,15 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
 - Final: the caller passes a precomputed bit (`ScriptProgram.Nul` / `Lam.Nul`: bit i = parameter i, bit 31 = result).
   Nothing T-dependent at run time except the intrinsic, which folds. Rule: no generic static fields or typeof(T) work in
   per-call generic code.
+
+## Android ARM64 (G127D, IL2CPP Release, clang) — first run (unity/run-android.ps1)
+
+- Everything runs and passes, including method-pointer calls with ABI-shape sharing (Ptr / Dlc / Ref / GenMethod).
+  This was the main unverified item.
+- VM-bound workloads are very stable across rounds (±0%). Workloads that call native code vary ±10-35% (Native baselines too).
+- Median of 3 rounds, ms (SlimCs / Native):
+  - Loop 10.48 / 0.42 (25x, Win 15x), Fib 10.03 / 0.68 (15x), Float 17.3 / 2.28 (7.6x), TryLoop 11.85 / 0.28 (42x).
+  - Call 33.0 / 2.28 (14.5x), Lambda 40.8 / 4.4 (9x), Linq 8.1 / 2.0 (4x), Vector3 2.0 / 0.16 (13x).
+  - Dlc (shared shape) 3.1 vs NoShare 60.
+- VM dispatch costs relatively more than on Win x64 / MSVC (Loop 25x vs 15x native). The try-wrapper layout trick
+  (MSVC) is unverified on clang. Next step: disassemble Vm_Exec from libil2cpp.so.

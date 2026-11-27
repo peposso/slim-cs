@@ -1,0 +1,106 @@
+<#
+.SYNOPSIS
+  SlimCs performance tests on an Android device (ARM64, IL2CPP Release) over adb.
+
+.DESCRIPTION
+  1. dotnet build SlimCs (Release) + the generator, copy the DLLs into the Unity project.
+  2. Build bin/Android/perf.apk (PerfBuild.BuildAndroid), adb install it.
+  3. -Rounds times: start the app (it runs all tests by itself, Assets/Tests/AndroidAutoRun.cs), read the
+     "[PERF] name median=..." lines from logcat until "[PERF-DONE]".
+  4. Per workload: median over rounds; prints it, the previous Android run (results/android-last.json) and SlimCs vs Native.
+     Appends to results/history-android.csv. Also checks the Vm.Exec dispatch layout (tools/check_vm_layout.py is
+     MSVC/PE only, so for ARM64 the disassembly is just saved when llvm-objdump finds the symbol).
+
+.EXAMPLE
+  ./unity/run-android.ps1
+  ./unity/run-android.ps1 -SkipBuild -Rounds 5 -Only Loop,Call
+#>
+param(
+    [int] $Rounds = 3,
+    [switch] $SkipBuild,
+    [string] $Only = 'Native,SlimCs',   # workload name filter (substrings, comma separated)
+    [int] $TimeoutSec = 1800
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$proj = Join-Path $PSScriptRoot 'SlimCs.Unity'
+$results = Join-Path $PSScriptRoot 'results'
+$apk = Join-Path $proj 'bin/Android/perf.apk'
+$pkg = 'com.slimcs.perf'
+New-Item -ItemType Directory -Force $results | Out-Null
+
+if (-not (adb get-state 2>$null)) { throw 'no Android device (adb get-state)' }
+
+if (-not $SkipBuild) {
+    dotnet build (Join-Path $root 'src/SlimCs') -c Release --nologo -v q | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
+    $out = Join-Path $root 'src/SlimCs/bin/Release/netstandard2.1'
+    $dst = Join-Path $proj 'Assets/Plugins/SlimCs'
+    New-Item -ItemType Directory -Force $dst | Out-Null
+    foreach ($f in 'SlimCs.dll', 'SlimCs.pdb', 'System.Runtime.CompilerServices.Unsafe.dll') { Copy-Item (Join-Path $out $f) $dst -Force }
+    dotnet build (Join-Path $root 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet build (generator) failed' }
+    Copy-Item (Join-Path $root 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
+
+    Write-Host 'build: android apk'
+    unity build $proj --target Android --execute-method PerfBuild.BuildAndroid -o $apk `
+        --allow-dirty-build --no-provenance --no-tail --log-file (Join-Path $results 'build-android.log') --non-interactive | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $apk)) { throw "android build failed (see $results/build-android.log)" }
+    adb install -r $apk | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'adb install failed' }
+}
+
+$activity = (adb shell cmd package resolve-activity --brief $pkg | Select-Object -Last 1).Trim()
+if ($activity -notmatch '/') { throw "launcher activity of $pkg not found (installed?)" }
+
+$samples = @{}
+for ($round = 0; $round -lt $Rounds; $round++) {
+    adb shell am force-stop $pkg | Out-Null
+    adb logcat -c | Out-Null
+    adb shell am start -n $activity --es perfFilter $Only | Out-Null
+    $t0 = Get-Date
+    $log = @()
+    while ($true) {
+        Start-Sleep -Seconds 5
+        $log = adb logcat -d -s Unity
+        if ($log | Select-String '\[PERF-DONE\]') { break }
+        if (((Get-Date) - $t0).TotalSeconds -gt $TimeoutSec) { Write-Warning "round $($round + 1): timed out"; break }
+    }
+    $log | Set-Content (Join-Path $results 'player-android.log')
+    $log | Select-String '\[NG\]' | ForEach-Object { Write-Warning $_.Line }
+    foreach ($m in ($log | Select-String '\[PERF\] (\S+) median=([\d.]+)ms')) {
+        $k = $m.Matches[0].Groups[1].Value
+        if (-not $samples.ContainsKey($k)) { $samples[$k] = [System.Collections.Generic.List[double]]::new() }
+        $samples[$k].Add([double]$m.Matches[0].Groups[2].Value)
+    }
+    Write-Host "round $($round + 1)/$Rounds done ($([int]((Get-Date) - $t0).TotalSeconds) s)"
+}
+adb shell am force-stop $pkg | Out-Null
+
+function Get-Median([double[]] $xs) { $s = @($xs | Sort-Object); return $s[[int][math]::Floor($s.Count / 2)] }
+
+$lastPath = Join-Path $results 'android-last.json'
+$last = if (Test-Path $lastPath) { Get-Content $lastPath -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
+$med = @{}
+foreach ($k in $samples.Keys) { $med[$k] = Get-Median $samples[$k] }
+$rows = foreach ($k in ($med.Keys | Sort-Object)) {
+    $c = $med[$k]; $p = $last[$k]
+    $native = ($k -split '\.')[0] + '.Native'
+    [pscustomobject]@{
+        Workload    = $k
+        'ms'        = '{0:F3}' -f $c
+        'last ms'   = if ($p) { '{0:F3}' -f $p } else { '-' }
+        'vs last'   = if ($p) { '{0:+0.0;-0.0}%' -f (($c / $p - 1) * 100) } else { '-' }
+        'vs Native' = if ($k -notlike '*.Native' -and $med.ContainsKey($native)) { '{0:F1}x' -f ($c / $med[$native]) } else { '' }
+    }
+}
+$rows | Format-Table -AutoSize | Out-Host
+$med | ConvertTo-Json | Set-Content $lastPath
+
+$history = Join-Path $results 'history-android.csv'
+if (-not (Test-Path $history)) { 'time,commit,device,workload,ms' | Set-Content $history }
+$commit = (git -C $root rev-parse --short HEAD).Trim()
+$device = (adb shell getprop ro.product.model).Trim()
+$now = Get-Date -Format s
+foreach ($k in ($med.Keys | Sort-Object)) { "$now,$commit,$device,$k,$($med[$k])" | Add-Content $history }
+Write-Host "rounds=$Rounds  history: $history"

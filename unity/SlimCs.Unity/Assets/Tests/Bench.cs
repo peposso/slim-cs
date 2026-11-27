@@ -19,6 +19,17 @@ namespace SlimCs.PerfTests
 
         static string[] ParseFilter()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Android: `adb shell am start ... --es perfFilter A,B` (see unity/run-android.ps1). The other engines have
+            // no Android native plugins here, so the default is SlimCs and the native baselines only.
+            using (var player = new UnityEngine.AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<UnityEngine.AndroidJavaObject>("currentActivity"))
+            using (var intent = activity.Call<UnityEngine.AndroidJavaObject>("getIntent"))
+            {
+                var f = intent.Call<string>("getStringExtra", "perfFilter");
+                return (string.IsNullOrEmpty(f) ? "Native,SlimCs" : f).Split(',');
+            }
+#endif
             var args = Environment.GetCommandLineArgs();
             for (int i = 0; i < args.Length - 1; i++)
                 if (args[i] == "-perfFilter") return args[i + 1].Split(',');

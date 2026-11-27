@@ -68,6 +68,52 @@ public static class PerfBuild
         }
     }
 
+    /// <summary>
+    /// Android (ARM64, IL2CPP Release) RuntimeUnitTestToolkit player as an .apk: -buildOutput path.apk.
+    /// The runner starts itself there (Assets/Tests/AndroidAutoRun.cs). Run with unity/run-android.ps1.
+    /// </summary>
+    [MenuItem("SlimCs/Build Perf Player (Android)")]
+    public static void BuildAndroid()
+    {
+        var t = NamedBuildTarget.Android;
+        PlayerSettings.SetScriptingBackend(t, ScriptingImplementation.IL2CPP);
+        PlayerSettings.SetIl2CppCompilerConfiguration(t, Il2CppCompilerConfiguration.Release);
+        PlayerSettings.SetIl2CppCodeGeneration(t, Il2CppCodeGeneration.OptimizeSpeed);
+        PlayerSettings.SetManagedStrippingLevel(t, ManagedStrippingLevel.Minimal);
+        PlayerSettings.SetApiCompatibilityLevel(t, ApiCompatibilityLevel.NET_Standard);
+        PlayerSettings.SetApplicationIdentifier(t, "com.slimcs.perf");
+        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+        PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
+        EditorUserBuildSettings.buildAppBundle = false;
+        EditorUserBuildSettings.development = false;
+        AssetDatabase.SaveAssets();
+        var output = Arg("-buildOutput") ?? "bin/Android/perf.apk";
+
+        const string scenePath = "Assets/TempPerfRunner.unity";
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        Type.GetType("UnitTestBuilder, RuntimeUnitTestToolkit", throwOnError: true)
+            .GetMethod("BuildUnitTestRunnerScene").Invoke(null, null);
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene, scenePath, false);
+        try
+        {
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { scenePath },
+                locationPathName = output,
+                target = BuildTarget.Android,
+                targetGroup = BuildTargetGroup.Android,
+                options = BuildOptions.IncludeTestAssemblies,
+            });
+            if (report.summary.result != BuildResult.Succeeded)
+                throw new Exception("android build failed: " + report.summary.result);
+        }
+        finally
+        {
+            AssetDatabase.DeleteAsset(scenePath);
+        }
+    }
+
     static bool HasArg(string name) => Array.Exists(Environment.GetCommandLineArgs(), a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
 
     static string Arg(string name)
