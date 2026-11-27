@@ -117,10 +117,10 @@ namespace SlimCs
     public sealed unsafe class ScriptProgram
     {
         readonly int[] _code;
-        readonly int* _codePtr; // unmanaged copy of _code (no pinning per call)
-        readonly object?[] _pool;
+        internal readonly int* _codePtr; // unmanaged copy of _code (no pinning per call)
+        internal readonly object?[] _pool;
         readonly int _valCount, _refCount, _lambdas;
-        readonly int[] _params;
+        internal readonly int[] _params;
         readonly long[] _constInit;
         Frame? _frame;
         bool _busy;
@@ -165,7 +165,7 @@ namespace SlimCs
         // One frame per program. Re-entrant calls (script -> C# -> same delegate) get a fresh frame.
         // Not safe for concurrent calls from multiple threads (speed over safety; compile one delegate per thread).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        Frame Rent()
+        internal Frame Rent()
         {
             if (_busy || _frame == null) return RentSlow(); // FreshFrames: _frame stays null, so every run comes here
             _busy = true;
@@ -181,7 +181,7 @@ namespace SlimCs
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void Return(Frame f)
+        internal void Return(Frame f)
         {
             if (f == _frame) _busy = false;
         }
@@ -241,7 +241,7 @@ namespace SlimCs
 
         /// <summary>Values to copy in before a run (SetGlobal) and the loop step limit.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        void Prepare(Frame f)
+        internal void Prepare(Frame f)
         {
             if (Globals != null) LoadGlobals(f);
             if (MaxSteps > 0) *(int*)(f.S - 16) = MaxSteps;
@@ -249,7 +249,7 @@ namespace SlimCs
 
         /// <summary>An exception left the VM: resets the frame, and returns the exception to throw (null: rethrow e as it is).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        Exception? Failed(Frame f, Exception e)
+        internal Exception? Failed(Frame f, Exception e)
         {
             int at = *(int*)(f.S - 24);
             *(int*)(f.S - 24) = -1;
@@ -312,60 +312,10 @@ namespace SlimCs
 
         // ---- delegate targets (instantiated per call-site type arguments; AOT safe) ----
 
-        internal TR Invoke<TR>()
-        {
-            var f = Rent();
-            Exec(f);
-            var r = Get<TR>(f);
-            Return(f);
-            return r;
-        }
 
-        internal TR Invoke<T1, TR>(T1 a1)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Exec(f);
-            var r = Get<TR>(f);
-            Return(f);
-            return r;
-        }
 
-        internal TR Invoke<T1, T2, TR>(T1 a1, T2 a2)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Set(f, _params[1], a2, 1);
-            Exec(f);
-            var r = Get<TR>(f);
-            Return(f);
-            return r;
-        }
 
-        internal TR Invoke<T1, T2, T3, TR>(T1 a1, T2 a2, T3 a3)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Set(f, _params[1], a2, 1);
-            Set(f, _params[2], a3, 2);
-            Exec(f);
-            var r = Get<TR>(f);
-            Return(f);
-            return r;
-        }
 
-        internal TR Invoke<T1, T2, T3, T4, TR>(T1 a1, T2 a2, T3 a3, T4 a4)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Set(f, _params[1], a2, 1);
-            Set(f, _params[2], a3, 2);
-            Set(f, _params[3], a4, 3);
-            Exec(f);
-            var r = Get<TR>(f);
-            Return(f);
-            return r;
-        }
 
         internal void Action()
         {
@@ -374,43 +324,9 @@ namespace SlimCs
             Return(f);
         }
 
-        internal void Action<T1>(T1 a1)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Exec(f);
-            Return(f);
-        }
 
-        internal void Action<T1, T2>(T1 a1, T2 a2)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Set(f, _params[1], a2, 1);
-            Exec(f);
-            Return(f);
-        }
 
-        internal void Action<T1, T2, T3>(T1 a1, T2 a2, T3 a3)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Set(f, _params[1], a2, 1);
-            Set(f, _params[2], a3, 2);
-            Exec(f);
-            Return(f);
-        }
 
-        internal void Action<T1, T2, T3, T4>(T1 a1, T2 a2, T3 a3, T4 a4)
-        {
-            var f = Rent();
-            Set(f, _params[0], a1, 0);
-            Set(f, _params[1], a2, 1);
-            Set(f, _params[2], a3, 2);
-            Set(f, _params[3], a4, 3);
-            Exec(f);
-            Return(f);
-        }
 
         /// <summary>Human-readable bytecode listing (for debugging).</summary>
         public string Disassemble()

@@ -252,3 +252,13 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   Compare VM-only changes over several builds there.
 - How to look at a hot function: `python tools/check_vm_layout.py <player> out.asm <symbol prefix>`
   (the regex now also takes `_gshared` names).
+
+## Call path flattened: Fn / Ac Invoke holds the whole call
+
+- Before: delegate -> Fn.Invoke -> ScriptProgram.Invoke<T1,TR> -> Exec (try: not inlined) -> Vm.Exec, plus Set<T> / Get<T>
+  (generic methods: rgctx init each; MSVC left Get out of line).
+- Now Fn<..>.Invoke (a non-generic method of a generic class) does Rent, writes the arguments, sets up the try and runs
+  Vm.Exec, then reads the result and calls Return. Parameter slots are cached in fields; there are no generic helper methods.
+- IL2CPP Win: Call 9.5 -> 7.1ms (-25%, pre-merge 6.7). Android: 27.4 -> 21.6ms (-21%).
+- Rule: in per-call host-facing code, avoid generic *methods* (rgctx) and extra call levels. Put the code in methods of
+  the generic class itself.

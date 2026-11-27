@@ -136,13 +136,201 @@ namespace SlimCs
 
     // Delegates bound to non-generic instance methods of generic classes: CoreCLR calls delegates to
     // generic methods through an instantiating stub (slow); IL2CPP also skips the per-call rgctx init.
-    internal sealed class Fn<TR> { readonly ScriptProgram _p; public Fn(ScriptProgram p) => _p = p; public TR Invoke() => _p.Invoke<TR>(); }
-    internal sealed class Fn<T1, TR> { readonly ScriptProgram _p; public Fn(ScriptProgram p) => _p = p; public TR Invoke(T1 a1) => _p.Invoke<T1, TR>(a1); }
-    internal sealed class Ac<T1> { readonly ScriptProgram _p; public Ac(ScriptProgram p) => _p = p; public void Invoke(T1 a1) => _p.Action<T1>(a1); }
-    internal sealed class Fn<T1, T2, TR> { readonly ScriptProgram _p; public Fn(ScriptProgram p) => _p = p; public TR Invoke(T1 a1, T2 a2) => _p.Invoke<T1, T2, TR>(a1, a2); }
-    internal sealed class Ac<T1, T2> { readonly ScriptProgram _p; public Ac(ScriptProgram p) => _p = p; public void Invoke(T1 a1, T2 a2) => _p.Action<T1, T2>(a1, a2); }
-    internal sealed class Fn<T1, T2, T3, TR> { readonly ScriptProgram _p; public Fn(ScriptProgram p) => _p = p; public TR Invoke(T1 a1, T2 a2, T3 a3) => _p.Invoke<T1, T2, T3, TR>(a1, a2, a3); }
-    internal sealed class Ac<T1, T2, T3> { readonly ScriptProgram _p; public Ac(ScriptProgram p) => _p = p; public void Invoke(T1 a1, T2 a2, T3 a3) => _p.Action<T1, T2, T3>(a1, a2, a3); }
-    internal sealed class Fn<T1, T2, T3, T4, TR> { readonly ScriptProgram _p; public Fn(ScriptProgram p) => _p = p; public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4) => _p.Invoke<T1, T2, T3, T4, TR>(a1, a2, a3, a4); }
-    internal sealed class Ac<T1, T2, T3, T4> { readonly ScriptProgram _p; public Ac(ScriptProgram p) => _p = p; public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4) => _p.Action<T1, T2, T3, T4>(a1, a2, a3, a4); }
+    // Delegate targets of SlimScript.Compile / CompileAction. Each Invoke is the whole call: rent the frame, write the arguments,
+    // run the VM, read the result. No generic-method helpers (each costs IL2CPP an rgctx init check and MSVC may not
+    // inline them) and no extra call levels: host -> Invoke -> Vm.Exec. Parameter slots are copied into fields.
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Fn<TR>
+    {
+        readonly ScriptProgram _p;
+        public Fn(ScriptProgram p) { _p = p; }
+        public TR Invoke()
+        {
+            var p = _p;
+            var f = p.Rent();
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            TR r = RuntimeHelpers.IsReferenceOrContainsReferences<TR>() || p.Nul < 0 ? (TR)f.Refs[0]! : Unsafe.Read<TR>(f.S);
+            p.Return(f);
+            return r;
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Fn<T1, TR>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        public Fn(ScriptProgram p) { _p = p; _s1 = p._params[0]; }
+        public TR Invoke(T1 a1)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            TR r = RuntimeHelpers.IsReferenceOrContainsReferences<TR>() || p.Nul < 0 ? (TR)f.Refs[0]! : Unsafe.Read<TR>(f.S);
+            p.Return(f);
+            return r;
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Fn<T1, T2, TR>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        readonly int _s2;
+        public Fn(ScriptProgram p) { _p = p; _s1 = p._params[0]; _s2 = p._params[1]; }
+        public TR Invoke(T1 a1, T2 a2)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            { int sl = _s2; if (RuntimeHelpers.IsReferenceOrContainsReferences<T2>() || (p.Nul >> 1 & 1) != 0) f.Refs[sl] = a2; else { if (Unsafe.SizeOf<T2>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a2); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            TR r = RuntimeHelpers.IsReferenceOrContainsReferences<TR>() || p.Nul < 0 ? (TR)f.Refs[0]! : Unsafe.Read<TR>(f.S);
+            p.Return(f);
+            return r;
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Fn<T1, T2, T3, TR>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        readonly int _s2;
+        readonly int _s3;
+        public Fn(ScriptProgram p) { _p = p; _s1 = p._params[0]; _s2 = p._params[1]; _s3 = p._params[2]; }
+        public TR Invoke(T1 a1, T2 a2, T3 a3)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            { int sl = _s2; if (RuntimeHelpers.IsReferenceOrContainsReferences<T2>() || (p.Nul >> 1 & 1) != 0) f.Refs[sl] = a2; else { if (Unsafe.SizeOf<T2>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a2); } }
+            { int sl = _s3; if (RuntimeHelpers.IsReferenceOrContainsReferences<T3>() || (p.Nul >> 2 & 1) != 0) f.Refs[sl] = a3; else { if (Unsafe.SizeOf<T3>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a3); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            TR r = RuntimeHelpers.IsReferenceOrContainsReferences<TR>() || p.Nul < 0 ? (TR)f.Refs[0]! : Unsafe.Read<TR>(f.S);
+            p.Return(f);
+            return r;
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Fn<T1, T2, T3, T4, TR>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        readonly int _s2;
+        readonly int _s3;
+        readonly int _s4;
+        public Fn(ScriptProgram p) { _p = p; _s1 = p._params[0]; _s2 = p._params[1]; _s3 = p._params[2]; _s4 = p._params[3]; }
+        public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            { int sl = _s2; if (RuntimeHelpers.IsReferenceOrContainsReferences<T2>() || (p.Nul >> 1 & 1) != 0) f.Refs[sl] = a2; else { if (Unsafe.SizeOf<T2>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a2); } }
+            { int sl = _s3; if (RuntimeHelpers.IsReferenceOrContainsReferences<T3>() || (p.Nul >> 2 & 1) != 0) f.Refs[sl] = a3; else { if (Unsafe.SizeOf<T3>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a3); } }
+            { int sl = _s4; if (RuntimeHelpers.IsReferenceOrContainsReferences<T4>() || (p.Nul >> 3 & 1) != 0) f.Refs[sl] = a4; else { if (Unsafe.SizeOf<T4>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a4); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            TR r = RuntimeHelpers.IsReferenceOrContainsReferences<TR>() || p.Nul < 0 ? (TR)f.Refs[0]! : Unsafe.Read<TR>(f.S);
+            p.Return(f);
+            return r;
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Ac<T1>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        public Ac(ScriptProgram p) { _p = p; _s1 = p._params[0]; }
+        public void Invoke(T1 a1)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            p.Return(f);
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Ac<T1, T2>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        readonly int _s2;
+        public Ac(ScriptProgram p) { _p = p; _s1 = p._params[0]; _s2 = p._params[1]; }
+        public void Invoke(T1 a1, T2 a2)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            { int sl = _s2; if (RuntimeHelpers.IsReferenceOrContainsReferences<T2>() || (p.Nul >> 1 & 1) != 0) f.Refs[sl] = a2; else { if (Unsafe.SizeOf<T2>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a2); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            p.Return(f);
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Ac<T1, T2, T3>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        readonly int _s2;
+        readonly int _s3;
+        public Ac(ScriptProgram p) { _p = p; _s1 = p._params[0]; _s2 = p._params[1]; _s3 = p._params[2]; }
+        public void Invoke(T1 a1, T2 a2, T3 a3)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            { int sl = _s2; if (RuntimeHelpers.IsReferenceOrContainsReferences<T2>() || (p.Nul >> 1 & 1) != 0) f.Refs[sl] = a2; else { if (Unsafe.SizeOf<T2>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a2); } }
+            { int sl = _s3; if (RuntimeHelpers.IsReferenceOrContainsReferences<T3>() || (p.Nul >> 2 & 1) != 0) f.Refs[sl] = a3; else { if (Unsafe.SizeOf<T3>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a3); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            p.Return(f);
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
+    internal sealed unsafe class Ac<T1, T2, T3, T4>
+    {
+        readonly ScriptProgram _p;
+        readonly int _s1;
+        readonly int _s2;
+        readonly int _s3;
+        readonly int _s4;
+        public Ac(ScriptProgram p) { _p = p; _s1 = p._params[0]; _s2 = p._params[1]; _s3 = p._params[2]; _s4 = p._params[3]; }
+        public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
+        {
+            var p = _p;
+            var f = p.Rent();
+            { int sl = _s1; if (RuntimeHelpers.IsReferenceOrContainsReferences<T1>() || (p.Nul >> 0 & 1) != 0) f.Refs[sl] = a1; else { if (Unsafe.SizeOf<T1>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a1); } }
+            { int sl = _s2; if (RuntimeHelpers.IsReferenceOrContainsReferences<T2>() || (p.Nul >> 1 & 1) != 0) f.Refs[sl] = a2; else { if (Unsafe.SizeOf<T2>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a2); } }
+            { int sl = _s3; if (RuntimeHelpers.IsReferenceOrContainsReferences<T3>() || (p.Nul >> 2 & 1) != 0) f.Refs[sl] = a3; else { if (Unsafe.SizeOf<T3>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a3); } }
+            { int sl = _s4; if (RuntimeHelpers.IsReferenceOrContainsReferences<T4>() || (p.Nul >> 3 & 1) != 0) f.Refs[sl] = a4; else { if (Unsafe.SizeOf<T4>() < sizeof(int)) *(long*)(f.S + sl) = 0; Unsafe.Write(f.S + sl, a4); } }
+            if (p.Prep) p.Prepare(f);
+            try { if (p.Eh == null) Vm.Exec(p._codePtr, f.S, f.Refs, p._pool); else Vm.ExecEh(p._codePtr, f.S, f.Refs, p._pool, 0, p.Eh); }
+            catch (Exception e) { var x = p.Failed(f, e); if (x == null) throw; throw x; }
+            p.Return(f);
+        }
+    }
 }
