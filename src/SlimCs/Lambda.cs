@@ -24,6 +24,7 @@ namespace SlimCs
         // BusySlot is an int in the region itself: 1 while the lambda runs (saved and restored with the region, so it stays
         // 1 for the outer call when a nested one returns).
         public int BusySlot;
+        public byte HostTier; public int HostEntry; // light path from C# (Compiler.HostCopy)
         public const int NestedMaxDepth = 64;
         public int MaxSteps; // SlimScript.MaxSteps of the script (0: no limit)
         public int MaxDepth = 100000; // how deep the script's lambdas may recurse (SlimScript.MaxDepth)
@@ -69,7 +70,7 @@ namespace SlimCs
             }
             var lam = (Lam)Activator.CreateInstance(_closed)!;
             lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot; lam.Eh = Eh; lam.Nul = Compiler.NullableMask(ParamTypes, ReturnType);
-            lam.Info = this;
+            lam.Info = this; lam.HostTier = HostTier; lam.HostEntry = HostEntry;
             return Delegate.CreateDelegate(DelegateType, lam, _invoke!);
         }
 
@@ -114,6 +115,18 @@ namespace SlimCs
             [MethodImpl(MethodImplOptions.AggressiveInlining)] set => *(int*)(S + Info.BusySlot) = value ? 1 : 0;
         }
 
+        // light path from C# (Compiler.HostCopy): 1 pure body, 2 body that calls host code; 0 none
+        public byte HostTier; public int HostEntry;
+
+        /// <summary>Tier 2: marks the lambda as running (a call back from the host code then takes the general path) and runs the copy.</summary>
+        protected void RunLeaf()
+        {
+            Busy = true;
+            try { Vm.Exec(Code, S, Refs, Pool, HostEntry); }
+            catch { Busy = false; throw; }
+            Busy = false;
+        }
+
         internal LamSaved Save() => Info.Save(S, Refs, true);
         internal void Restore(LamSaved sv) => Info.Restore(sv, S, Refs);
 
@@ -125,115 +138,126 @@ namespace SlimCs
         }
     }
 
-    internal sealed class LamA0 : Lam
+    internal sealed unsafe class LamA0 : Lam
     {
         public void Invoke()
         {
+            if (HostTier == 1) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             if (sv == null) { Run(); Busy = false; return; }
             try { Run(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamA1<T1> : Lam
+    internal sealed unsafe class LamA1<T1> : Lam
     {
         public void Invoke(T1 a1)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0);
-            if (sv == null) { Run(); Busy = false; return; }
+            W(P[0], a1, 0); if (sv == null) { Run(); Busy = false; return; }
             try { Run(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamA2<T1, T2> : Lam
+    internal sealed unsafe class LamA2<T1, T2> : Lam
     {
         public void Invoke(T1 a1, T2 a2)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0); W(P[1], a2, 1);
-            if (sv == null) { Run(); Busy = false; return; }
+            W(P[0], a1, 0); W(P[1], a2, 1); if (sv == null) { Run(); Busy = false; return; }
             try { Run(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamA3<T1, T2, T3> : Lam
+    internal sealed unsafe class LamA3<T1, T2, T3> : Lam
     {
         public void Invoke(T1 a1, T2 a2, T3 a3)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2);
-            if (sv == null) { Run(); Busy = false; return; }
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); if (sv == null) { Run(); Busy = false; return; }
             try { Run(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamA4<T1, T2, T3, T4> : Lam
+    internal sealed unsafe class LamA4<T1, T2, T3, T4> : Lam
     {
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3);
-            if (sv == null) { Run(); Busy = false; return; }
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); if (sv == null) { Run(); Busy = false; return; }
             try { Run(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamF0<TR> : Lam
+    internal sealed unsafe class LamF0<TR> : Lam
     {
         public TR Invoke()
         {
+            if (HostTier == 1) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamF1<T1, TR> : Lam
+    internal sealed unsafe class LamF1<T1, TR> : Lam
     {
         public TR Invoke(T1 a1)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0);
-            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            W(P[0], a1, 0); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamF2<T1, T2, TR> : Lam
+    internal sealed unsafe class LamF2<T1, T2, TR> : Lam
     {
         public TR Invoke(T1 a1, T2 a2)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0); W(P[1], a2, 1);
-            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            W(P[0], a1, 0); W(P[1], a2, 1); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamF3<T1, T2, T3, TR> : Lam
+    internal sealed unsafe class LamF3<T1, T2, T3, TR> : Lam
     {
         public TR Invoke(T1 a1, T2 a2, T3 a3)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2);
-            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
-    internal sealed class LamF4<T1, T2, T3, T4, TR> : Lam
+    internal sealed unsafe class LamF4<T1, T2, T3, T4, TR> : Lam
     {
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
         {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
-            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3);
-            if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
-
     internal static class LamShapes
     {
         public static readonly Type[] A = { typeof(LamA0), typeof(LamA1<>), typeof(LamA2<,>), typeof(LamA3<,,>), typeof(LamA4<,,,>) };

@@ -219,3 +219,18 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   - Dlc (shared shape) 3.1 vs NoShare 60.
 - VM dispatch costs relatively more than on Win x64 / MSVC (Loop 25x vs 15x native). The try-wrapper layout trick
   (MSVC) is unverified on clang. Next step: disassemble Vm_Exec from libil2cpp.so.
+
+## Light host -> lambda path (Compiler.HostCopy, Op.Tier in tools/gen_vm.py)
+
+- When a lambda body has only allow-listed instructions (Op.Tier != 0), no try (no EhEntry owned by it) and only
+  internal jumps, the compiler emits a second copy that ends with Ret. Lam.Invoke runs that copy with a plain Vm.Exec.
+  - tier 1 (pure): nothing in the body can run user code, so there is no Busy check, no Save, no push, no try.
+  - tier 2 (calls host code: properties, indexers, operators, ToString, ...): Busy check + set and a catch that clears it.
+    A call back into the lambda while it runs takes the general path.
+- Allow-list, not deny-list: property / indexer / operator / conversion / ToString / static ctor all reach user code
+  through ordinary-looking instructions. A new instruction is tier 0 until marked.
+- Pitfall: a try made only of `catch` emits no EH instruction (just EhEntry rows and jumps), so it has to be checked separately.
+- IL2CPP Win x64 (5 rounds): Lambda 14.1 -> 6.4ms (-54%), Linq 2.75 -> 1.71 (-38%), Enum 2.89 -> 2.16 (-25%).
+  Generic is unchanged (in-VM CallL path, not host).
+- Android ARM64 (3 rounds): Lambda 40.7 -> 22.5 (-45%), Linq 8.1 -> 5.4 (-33%), Enum 10.9 -> 9.0 (-17%).
+  Float -16% and Fib -9% too, without any change to Vm.Exec: code placement in libil2cpp.so.

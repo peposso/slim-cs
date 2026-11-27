@@ -195,6 +195,7 @@ namespace SlimCs
             PopScope(mark);
             Mark(_end);
             Emit(Op.RetF);
+            if (!infer) HostCopy(entry, info);
 
             // ---- leave ----
             _lamSizes[index] = (_outerMaxVal - baseVal, _outerMaxRef - baseRef);
@@ -212,6 +213,57 @@ namespace SlimCs
             info.ReturnType = ret;
             info.ValBase = baseVal; info.ValSize = _lamSizes[index].Val; info.RefBase = baseRef; info.RefSize = _lamSizes[index].Ref;
             return cache;
+        }
+
+        /// <summary>
+        /// Light path for calls from C# (Lam.Invoke). The body [entry, RetF] was just emitted. When every instruction in it is on
+        /// the allow-list of tools/gen_vm.py (Op.Tier) and every jump stays inside it, emit a second copy that ends with Ret:
+        /// the host runs it with a plain Vm.Exec, with no call-stack push, no try, no frame-region save.
+        ///   tier 1 (pure): nothing in the body can run user code, so the lambda cannot be entered again while it runs.
+        ///   tier 2: it calls host code (properties, indexers, operators, ToString, ...), which may call the lambda again:
+        ///           Invoke still checks and sets Busy, and takes the general path when the lambda is already running.
+        /// Lambdas with script-level calls, try, loop step limits or nested lambdas keep the general path only.
+        /// </summary>
+        void HostCopy(int entry, LambdaInfo info)
+        {
+            int end = _code.Count - 1; // the RetF
+            foreach (var e in _eh) if (e.Owner == entry) return; // a try in the body: its handlers need ExecEh (no instruction shows it)
+            byte tier = 1;
+            for (int ip = entry; ip < end;)
+            {
+                int op = _code[ip], len, t;
+                if (op == Op.Ext) { int sub = _code[ip + 1]; t = Op.ExtTier[sub]; len = 2 + Op.ExtArity[sub]; }
+                else
+                {
+                    t = Op.Tier[op];
+                    len = op == Op.CallW ? 4 + _code[ip + 3] : op == Op.CallD || op == Op.CallR ? 3 + _code[ip + 2] : 1 + Op.Arity[op];
+                    int j = Op.JumpAt[op];
+                    if (j != 0 && (_code[ip + j] < entry || _code[ip + j] > end)) return;
+                }
+                if (t == 0) return;
+                if (t == 2) tier = 2;
+                ip += len;
+            }
+
+            int start = _code.Count, delta = start - entry;
+            for (int ip = entry; ip < end;)
+            {
+                int op = _code[ip];
+                int len = op == Op.Ext ? 2 + Op.ExtArity[_code[ip + 1]]
+                    : op == Op.CallW ? 4 + _code[ip + 3] : op == Op.CallD || op == Op.CallR ? 3 + _code[ip + 2] : 1 + Op.Arity[op];
+                int at = _code.Count;
+                for (int k = 0; k < len; k++) _code.Add(_code[ip + k]);
+                if (op != Op.Ext && Op.JumpAt[op] != 0) _code[at + Op.JumpAt[op]] += delta;
+                ip += len;
+            }
+            _code.Add(Op.Ret); // in place of RetF: leaves the VM loop the host started
+            // error positions: the copy reports where the original does (pairs (end offset, position), in code order)
+            int n = _posMap.Count;
+            for (int i = 0; i < n; i += 2)
+                if (_posMap[i] > entry && _posMap[i] <= end + 1) { _posMap.Add(_posMap[i] + delta); _posMap.Add(_posMap[i + 1]); }
+            _barrier = _code.Count; _lastInc = _lastMov = -1;
+            info.HostEntry = start;
+            info.HostTier = tier;
         }
 
         static readonly Type[] FuncTypes = { typeof(Func<>), typeof(Func<,>), typeof(Func<,,>), typeof(Func<,,,>), typeof(Func<,,,,>) };
