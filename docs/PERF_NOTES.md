@@ -331,3 +331,16 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   (net9.0 only), and the Unity linker fails to resolve System.Reflection.Metadata, System.Runtime.Intrinsics,
   System.Text.Json and Wacs.ComponentModel(.Parser). On IL2CPP the only WACS option is the interpreter
   (switch+super: 4.0s Win / 13.4s Android vs SlimCs 0.25s / 0.85s).
+
+## WACS transpiler output on Unity IL2CPP (netstandard2.1 runtime + rewritten assembly)
+
+- The transpiled assembly calls only 6 types of Wacs.Transpiler.Lib: ThinContext, ModuleInit, TypedDelegateInvoker,
+  and Memory / Bulk / NanHelpers. Extracted into tools/wasm/WacsTranspilerRuntime (netstandard2.1, same assembly name
+  and version), they compile with no changes.
+- The transpiled assembly itself targets System.Runtime 9 and calls .NET 7+ APIs: RuntimeHelpers.CreateSpan (data
+  segments), TryEnsureSufficientExecutionStack and Math.CopySign. tools/wasm/WacsNetStandard (Mono.Cecil) retargets it
+  to netstandard 2.1 and redirects those calls to NetStandardCompat. CreateSpan becomes InitializeArray into a cached array.
+- miniray, every 10th pixel, ms: IL2CPP Win native 32.7 / WACS AOT 75-80 (2.2-2.4x) / SlimCs 246.
+  Android native 78.1 / WACS AOT 160 (2.0x) / SlimCs 858.
+  Ahead-of-time wasm -> C# -> IL2CPP is 3-5x faster than SlimCs here. It is the option for shipped code without
+  hot reload; SlimCs is the option when code has to be loaded at run time (the WACS interpreter is 16x slower).

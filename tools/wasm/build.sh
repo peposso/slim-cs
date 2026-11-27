@@ -10,3 +10,9 @@ clang --sysroot=$SDK/wasi-sysroot-34.0 --target=wasm32-wasip1 -O3 -ffast-math -n
 # Wacs.Transpiler.Lib targets net9.0 and needs System.Runtime.Intrinsics / System.Text.Json, so Unity cannot load it).
 #   dotnet tool install WACS.Cli --tool-path <dir>    (1.10.1)
 #   wacs build miniray_step.wasm -o MiniRayLinked.dll --namespace MiniRayAot --module MiniRayLinked --assembly-name MiniRayLinked --emission aot-linked
+
+# netstandard/MiniRayLinked.dll: the transpiled assembly rewritten for netstandard2.1 / Unity IL2CPP
+# (System.Runtime 9 -> netstandard 2.1; .NET 7+ API calls -> NetStandardCompat in WacsTranspilerRuntime):
+#   dotnet build WacsTranspilerRuntime -c Release
+#   dotnet run --project WacsNetStandard -c Release -- MiniRayLinked.dll netstandard/MiniRayLinked.dll \
+#     WacsTranspilerRuntime/bin/Release/netstandard2.1/Wacs.Transpiler.Lib.dll

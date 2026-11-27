@@ -301,6 +301,14 @@ namespace SlimCs.PerfTests
             // the same miniray as WebAssembly (MiniRayWasm.cs) in WACS, a pure C# wasm interpreter: default and fastest mode
             ["MiniRay.WACS"] = () => Wacs(SlimCs.Workloads.MiniRayWasm.Mode.Plain),
             ["MiniRay.WACSSwitch"] = () => Wacs(SlimCs.Workloads.MiniRayWasm.Mode.SwitchSuper),
+            // WACS transpiler (tools/wasm: wacs build --emission aot-linked): the wasm as a .NET assembly, compiled by IL2CPP.
+            // Its runtime is tools/wasm/WacsTranspilerRuntime (the part of Wacs.Transpiler.Lib it calls, built for netstandard2.1)
+            ["MiniRay.WACSAot"] = () =>
+            {
+                var m = new MiniRayAot.MiniRayLinked.Module();
+                Assert.AreEqual(SlimCs.Workloads.MiniRay.Native(10), m.run(10));
+                return () => _sinkL = m.run(10);
+            },
             // Workloads.cs: fannkuch-redux, n-body, binary-trees, A* (native C# vs the same program as a script)
             ["Fannkuch.Native"] = () => () => _sinkL = SlimCs.Workloads.Fannkuch.Native(9),
             ["Fannkuch.SlimCs"] = () =>

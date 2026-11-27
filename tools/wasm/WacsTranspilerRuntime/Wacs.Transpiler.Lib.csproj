@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The runtime part of WACS.Transpiler.Lib (what transpiled assemblies call), for netstandard2.1 / Unity IL2CPP.
+       Same assembly name and version as the original so transpiled .dlls bind to it. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Wacs.Transpiler.Lib</AssemblyName>
+    <RootNamespace>Wacs.Transpiler</RootNamespace>
+    <AssemblyVersion>0.12.12</AssemblyVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WACS" Version="0.16.14" />
+  </ItemGroup>
+</Project>

@@ -22,7 +22,8 @@
         "Jint.dll",
         "Acornima.dll",
         "DynamicExpresso.Core.dll",
-        "Wacs.Core.dll"
+        "Wacs.Core.dll",
+        "MiniRayLinked.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [

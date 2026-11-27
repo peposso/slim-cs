@@ -45,6 +45,12 @@ if (-not $SkipBuild) {
     foreach ($f in 'wacs/0.16.14/lib/netstandard2.1/Wacs.Core.dll', 'fluentvalidation/11.10.0/lib/netstandard2.1/FluentValidation.dll', 'microsoft.extensions.objectpool/9.0.0/lib/netstandard2.0/Microsoft.Extensions.ObjectPool.dll') {
         Copy-Item (Join-Path $nuget $f) $wacsDst -Force
     }
+    # WACS transpiler output: the netstandard2.1 runtime part of Wacs.Transpiler.Lib + the rewritten MiniRay assembly (tools/wasm)
+    dotnet build (Join-Path $root 'tools/wasm/WacsTranspilerRuntime') -c Release --nologo -v q | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet build (WacsTranspilerRuntime) failed' }
+    Copy-Item (Join-Path $root 'tools/wasm/WacsTranspilerRuntime/bin/Release/netstandard2.1/Wacs.Transpiler.Lib.dll') $wacsDst -Force
+    Copy-Item (Join-Path $root 'tools/wasm/netstandard/MiniRayLinked.dll') $wacsDst -Force
+    Copy-Item (Join-Path $nuget 'wacs.hostbindings.abstractions/0.3.0/lib/netstandard2.0/Wacs.HostBindings.Abstractions.dll') $wacsDst -Force
     dotnet build (Join-Path $root 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'dotnet build (generator) failed' }
     Copy-Item (Join-Path $root 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
