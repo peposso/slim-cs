@@ -162,3 +162,13 @@
 - finally は 1 回だけコンパイルしたサブルーチン（`CallFin slot target` が戻り先をスロットに保存、`RetFin slot` で戻る）。通常終了・catch 終了・例外（実行後 `Rethrow`）・break / continue / return から呼ぶ。同じ AST を 2 回コンパイルすると Bind のキャッシュ（Local のスロット）がずれるので複製はしない。
 - **重要: 普通の `Exec` の switch に命令を 4 つ足しただけで IL2CPP（MSVC）の Loop が +23%、Fib +14%、Float +9%**。C++ の中身はラベル番号以外同一。ExecEh 専用命令を `Exec` から外したら元に戻った（Loop 3.23 → 2.61ms）。ホットループの switch には使わない命令を入れない。
 - 逆に ExecEh（ループ全体が C++ try 内）の TryLoop は 1.97ms と、同じ Loop の Exec（2.6ms）より速い。MSVC のコード配置次第で 20〜30% 動く。
+
+## Wrapping the plain Exec loop in try { } catch { throw; } (IL2CPP, Win x64 / MSVC)
+
+- Same switch body; only `try { while(true) switch... } catch (Exception) { throw; }` added around it.
+- 2 runs (3 + 5 rounds, ABBA): Loop 2.56 -> 2.22ms (-13%), Fib -8..-16%, Float -17%, Ref -17..-27%, Call -4..-12%,
+  Enum -3..-12%. Others within noise (Linq +2% / +25% across the two runs = noise).
+- Matches the earlier observation that ExecEh (loop inside try) ran ~20% faster than Exec with identical cases.
+  Most likely MSVC's block layout / register allocation of the giant switch changes when the loop is an EH region
+  (locals live across the try are kept differently). Not visible in IL2CPP's C++ beyond the try wrapper itself.
+- Takeaway: the hot dispatch function's code layout is worth 10-20%; re-measure whenever the switch changes.

@@ -129,12 +129,16 @@ namespace SlimCs
         public static void Exec(int* code, byte* s, object?[] refs, object?[] pool, int entry = 0)
         {
             int* ip = code + entry;
-            while (true)
+            try
             {
-                switch (*ip)
+                while (true)
                 {
-''' + cases('                    ', False) + '''                }
+                    switch (*ip)
+                    {
+''' + cases('                        ', False) + '''                    }
+                }
             }
+            catch (System.Exception) { throw; } // the try changes MSVC's code layout of the loop: faster on IL2CPP (measured)
         }
 
         /// <summary>Same VM with try/catch around the dispatch loop: only programs that contain `try` use it.</summary>
