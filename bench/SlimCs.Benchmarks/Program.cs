@@ -4,6 +4,8 @@ using SlimCs;
 
 [assembly: SlimCsExport(typeof(System.Numerics.Vector3))]
 [assembly: SlimCsExport(typeof(System.MathF))]
+[assembly: SlimCsExport(typeof(System.Math))]
+[assembly: SlimCsExport(typeof(SlimCs.Workloads.TreeNode))]
 
 if (args.Length > 0 && args[0] == "quick") { Quick.Run(); return; }
 BenchmarkSwitcher.FromAssembly(typeof(LoopBench).Assembly).Run(args);
@@ -45,6 +47,22 @@ static class Quick
         Console.WriteLine($"MiniRay compile {sw.Elapsed.TotalMilliseconds:F1} ms");
         if (ray(10) != SlimCs.Workloads.MiniRay.Native(10)) throw new Exception("MiniRay: checksums differ");
         Row("MiniRay", () => SlimCs.Workloads.MiniRay.Native(10), () => ray(10));
+        Work("Fannkuch", SlimCs.Workloads.Fannkuch.Script, n => SlimCs.Workloads.Fannkuch.Native(n), 9);
+        Work("NBody", SlimCs.Workloads.NBody.Script, n => SlimCs.Workloads.NBody.Native(n), 200000);
+        Work("BinTrees", SlimCs.Workloads.BinaryTrees.Script, n => SlimCs.Workloads.BinaryTrees.Native(n), 12);
+        Work("AStar", SlimCs.Workloads.AStar.Script, n => SlimCs.Workloads.AStar.Native(n), 40);
+    }
+
+    // a Workloads.cs program: compile, check the script's result equals the native one, then time both
+    static void Work<T>(string name, string script, Func<int, T> native, int n)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var f = SlimScript.Compile<int, T>("n", script);
+        double ms = sw.Elapsed.TotalMilliseconds;
+        T a = native(n), b = f(n);
+        if (!Equals(a, b)) throw new Exception($"{name}: native {a} != script {b}");
+        Console.Write($"({name}: compile {ms:F1} ms, result {a}) ");
+        Row(name, () => native(n)!, () => f(n)!);
     }
 
     static System.Numerics.Vector3 NativeVec(System.Numerics.Vector3 v, int n)

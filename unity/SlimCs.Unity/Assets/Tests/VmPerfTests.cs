@@ -298,6 +298,35 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.MiniRay.Native(10), f(10));
                 return () => _sinkL = f(10);
             },
+            // Workloads.cs: fannkuch-redux, n-body, binary-trees, A* (native C# vs the same program as a script)
+            ["Fannkuch.Native"] = () => () => _sinkL = SlimCs.Workloads.Fannkuch.Native(9),
+            ["Fannkuch.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.Fannkuch.Script);
+                Assert.AreEqual(SlimCs.Workloads.Fannkuch.Native(9), f(9));
+                return () => _sinkL = f(9);
+            },
+            ["NBody.Native"] = () => () => _sinkD = SlimCs.Workloads.NBody.Native(200000),
+            ["NBody.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, double>("n", SlimCs.Workloads.NBody.Script);
+                Assert.AreEqual(SlimCs.Workloads.NBody.Native(200000), f(200000));
+                return () => _sinkD = f(200000);
+            },
+            ["BinTrees.Native"] = () => () => _sinkL = SlimCs.Workloads.BinaryTrees.Native(12),
+            ["BinTrees.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.BinaryTrees.Script);
+                Assert.AreEqual(SlimCs.Workloads.BinaryTrees.Native(12), f(12));
+                return () => _sinkL = f(12);
+            },
+            ["AStar.Native"] = () => () => _sinkL = SlimCs.Workloads.AStar.Native(40),
+            ["AStar.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.AStar.Script);
+                Assert.AreEqual(SlimCs.Workloads.AStar.Native(40), f(40));
+                return () => _sinkL = f(40);
+            },
             // delegate call overhead: many short calls
             ["Call.Native"] = () =>
             {
