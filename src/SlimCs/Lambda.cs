@@ -40,7 +40,9 @@ namespace SlimCs
             // a VM loop of its own (from the host, or in a script with try) uses the native stack, so it stops earlier.
             int max = nested && MaxDepth > NestedMaxDepth ? NestedMaxDepth : MaxDepth;
             if (++*(int*)(s - 12) > max) { *(int*)(s - 12) = 0; throw new InvalidOperationException($"ラムダの呼び出しが深すぎます (上限 {max})"); }
-            var sv = new LamSaved { V = new byte[ValSize], R = new object?[RefSize] };
+            // reuse a saved-region object: every one of this lambda has the same sizes (a recursive function would
+            // otherwise allocate two arrays per call)
+            var sv = _nFree > 0 ? _free[--_nFree]! : new LamSaved { V = new byte[ValSize], R = new object?[RefSize] };
             new ReadOnlySpan<byte>(s + ValBase, ValSize).CopyTo(sv.V);
             Array.Copy(refs, RefBase, sv.R, 0, RefSize);
             return sv;
@@ -52,7 +54,13 @@ namespace SlimCs
             if (*(int*)(s - 12) > 0) --*(int*)(s - 12);
             sv.V.AsSpan().CopyTo(new Span<byte>(s + ValBase, ValSize));
             Array.Copy(sv.R, 0, refs, RefBase, RefSize);
+            Array.Clear(sv.R, 0, RefSize); // do not keep the objects alive from the pool
+            if (_nFree == _free.Length) Array.Resize(ref _free, _free.Length * 2);
+            _free[_nFree++] = sv;
         }
+
+        LamSaved?[] _free = new LamSaved?[4]; // saved-region objects to reuse (Save / Restore)
+        int _nFree;
 
         Type? _closed;
         MethodInfo? _invoke;

@@ -291,3 +291,13 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
 - Script limits found while porting: local functions take at most 4 parameters; a script cannot end with `while (true)`
   (it needs a final return).
 - Android: MiniRay moved +18% with no VM change in this build (only more exports): build-to-build placement again.
+
+## Recursion: pooled saved regions (LambdaInfo.Save / Restore)
+
+- BinTrees was slow because of recursion, not because of `new TreeNode` (that is already a generated CallW).
+  Each recursive call of a local function goes CallF -> Save, which allocated `new byte[ValSize]` and
+  `new object[RefSize]` every time.
+- Now each LambdaInfo keeps a free list of LamSaved (all of one lambda have the same sizes). Restore puts the object back
+  and clears its refs, so the pool does not keep script objects alive.
+- BinTrees: CoreCLR 94 -> 70ms, IL2CPP Win 343 -> 183ms (-47%), Android 1244 -> 610ms (-51%).
+  MiniRay (R recurses) -4% on Android. The others are unchanged.

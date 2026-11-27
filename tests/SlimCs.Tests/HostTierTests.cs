@@ -71,6 +71,22 @@ public class HostTierTests
     }
 
     [Fact]
+    public void RecursionReusesSavedRegions()
+    {
+        // saved regions are pooled per function: deep recursion, an exception in the middle of it, then again
+        var f = SlimScript.Compile<int, long>("n", U + @"
+string Tag(int d) => d.ToString();
+long F(int d, int stop) { string t = Tag(d); if (d == stop) throw new InvalidOperationException(t); return d == 0 ? t.Length : F(d - 1, stop) + t.Length; }
+long r = 0;
+try { r = F(n, n / 2); } catch (InvalidOperationException e) { r = e.Message.Length * 1000; }
+return r + F(n, -1);");
+        long expect(int n) { long s = 0; for (int d = 0; d <= n; d++) s += d.ToString().Length; return s; }
+        Assert.Equal(2000 + expect(20), f(20));
+        Assert.Equal(2000 + expect(20), f(20));
+        Assert.Equal(2000 + expect(50), f(50)); // a script with try recurses on the native stack: at most 64 deep
+    }
+
+    [Fact]
     public void LinqLambdasArePure()
     {
         var f = SlimScript.Compile<List<int>, int>("l", "using System.Linq; l.Where(v => (v & 1) == 0).Select(v => v & 7).Sum()");
