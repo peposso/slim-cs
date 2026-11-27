@@ -287,8 +287,7 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   | Fannkuch (int arrays, branches) | 9 | 13.8 / 83.8 (6.1x) | 14.1 / 82.7 (5.9x) | 28.0 / 312 (11.1x) |
   | NBody (double arrays, Math.Sqrt) | 200000 | 9.1 / 131 (14.4x) | 10.3 / 128 (12.4x) | 45.0 / 458 (10.2x) |
   | BinTrees (new host objects, recursion) | 12 | 7.3 / 94 (12.8x) | 26.3 / 342 (13.0x) | 74.8 / 1244 (16.6x) |
-  | AStar (int arrays, local-function heap) | 40 | ~2.2x4 / 8.1x4 (3.7x) | 5.3 / 33.5 (6.3x) | 11.5 / 133 (11.6x) |
-  (The CoreCLR AStar row was measured with n=10.)
+  | AStar (int arrays, local-function heap) | 40 | 8.8 / 29.8 (3.4x) | 5.3 / 33.5 (6.3x) | 11.5 / 133 (11.6x) |
 - Script limits found while porting: local functions take at most 4 parameters; a script cannot end with `while (true)`
   (it needs a final return).
 - Android: MiniRay moved +18% with no VM change in this build (only more exports): build-to-build placement again.
