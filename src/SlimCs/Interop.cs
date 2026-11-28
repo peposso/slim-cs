@@ -39,9 +39,28 @@ namespace SlimCs
         /// <summary>
         /// IL2CPP players only: call members without a generated wrapper through their native method pointer
         /// (MethodInfo::methodPointer). Set it from Unity under <c>#if ENABLE_IL2CPP &amp;&amp; !UNITY_EDITOR</c>.
-        /// Never enable on CoreCLR/Mono (the pointer is not a C function there).
+        /// Default: on when running on IL2CPP (<see cref="IsIl2Cpp"/>). Never enable on CoreCLR/Mono (the pointer is not a C function there).
         /// </summary>
-        public static bool UseIl2CppMethodPointers = false;
+        public static bool UseIl2CppMethodPointers = DetectIl2Cpp(); // not IsIl2Cpp: declared below (textual init order)
+
+        /// <summary>
+        /// Running on IL2CPP: there a managed function pointer (ldftn) is the method's MethodInfo*, the same value as its
+        /// MethodHandle; CoreCLR / Mono give a code address instead (no call made, so the check is safe everywhere).
+        /// </summary>
+        public static readonly bool IsIl2Cpp = DetectIl2Cpp();
+
+        static int Il2CppProbe(int x) => x + 1;
+
+        static bool DetectIl2Cpp()
+        {
+            try
+            {
+                delegate*<int, int> f = &Il2CppProbe;
+                var m = typeof(SlimBindings).GetMethod(nameof(Il2CppProbe), BindingFlags.NonPublic | BindingFlags.Static)!;
+                return (IntPtr)f == m.MethodHandle.Value;
+            }
+            catch (Exception) { return false; }
+        }
 
         /// <summary>
         /// Method-pointer invokers share instantiations across types with the same C ABI shape (structs -> SlimCs.Abi

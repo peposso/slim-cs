@@ -206,7 +206,15 @@ namespace SlimCs.PerfTests
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
         }
 
-        public static Action Get(string name) => Map[name]();
+        // rows compile without method pointers unless they ask (Ptr / WithPtr...): comparable with earlier results
+        public static Action Get(string name)
+        {
+            UnityEngine.Debug.Log("[SlimCs] IsIl2Cpp=" + SlimBindings.IsIl2Cpp);
+            bool def = SlimBindings.UseIl2CppMethodPointers;
+            SlimBindings.UseIl2CppMethodPointers = false;
+            try { return Map[name](); }
+            finally { SlimBindings.UseIl2CppMethodPointers = def; }
+        }
 
         static readonly Dictionary<string, Func<Action>> Map = new Dictionary<string, Func<Action>>
         {

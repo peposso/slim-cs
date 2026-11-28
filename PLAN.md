@@ -24,7 +24,7 @@ ScriptProgram p = SlimScript.Parse(src); p.Disassemble();           // デバッ
 [assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Vector3))]      // Source Generator がラッパーを生成
 SlimCs.Generated.SlimCsBindings.Register();
 #if ENABLE_IL2CPP && !UNITY_EDITOR
-SlimBindings.UseIl2CppMethodPointers = true;                       // ラッパー未生成の型も native 関数を直接呼ぶ
+// SlimBindings.UseIl2CppMethodPointers: IL2CPP 上では既定で true (SlimBindings.IsIl2Cpp で自動判定)
 SlimBindings.MissingAotHint = h => Debug.LogWarning(h);            // 遅い経路に落ちた呼び出しの修正用ヒント
 #endif
 ```

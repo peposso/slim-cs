@@ -533,3 +533,11 @@ Dictionary<int, int>.TryGetValue / set_Item, List<int>.Count / get_Item when the
 
 Android (ARM64) shows the same pointer pattern as Win x64 (Probe.Fgs: Dictionary<S1,S1>/<S2,S1>/<int,S2> share MoveNext and
 Current; the player's Dictionary<int,int> / List<int> have their own), so the detection holds there too.
+
+## UseIl2CppMethodPointers on by default (IL2CPP detection)
+
+`SlimBindings.IsIl2Cpp`: on IL2CPP a managed function pointer (`&Method`, ldftn) is the method's `MethodInfo*`, equal to
+`MethodHandle.Value`; CoreCLR / Mono give a code address. No call is made, so the probe is safe on every runtime.
+`UseIl2CppMethodPointers` now defaults to it. Confirmed: Win x64 IL2CPP and Android G127D report `IsIl2Cpp=True`,
+CoreCLR tests `False`. Perf rows still compile their plain `SlimCs` rows with pointers off (Workloads.Get) so history stays
+comparable; the `*Ptr` rows show what the default now gives (Dict Win 7.9 ms / Android 21.6 ms vs 11.0 / 42.0 without).
