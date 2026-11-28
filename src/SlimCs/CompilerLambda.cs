@@ -459,7 +459,7 @@ namespace SlimCs
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
             var local = Declare(fd.Name, dt, fd.Pos);
-            fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor };
+            fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor, DeclIn = _curFn };
             fd.Info.SpanAt = SpanParams(lam);
             fd.Info.HasLambdas = Info(((object?)lam.Block ?? lam.Body)!).Captured.Count > 0;
             if (fd.Name.EndsWith("..ctor") || fd.Name.Contains("..ctor`"))
@@ -499,7 +499,9 @@ namespace SlimCs
                 foreach (var p in lam.Params) names.Add(p.Name);
                 if (Inlinable(lam.Body, names)) fd.Info.InlineLam = lam;
             }
-            if (fd.Info.InlineLam == null && BlockInlinable(fd)) fd.Info.InlineBlock = lam;
+            fd.Info.Name = fd.Name;
+            if (fd.Info.InlineLam == null && BlockInlinable(fd, out fd.Info.NoInline)) fd.Info.InlineBlock = lam;
+
             fd.Patch = _code.Count + 3;
             Emit(Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled
             _lastInc = _lastMov = -1;
@@ -518,6 +520,9 @@ namespace SlimCs
 
         void ApplyFixups()
         {
+#if SLIMCS_PROF
+            foreach (var fi in _fixInfos) if (fi.Name != null) Prof.Funcs[fi.Entry] = (fi.Name, fi.NoInline);
+#endif
             // a function's return box slot (what 4): a refs slot after every region, so CallF's save / restore of a region never touches it
             var rb = new Dictionary<LambdaInfo, int>();
             var sites = new int[_sites];
@@ -543,36 +548,69 @@ namespace SlimCs
         /// </summary>
         LambdaInfo? _curFn; int _curBaseVal, _curBaseRef; // the function whose body is being compiled, and where its region starts
 
-        const int InlineTokens = 80, InlineDepth = 3;
+        const int InlineTokens = 80, InlineDepth = 5, InlineNodes = 40;
         int _inlineDepth;
         (Label End, int Dst, Type Ret, int LamDepth, int Recycle)? _inlineRet; // `return` of the inlined body being compiled
 
         /// <summary>A small body with only plain statements (no lambdas, try, foreach, switch, nested functions, calls of itself).</summary>
-        static bool BlockInlinable(FuncDeclStmt fd)
+        static bool BlockInlinable(FuncDeclStmt fd, out string? why)
         {
             var lam = fd.Lambda;
-            if (lam.BlockStart < 0 || lam.BlockEnd - lam.BlockStart > InlineTokens || lam.Block == null) return false;
-            foreach (var p in lam.Params) if (p.Name.Contains("`")) return false; // span / out parameters
+            why = null;
+            if (lam.Block == null)
+            {
+                // `=> e` with calls / assignments: compiled in place like { return e; } (Parser.ReparseBody)
+                if (lam.Body == null || lam.BodyStart < 0) { why = "no tokens kept (rewritten body)"; return false; }
+                int nodes = 0; string? bad0 = null;
+                string self0 = fd.Name.Substring(fd.Name.LastIndexOf('.') + 1);
+                Walk(lam.Body, x =>
+                {
+                    nodes++;
+                    switch (x)
+                    {
+                        case LambdaExpr: case SpanExpr: case RefArgExpr: bad0 ??= x.GetType().Name; break;
+                        case CallExpr c when c.Callee is NameExpr cn && (cn.Name == fd.Name || cn.Name == self0): bad0 ??= "recursive"; break;
+                        case CallExpr c when c.Callee is MemberExpr cm && cm.Name == self0: bad0 ??= "recursive"; break;
+                    }
+                });
+                foreach (var p in lam.Params) if (p.Name.Contains("`")) bad0 ??= "span / out / ref parameter";
+                if (nodes > InlineNodes) bad0 ??= $"{nodes} nodes (> {InlineNodes})";
+                why = bad0;
+                return bad0 == null;
+            }
+            if (lam.BlockStart < 0) { why = "no tokens kept (rewritten body)"; return false; }
+            if (lam.BlockEnd - lam.BlockStart > InlineTokens) { why = $"{lam.BlockEnd - lam.BlockStart} tokens (> {InlineTokens})"; return false; }
+            foreach (var p in lam.Params) if (p.Name.Contains("`")) { why = "span / out / ref parameter"; return false; }
             string self = fd.Name.Substring(fd.Name.LastIndexOf('.') + 1);
-            bool ok = true;
+            string? bad = null;
             Walk(lam.Block, x =>
             {
                 switch (x)
                 {
-                    case LambdaExpr: case FuncDeclStmt: case TryStmt: case ForeachStmt: case SwitchStmt: case ClassDeclStmt: case UsingStmt: case SpanExpr: case RefArgExpr: ok = false; break;
-                    case CallExpr c when c.Callee is NameExpr cn && (cn.Name == fd.Name || cn.Name == self): ok = false; break;
-                    case CallExpr c when c.Callee is MemberExpr cm && cm.Name == self: ok = false; break;
+                    case LambdaExpr: case FuncDeclStmt: case TryStmt: case ForeachStmt: case SwitchStmt: case ClassDeclStmt: case UsingStmt: case SpanExpr: case RefArgExpr: bad ??= x.GetType().Name; break;
+                    case CallExpr c when c.Callee is NameExpr cn && (cn.Name == fd.Name || cn.Name == self): bad ??= "recursive"; break;
+                    case CallExpr c when c.Callee is MemberExpr cm && cm.Name == self: bad ??= "recursive"; break;
                 }
             });
-            return ok;
+            why = bad;
+            return bad == null;
         }
 
         /// <summary>The body of a call in place (its parameters: the argument slots, or locals when the body writes them).</summary>
         bool InlineBlockCall(CallExpr call, LambdaInfo info, System.Reflection.ParameterInfo[] ps, int[] srcs, Type ret, int dst)
         {
             var lam = info.InlineBlock!;
-            if (_inlineDepth >= InlineDepth || call.Before != null) return false;
-            var body = Parser.ReparseBlock(lam);
+            if (_inlineDepth >= InlineDepth) { info.NoInline = "at a call: inlined " + InlineDepth + " deep"; return false; }
+            if (call.Before != null) { info.NoInline = "at a call: out / ref arguments"; return false; }
+            Stmt body;
+            if (lam.Block != null) body = Parser.ReparseBlock(lam);
+            else
+            {
+                var be = Parser.ReparseBody(lam);
+                var bb = new BlockStmt { Pos = be.Pos };
+                bb.Body.Add(ret == TVoid ? new ExprStmt { Pos = be.Pos, E = be } : new ReturnStmt { Pos = be.Pos, Value = be });
+                body = bb;
+            }
             // names the body reads that are none of its own: a caller's local of that name would capture them
             var own = new HashSet<string>();
             var written = new HashSet<string>();
@@ -584,14 +622,15 @@ namespace SlimCs
                 if (x is UnaryExpr { Op: "++" or "--", Operand: NameExpr un }) written.Add(un.Name);
             });
             var inPlace = InPlaceNames(body, _mutating); // p.X = v on a value struct parameter changes the parameter's own copy
-            bool clash = false;
+            string? clash = null;
             Walk(body, x =>
             {
                 if (!(x is NameExpr n) || own.Contains(n.Name) || n.Name == "this") return;
-                if (_locals.TryGetValue(n.Name, out var l)) { if (_lamDepth > 0 && l.LamDepth == _lamDepth) clash = true; }
-                else if (!_globals.ContainsKey(n.Name) && ResolveType(n.Name) == null && !IsNamespace(n.Name)) clash = true; // declared later (a static below): call it
+                // (a local function called in the function it is declared in: the name is that same variable)
+                if (_locals.TryGetValue(n.Name, out var l)) { if (_lamDepth > 0 && l.LamDepth == _lamDepth && !(info.DeclIn != null && ReferenceEquals(info.DeclIn, _curFn))) clash ??= n.Name + " (a caller's local of that name)"; }
+                else if (!_globals.ContainsKey(n.Name) && ResolveType(n.Name) == null && !IsNamespace(n.Name)) clash ??= n.Name + " (not declared yet)"; // declared later (a static below): call it
             });
-            if (clash) return false;
+            if (clash != null) { info.NoInline = "at a call: name " + clash; return false; }
             // the body's locals go above the temps in use (the caller's expression keeps them)
             var saved = (_localVal, _localRef, _val, _ref);
             _localVal = _val; _localRef = _ref;

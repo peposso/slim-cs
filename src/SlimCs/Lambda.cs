@@ -19,6 +19,8 @@ namespace SlimCs
         public bool[]? SpanAt;
         public bool[]? CopyParam;
         public bool HasLambdas;
+        public string? Name, NoInline;
+        public LambdaInfo? DeclIn; // the function its declaration is in (a local function: its outside names are that function's) // the declared function's name, and why calls do not compile its body in place (prof)
         public CallExpr? ChainOnly; public string[]? ChainParams; // a constructor that only calls another: `C(T[] d) : this(d, 0) { }` (new C(x) calls that one: BindNew) // a nested lambda / function uses its names (an argument's box could outlive the call)
         public System.Collections.Generic.List<(ScriptField Field, int Param, object? Lit)>? InlineCtor; // a constructor that is only field stores (Compiler.IntoNew expands it) // per parameter: changed in place by the function (a struct argument is then copied)
         public Type?[]? RefAt; // per parameter: the element type of an out / ref parameter's cell (its declared type, not erased) // per parameter: the first of a span's three (Compiler.ExpandSpanArgs)

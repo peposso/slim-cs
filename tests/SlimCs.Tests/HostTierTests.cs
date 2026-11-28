@@ -48,7 +48,8 @@ public class HostTierTests
         Assert.Equal(2, Tier(host(0)));
         Assert.Equal(5, host(3)("ab"));
         // a script-level call, a try, a nested lambda: the general path
-        Assert.Equal(0, Tier(SlimScript.Compile<int, Func<int, int>>("k", "int G(int a) => a + k; Func<int, int> f = x => G(x); f")(1)));
+        // (a recursive G: not inlined, so the call stays)
+        Assert.Equal(0, Tier(SlimScript.Compile<int, Func<int, int>>("k", "int G(int a) => a <= 0 ? k : G(a - 1); Func<int, int> f = x => G(x); f")(1)));
         Assert.Equal(0, Tier(SlimScript.Compile<int, Func<int, int>>("k", "Func<int, int> f = x => { try { return x / k; } catch { return -1; } }; f")(1)));
         Assert.Equal(0, Tier(SlimScript.Compile<int, Func<int, Func<int>>>("k", "Func<int, Func<int>> f = x => () => x + k; f")(1)));
     }

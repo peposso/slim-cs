@@ -295,7 +295,8 @@ static class ProfRun
             if (Environment.GetEnvironmentVariable("PROF_SITES") == name)
                 foreach (var kv in Prof.Sites.OrderByDescending(k => k.Value).Take(12)) Console.WriteLine($"  NewObj @{kv.Key} x{kv.Value:N0}");
             if (Environment.GetEnvironmentVariable("PROF_CALLS") == name)
-                foreach (var kv in Prof.Calls.OrderByDescending(k => k.Value).Take(15)) Console.WriteLine($"  call @{kv.Key} x{kv.Value:N0}");
+                foreach (var kv in Prof.Calls.OrderByDescending(k => k.Value).Take(15))
+                    Console.WriteLine(Prof.Funcs.TryGetValue(kv.Key, out var fn) ? $"  call {fn.Name,-40} x{kv.Value,9:N0}  {fn.Why ?? "(inlinable: depth / args)"}" : $"  call @{kv.Key} x{kv.Value:N0}");
         }
         var ray = SlimScript.Compile<int, long>("step", SlimCs.Workloads.MiniRay.Script);
         One("MiniRay", () => ray(10));

@@ -28,7 +28,8 @@ namespace SlimCs
         /// <summary>Per function entry: how often CallGo called it (functions that are not inlined).</summary>
         public static readonly System.Collections.Generic.Dictionary<int, long> Calls = new System.Collections.Generic.Dictionary<int, long>();
         public static void Call(int entry) { Calls.TryGetValue(entry, out var c); Calls[entry] = c + 1; }
-        public static long RenewMiss; // RenewS that found no box to reuse (allocated)
+        public static long RenewMiss;
+        public static readonly System.Collections.Generic.Dictionary<int, (string Name, string? Why)> Funcs = new System.Collections.Generic.Dictionary<int, (string, string?)>(); // RenewS that found no box to reuse (allocated)
         public static void Site(int at) { Sites.TryGetValue(at, out var c); Sites[at] = c + 1; }
 
         public static void Reset()
