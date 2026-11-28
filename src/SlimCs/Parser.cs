@@ -374,7 +374,7 @@ namespace SlimCs
                 } while (Accept(","));
             Expect(")");
             lam.ClassCtx = Ctx();
-            if (Accept("=>")) { lam.Body = Expression(); Expect(";"); }
+            if (Accept("=>")) { lam.BodyStart = _p; lam.Body = Expression(); Expect(";"); }
             else lam.Block = Block();
             return fd;
         }
@@ -400,6 +400,66 @@ namespace SlimCs
             cd.Fields.Clear(); cd.Methods.Clear();
             ClassMembers(cd, members, collectOnly: false);
             return cd;
+        }
+
+        /// <summary>
+        /// After `Type Name`: `{ get; set; }` (auto: false, the caller makes a field) or accessors with bodies / `=> expr`
+        /// (true: methods get_Name / set_Name(value) are added).
+        /// </summary>
+        bool Property(ClassDeclStmt cd, Token pn, Type? ft, string? ftn, List<Stmt> inits)
+        {
+            FuncDeclStmt Accessor(string name, bool isGet, int pos)
+            {
+                var fd = new FuncDeclStmt { Pos = pos, Name = name, IsVoid = !isGet, ReturnType = isGet ? ft : null, ReturnTypeName = isGet ? ftn : null };
+                var lam = fd.Lambda = new LambdaExpr { Pos = pos, Tokens = _t, TokenStart = _p };
+                if (!isGet) { lam.Params.Add(("value", ftn, ft, pos)); Declared("value"); }
+                lam.ClassCtx = Ctx();
+                return fd;
+            }
+            if (Accept("=>"))
+            {
+                var g = Accessor("get_" + pn.Text, true, pn.Pos);
+                g.Lambda.BodyStart = _p;
+                g.Lambda.Body = Expression();
+                Expect(";");
+                cd.Methods.Add((g.Name, g));
+                cd.Props.Add((ftn, ft, pn.Text, true, false, pn.Pos));
+                return true;
+            }
+            Expect("{");
+            int save = _p;
+            bool auto = true;
+            while (!Is("}"))
+            {
+                while (Cur.Kind == Tk.Ident && Modifiers.Contains(Cur.Text)) Next();
+                var acc = Next();
+                if (acc.Kind != Tk.Ident || (acc.Text != "get" && acc.Text != "set")) throw new SlimCsException("get か set が必要です", acc.Pos);
+                if (!Accept(";")) { auto = false; break; }
+            }
+            _p = save;
+            if (auto) { while (!Accept("}")) Next(); return false; }
+            bool hasGet = false, hasSet = false;
+            while (!Accept("}"))
+            {
+                while (Cur.Kind == Tk.Ident && Modifiers.Contains(Cur.Text)) Next();
+                var acc = Next();
+                bool isGet = acc.Text == "get";
+                if (Is(";")) throw new SlimCsException("自動実装の get / set と本体のある get / set は混ぜられません", acc.Pos);
+                var saved = _declared != null ? new HashSet<string>(_declared) : null;
+                var f = Accessor((isGet ? "get_" : "set_") + pn.Text, isGet, acc.Pos);
+                if (Accept("=>"))
+                {
+                    if (isGet) { f.Lambda.BodyStart = _p; f.Lambda.Body = Expression(); }
+                    else { var b = new BlockStmt { Pos = Cur.Pos }; var e = Expression(); b.Body.Add(new ExprStmt { Pos = e.Pos, E = e }); f.Lambda.Block = b; }
+                    Expect(";");
+                }
+                else f.Lambda.Block = Block();
+                if (saved != null) _declared = saved;
+                if (isGet) hasGet = true; else hasSet = true;
+                cd.Methods.Add((f.Name, f));
+            }
+            cd.Props.Add((ftn, ft, pn.Text, hasGet, hasSet, pn.Pos));
+            return true;
         }
 
         void ClassMembers(ClassDeclStmt cd, HashSet<string> members, bool collectOnly)
@@ -453,8 +513,24 @@ namespace SlimCs
                         cd.Methods.Add((fd.Name, fd));
                         continue;
                     }
-                    // fields: Type a [= init], b [= init];
+                    // fields: Type a [= init], b [= init];   properties: Type P { get; set; } [= init]  /  Type P => expr;
                     TypeRef(out var ft, out var ftn);
+                    if (Cur.Kind == Tk.Ident && (IsPunct(1, "{") || IsPunct(1, "=>")))
+                    {
+                        var pn = Next();
+                        members.Add(pn.Text);
+                        if (Property(cd, pn, ft, ftn, inits)) continue; // with accessor bodies
+                        // auto property: a field (and its initializer)
+                        cd.Fields.Add((ftn, ft, pn.Text, pn.Pos));
+                        if (Accept("="))
+                        {
+                            var init = Expression();
+                            var target = new MemberExpr { Pos = pn.Pos, Target = new NameExpr { Pos = pn.Pos, Name = "this" }, Name = pn.Text };
+                            inits.Add(new ExprStmt { Pos = pn.Pos, E = new AssignExpr { Pos = pn.Pos, Op = "=", Target = target, Value = init } });
+                            Expect(";");
+                        }
+                        continue;
+                    }
                     do
                     {
                         var id = Next();
@@ -472,7 +548,7 @@ namespace SlimCs
                 }
             }
             finally { _members = oldMembers; _declared = oldDeclared; }
-            if (collectOnly) return;
+            if (collectOnly) { cd.Props.Clear(); return; }
             // the constructor: field initializers first; a class without one gets an empty one (new T() always calls it)
             if (ctor == null)
             {
@@ -603,6 +679,12 @@ namespace SlimCs
         {
             _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null,
         }.Lambda();
+
+        /// <summary>A fresh copy of a function's `=> expr` body (the AST of one use is bound in place: it cannot be shared).</summary>
+        internal static Expr ReparseBody(LambdaExpr lam) => new Parser(lam.Tokens!)
+        {
+            _p = lam.BodyStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null,
+        }.Expression();
 
         (HashSet<string> Members, HashSet<string> Declared)? Ctx() => _members != null ? (_members, new HashSet<string>(_declared!)) : ((HashSet<string>, HashSet<string>)?)null;
 

@@ -322,6 +322,13 @@ namespace SlimCs
                     fd.Info.SigRet = fd.IsVoid ? TVoid : args[n];
                     break;
                 }
+            // `=> expr` without calls, assignments or outside names: calls compile the expression in place
+            if (lam.BodyStart >= 0 && lam.Body != null && !fd.IsVoid && !(Environment.GetEnvironmentVariable("SLIMCS_NOINLINE") is string ni && (ni == "1" || Array.IndexOf(ni.Split(','), fd.Name) >= 0)))
+            {
+                var names = new HashSet<string>();
+                foreach (var p in lam.Params) names.Add(p.Name);
+                if (Inlinable(lam.Body, names)) fd.Info.InlineLam = lam;
+            }
             fd.Patch = _code.Count + 3;
             Emit(Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled
             _lastInc = _lastMov = -1;
@@ -365,6 +372,16 @@ namespace SlimCs
             for (int i = 0; i < ps.Length; i++) srcs[i] = AnyAs(call.Args[i], info.SigParams?[i] ?? ps[i].ParameterType);
             bool hasRet = ret != TVoid;
             if (hasRet && dst < 0) dst = Temp(ret);
+            if (info.InlineLam is LambdaExpr il && hasRet)
+            {
+                // the body in place: the parameters are other names for the argument slots (the body only reads them)
+                var body = Parser.ReparseBody(il);
+                int mark = PushScope();
+                for (int i = 0; i < ps.Length; i++) Alias(il.Params[i].Name, info.SigParams?[i] ?? ps[i].ParameterType, srcs[i]);
+                IntoAs(body, dst, ret);
+                PopAliases(mark);
+                return;
+            }
             var slow = new Label();
             var end = new Label();
             _lastInc = _lastMov = -1;
@@ -456,6 +473,11 @@ namespace SlimCs
                         st.Fields[name] = f;
                     }
                     st.ValBytes = valX; st.RefCount = refsX;
+                    foreach (var (tn, t0, name, get, set, pos) in cd.Props)
+                    {
+                        if (st.Fields.ContainsKey(name) || st.Props.ContainsKey(name)) throw new SlimCsException($"メンバー '{name}' は既にあります", pos);
+                        st.Props[name] = new ScriptProp { Name = name, Type = t0 ?? ResolveTypeOrThrow(tn!, pos), Get = get, Set = set };
+                    }
                     st.InlineCtor = SimpleCtor(cd, st);
                     st.Methods = new Delegate?[cd.Methods.Count];
                     for (int i = 0; i < cd.Methods.Count; i++)
@@ -486,6 +508,20 @@ namespace SlimCs
             }
             return r;
         }
+
+        /// <summary>e only reads its parameters (and their members / elements): no call, assignment, lambda or outside name.</summary>
+        static bool Inlinable(Expr e, HashSet<string> ps) => e switch
+        {
+            LitExpr => true,
+            NameExpr n => ps.Contains(n.Name),
+            MemberExpr m => Inlinable(m.Target, ps),
+            UnaryExpr u => u.Op != "++" && u.Op != "--" && Inlinable(u.Operand, ps),
+            BinaryExpr b => Inlinable(b.Left, ps) && Inlinable(b.Right, ps),
+            CondExpr c => Inlinable(c.Cond, ps) && Inlinable(c.Then, ps) && Inlinable(c.Else, ps),
+            CastExpr c => Inlinable(c.Operand, ps),
+            IndexExpr ix => Inlinable(ix.Target, ps) && ix.Args.TrueForAll(a => Inlinable(a, ps)),
+            _ => false,
+        };
 
         void FuncDecl(FuncDeclStmt fd)
         {

@@ -586,6 +586,27 @@ namespace SlimCs
 
         void EndStatement() { _val = _localVal; _ref = _localRef; }
 
+        /// <summary>name for an existing slot (an inlined call's parameter); hides an earlier variable until the scope ends.</summary>
+        void Alias(string name, Type t, int slot)
+        {
+            if (_locals.TryGetValue(name, out var hidden)) { _shadowed.Add(hidden); _locals.Remove(name); }
+            _locals.Add(name, new Local { Name = name, Type = t, Slot = slot, Alias = true, LamDepth = _lamDepth });
+            _scopeNames.Add(name);
+        }
+
+        /// <summary>Ends the aliases declared since mark (no EndStatement: the temps of the statement stay in use).</summary>
+        void PopAliases(int mark)
+        {
+            for (int i = _scopeNames.Count - 1; i >= mark; i--)
+            {
+                var l = _locals[_scopeNames[i]];
+                _locals.Remove(l.Name);
+                for (int k = _shadowed.Count - 1; k >= 0; k--)
+                    if (_shadowed[k].Name == l.Name) { _locals[l.Name] = _shadowed[k]; _shadowed.RemoveAt(k); break; }
+            }
+            _scopeNames.RemoveRange(mark, _scopeNames.Count - mark);
+        }
+
         /// <summary>Counts one iteration of the loop at pos when the engine limits them (MaxSteps).</summary>
         void Step(int pos)
         {
@@ -850,7 +871,7 @@ namespace SlimCs
                             if (!TryPlace(u.Operand, out _) && !(u.Operand is IndexExpr))
                             {
                                 // a field / property of an object (or a narrow struct field): x.f++ is x.f += 1
-                                if (!(u.Operand is MemberExpr um && (um.M!.Kind == MemberKind.Field || um.M.Kind == MemberKind.ScriptField || um.M.Kind == MemberKind.Property || um.M.Kind == MemberKind.StructField)))
+                                if (!(u.Operand is MemberExpr um && (um.M!.Kind == MemberKind.Field || um.M.Kind == MemberKind.ScriptField || um.M.Kind == MemberKind.ScriptProperty || um.M.Kind == MemberKind.Property || um.M.Kind == MemberKind.StructField)))
                                     throw new SlimCsException("代入できない式です", u.Pos);
                                 u.Compound = new AssignExpr { Pos = u.Pos, Op = u.Op == "++" ? "+=" : "-=", Target = u.Operand, Value = new LitExpr { Pos = u.Pos, Value = 1, Type = TInt } };
                                 Bind(u.Compound);
@@ -867,7 +888,7 @@ namespace SlimCs
                     if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
                         throw new SlimCsException($"'{an.Name}' が見つかりません (新しい変数は var で宣言します)", an.Pos);
                     var tt = Bind(a.Target);
-                    if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.Property))
+                    if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.ScriptProperty || tm.M.Kind == MemberKind.Property))
                         throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
                     if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
                     if (a.Op == "=")
@@ -1898,7 +1919,7 @@ namespace SlimCs
                 _locals.Remove(l.Name);
                 for (int k = _shadowed.Count - 1; k >= 0; k--)
                     if (_shadowed[k].Name == l.Name) { _locals[l.Name] = _shadowed[k]; _shadowed.RemoveAt(k); break; }
-                if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
+                if (l.Alias) { } else if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
             }
             _scopeNames.RemoveRange(mark, _scopeNames.Count - mark);
             EndStatement();

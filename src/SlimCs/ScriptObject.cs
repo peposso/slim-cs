@@ -29,7 +29,24 @@ namespace SlimCs
 
         internal ScriptObject Alloc() => new ScriptObject(this);
 
+        internal readonly Dictionary<string, ScriptProp> Props = new Dictionary<string, ScriptProp>();
+
         public IEnumerable<string> FieldNames => Fields.Keys;
+        public IEnumerable<string> PropertyNames => Props.Keys;
+
+        // ---- host API: handles (the name is looked up once; call them after the program ran) ----
+
+        public Action<ScriptObject> Action(string method) => Cast<Action<ScriptObject>>(Method(method), method);
+        public Action<ScriptObject, T1> Action<T1>(string method) => Cast<Action<ScriptObject, T1>>(Method(method), method);
+        public Action<ScriptObject, T1, T2> Action<T1, T2>(string method) => Cast<Action<ScriptObject, T1, T2>>(Method(method), method);
+        public Action<ScriptObject, T1, T2, T3> Action<T1, T2, T3>(string method) => Cast<Action<ScriptObject, T1, T2, T3>>(Method(method), method);
+        public Func<ScriptObject, TR> Func<TR>(string method) => Cast<Func<ScriptObject, TR>>(Method(method), method);
+        public Func<ScriptObject, T1, TR> Func<T1, TR>(string method) => Cast<Func<ScriptObject, T1, TR>>(Method(method), method);
+        public Func<ScriptObject, T1, T2, TR> Func<T1, T2, TR>(string method) => Cast<Func<ScriptObject, T1, T2, TR>>(Method(method), method);
+        public Func<ScriptObject, T1, T2, T3, TR> Func<T1, T2, T3, TR>(string method) => Cast<Func<ScriptObject, T1, T2, T3, TR>>(Method(method), method);
+
+        /// <summary>A field of this class by its resolved place: `hp.Get(obj)` / `hp.Set(obj, 3)` without a name lookup.</summary>
+        public ScriptFieldRef<T> Field<T>(string field) => new ScriptFieldRef<T>(this, ScriptObject.Check<T>(this, field));
         public IEnumerable<string> MethodNames { get { foreach (var k in MethodIndex.Keys) if (k != ".ctor") yield return k; } }
 
         // ---- host API: new ----
@@ -60,6 +77,38 @@ namespace SlimCs
             Fields.TryGetValue(name, out var f) ? f : throw new SlimCsException($"{Name} にフィールド '{name}' はありません", -1);
     }
 
+    /// <summary>A resolved field of a script class (<see cref="ScriptType.Field{T}"/>).</summary>
+    public readonly struct ScriptFieldRef<T>
+    {
+        readonly ScriptType _type;
+        readonly ScriptField _f;
+        internal ScriptFieldRef(ScriptType t, ScriptField f) { _type = t; _f = f; }
+
+        public T Get(ScriptObject o)
+        {
+            if (!ReferenceEquals(o.Type, _type)) throw WrongType(o);
+            if (_f.IsRef) return (T)o.RefAt(_f)!;
+            return Unsafe.As<byte, T>(ref o.ValAt(_f));
+        }
+
+        public void Set(ScriptObject o, T value)
+        {
+            if (!ReferenceEquals(o.Type, _type)) throw WrongType(o);
+            if (_f.IsRef) { o.RefAt(_f) = value; return; }
+            if (Unsafe.SizeOf<T>() < 4) Unsafe.As<byte, int>(ref o.ValAt(_f)) = 0;
+            Unsafe.As<byte, T>(ref o.ValAt(_f)) = value;
+        }
+
+        Exception WrongType(ScriptObject o) => new SlimCsException($"{o.Type.Name} のオブジェクトに {_type.Name}.{_f.Name} は使えません", -1);
+    }
+
+    internal sealed class ScriptProp
+    {
+        public string Name = "";
+        public Type Type = null!;
+        public bool Get, Set;
+    }
+
     internal sealed class ScriptField
     {
         public string Name = "";
@@ -76,11 +125,13 @@ namespace SlimCs
         // The first 4 reference fields and 32 bytes of value fields live in the object itself (one allocation for a
         // small class); the rest in RX / VX. R0..R3 and V0..V3 are indexed as arrays: the static constructor checks
         // that the runtime laid them out next to each other.
+#pragma warning disable CS0649 // written through R0 / V0 + index
         internal object? R0, R1, R2, R3;
         public readonly ScriptType Type;
         internal readonly RefSlot[]? RX;
         internal readonly byte[]? VX;
         internal long V0, V1, V2, V3;
+#pragma warning restore CS0649
 
         public const int InlineRefs = 4, InlineBytes = 32;
 
@@ -109,24 +160,26 @@ namespace SlimCs
 
         public T Get<T>(string field)
         {
-            var f = Check<T>(field);
+            if (Type.Props.ContainsKey(field)) return Type.Cast<Func<ScriptObject, T>>(Type.Method("get_" + field), "get_" + field)(this);
+            var f = Check<T>(Type, field);
             if (f.IsRef) return (T)RefAt(f)!;
             return Unsafe.As<byte, T>(ref ValAt(f));
         }
 
         public void Set<T>(string field, T value)
         {
-            var f = Check<T>(field);
+            if (Type.Props.ContainsKey(field)) { Type.Cast<Action<ScriptObject, T>>(Type.Method("set_" + field), "set_" + field)(this, value); return; }
+            var f = Check<T>(Type, field);
             if (f.IsRef) { RefAt(f) = value; return; }
             if (Unsafe.SizeOf<T>() < 4) Unsafe.As<byte, int>(ref ValAt(f)) = 0; // bool / char live in int slots
             Unsafe.As<byte, T>(ref ValAt(f)) = value;
         }
 
-        ScriptField Check<T>(string field)
+        internal static ScriptField Check<T>(ScriptType type, string field)
         {
-            var f = Type.Field(field);
+            var f = type.Field(field);
             if (f.Runtime != typeof(T) && !(f.IsRef && !typeof(T).IsValueType && (typeof(T).IsAssignableFrom(f.Runtime) || f.Runtime.IsAssignableFrom(typeof(T)))))
-                throw new SlimCsException($"{Type.Name}.{field} は {f.Runtime.Name} です ({typeof(T).Name} で読み書きしました)", -1);
+                throw new SlimCsException($"{type.Name}.{field} は {f.Runtime.Name} です ({typeof(T).Name} で読み書きしました)", -1);
             return f;
         }
 

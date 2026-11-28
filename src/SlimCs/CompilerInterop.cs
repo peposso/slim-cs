@@ -195,6 +195,7 @@ namespace SlimCs
             if (tt is ScriptClassType sct)
             {
                 if (sct.Class.Fields.TryGetValue(m.Name, out var sf)) { m.M = new Member { Kind = MemberKind.ScriptField, SField = sf }; return m.Type = sf.Type; }
+                if (sct.Class.Props.TryGetValue(m.Name, out var sp)) { m.M = new Member { Kind = MemberKind.ScriptProperty, SProp = sp }; return m.Type = sp.Type; }
                 if (sct.Class.MethodIndex.ContainsKey(m.Name)) throw new SlimCsException($"メソッド '{m.Name}' は呼び出してください", m.Pos);
                 throw new SlimCsException($"{sct.Name} に '{m.Name}' はありません", m.Pos);
             }
@@ -882,6 +883,15 @@ namespace SlimCs
                 case MemberKind.Field:
                     EmitMemberAccess(SiteKind.FieldGet, mm.Field!, null, mm.IsStatic ? null : m.Target, null, dst < 0 ? Temp(m.Type!) : dst, m.Type!);
                     return;
+                case MemberKind.ScriptProperty:
+                {
+                    if (!mm.SProp!.Get) throw new SlimCsException($"プロパティ '{m.Name}' は読めません (get がありません)", m.Pos);
+                    var call = new CallExpr { Pos = m.Pos, Callee = new NameExpr { Pos = m.Pos, Name = ((ScriptClassType)m.Target.Type!).Name + ".get_" + m.Name } };
+                    call.Args.Add(m.Target);
+                    Bind(call);
+                    Into(call, dst < 0 ? Temp(m.Type!) : dst);
+                    return;
+                }
                 case MemberKind.ScriptField:
                 {
                     var f = mm.SField!;
@@ -923,6 +933,7 @@ namespace SlimCs
             {
                 case MemberKind.Field: return true;
                 case MemberKind.ScriptField: return true;
+                case MemberKind.ScriptProperty: return m.M.SProp!.Set;
                 case MemberKind.Property: return m.M.Property!.GetSetMethod(true) != null;
                 case MemberKind.StructField: return true; // its container is a place or can be stored back (checked when storing)
             }
@@ -1020,6 +1031,16 @@ namespace SlimCs
                 case MemberKind.ScriptField:
                     EmitStoreField(Any(m.Target), mm.SField!, src);
                     return;
+                case MemberKind.ScriptProperty:
+                {
+                    if (!mm.SProp!.Set) throw new SlimCsException($"プロパティ '{m.Name}' には代入できません (set がありません)", m.Pos);
+                    var call = new CallExpr { Pos = m.Pos, Callee = new NameExpr { Pos = m.Pos, Name = ((ScriptClassType)m.Target.Type!).Name + ".set_" + m.Name } };
+                    call.Args.Add(m.Target);
+                    call.Args.Add(new HoleExpr { Pos = m.Pos, Type = mm.SProp.Type, Slot = src });
+                    Bind(call);
+                    Into(call, -1);
+                    return;
+                }
                 case MemberKind.Property:
                     var setter = mm.Property!.GetSetMethod(true) ?? throw new SlimCsException($"プロパティ '{m.Name}' には代入できません (set がありません)", m.Pos);
                     EmitCallRaw(setter, mm.IsStatic ? null : m.Target, new[] { src }, -1);

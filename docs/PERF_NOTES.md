@@ -445,3 +445,16 @@ Assets/Tests/link.xml keeps Microsoft.CSharp whole, it only exists in those buil
 
 Limits: no static members, no inheritance / interfaces / properties, no object initializers, `List<Enemy>` holds
 ScriptObject (members need a typed variable), methods have at most 3 parameters (+ this).
+
+### Script classes, round 2 (2026-11-28)
+
+- Inlining: a function / method with an `=> expr` body that only reads its parameters (no call, assignment, lambda, outside
+  name) is compiled in place at each call: a fresh copy of the expression (Parser.ReparseBody), its parameters as aliases of
+  the argument slots (Compiler.Alias; PopAliases keeps the statement's temps). MiniRay ops 160.9M → 140.1M (O() and U()),
+  IL2CPP 218 → 205 ms. `SLIMCS_NOINLINE=1` or `=Name,Name` turns it off at compile time (for comparisons).
+  - First version emitted the inline code *after* the call (both ran; the results were right): +10M ops. The op counter
+    (SLIMCS_PROF) caught it, the tests could not — count ops after a codegen change.
+- Properties: auto properties are fields; `=> expr` / accessor bodies are methods get_X / set_X(value) (a getter `=> expr` is
+  inlined like any method). Host: `Get<T>` / `Set<T>` call the accessors.
+- Host handles: `type.Action<T1>("Damage")`, `type.Func<TR>("Describe")` return the method delegate (no lookup per call),
+  `type.Field<int>("Hp")` a ScriptFieldRef<T> with the resolved place.

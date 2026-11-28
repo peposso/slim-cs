@@ -50,6 +50,7 @@ namespace SlimCs
         public Type? DelegateType;
         public List<Token>? Tokens; public int TokenStart; // for re-parsing (return type inference)
         public (HashSet<string> Members, HashSet<string> Declared)? ClassCtx; // inside a script class method (re-parsing keeps the this.X rewrite)
+        public int BodyStart = -1; // `=> expr` body: its first token (a fresh copy of the expression for inlining: Parser.ReparseBody)
     }
     internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; }
     /// <summary>`e is T`, `e is T name`, `e is not T`, `e as T`.</summary>
@@ -105,6 +106,7 @@ namespace SlimCs
         public string Name = "";
         public List<(string? TypeName, Type? Type, string Name, int Pos)> Fields = new List<(string?, Type?, string, int)>();
         public List<(string Name, FuncDeclStmt Func)> Methods = new List<(string, FuncDeclStmt)>(); // ".ctor" included
+        public List<(string? TypeName, Type? Type, string Name, bool Get, bool Set, int Pos)> Props = new List<(string?, Type?, string, bool, bool, int)>(); // with accessor methods
         public ScriptClassType? Type;
     }
     internal sealed class ThrowStmt : Stmt { public Expr? Value; }
@@ -122,11 +124,12 @@ namespace SlimCs
         public LambdaInfo? Func; // a declared function: the local always holds this lambda (it cannot be assigned)
         public LambdaExpr? Pending; // `var f = x => ...`: the parameter types come from the first call (the compile restarts with them)
         public Global? Global;   // a value of the host (SetGlobal): copied into the slot when a run starts (it cannot be assigned)
-        public bool ReadOnly => Func != null || Global != null;
+        public bool ReadOnly => Func != null || Global != null || Alias;
         public int LamDepth;     // how deep in lambdas it was declared (0: the script itself)
+        public bool Alias;       // another name for a slot it does not own (an inlined call's parameter): no space to give back
     }
 
-    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup, ArrayLength, NullableHasValue, NullableValue, ScriptField }
+    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup, ArrayLength, NullableHasValue, NullableValue, ScriptField, ScriptProperty }
 
     /// <summary>What a NameExpr / MemberExpr resolved to (when it is not a local).</summary>
     internal sealed class Member
@@ -142,5 +145,6 @@ namespace SlimCs
         public bool IsStatic;
         public List<System.Reflection.MethodInfo>? Extensions; // MethodGroup made of extension methods (receiver = first argument)
         public ScriptField? SField;                // ScriptField: a field of a script class
+        public ScriptProp? SProp;                  // ScriptProperty: a property of a script class (get_X / set_X methods)
     }
 }

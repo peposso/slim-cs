@@ -139,3 +139,66 @@ class Big
         Assert.Equal(16 + (1 + 2 + 3 + 4 + 5 + 100) + 1, b.Invoke<int>("Sum"));
     }
 }
+
+public class ClassPropertyTests
+{
+    const string Box = @"
+class Box
+{
+    public int W { get; set; } = 2;
+    public int H { get; set; }
+    public int Area => W * H;
+    int _d;
+    public int Depth { get { return _d; } set { _d = value < 0 ? 0 : value; } }
+    public Box(int h) { H = h; }
+}
+";
+
+    [Theory]
+    [InlineData("var b = new Box(3); b.Area", 6)]
+    [InlineData("var b = new Box(3); b.W = 5; b.H += 1; b.Area", 20)]
+    [InlineData("var b = new Box(1); b.Depth = -4; b.Depth", 0)]
+    [InlineData("var b = new Box(1); b.Depth = 7; b.Depth++; b.Depth", 8)]
+    public void Properties(string body, int expected) => Assert.Equal(expected, SlimScript.Run(Box + body));
+
+    [Fact]
+    public void ReadOnlyProperty()
+    {
+        var ex = Assert.Throws<SlimCsException>(() => SlimScript.Run(Box + "var b = new Box(1); b.Area = 3; 0"));
+        Assert.Contains("Area", ex.Message);
+    }
+
+    [Fact]
+    public void PropertiesAndHandlesFromHost()
+    {
+        var prog = new SlimScript().Parse(Box + "0");
+        prog.Run();
+        var box = prog.Type("Box");
+        var b = box.New(4);
+        Assert.Equal(8, b.Get<int>("Area"));
+        b.Set("Depth", -1);
+        Assert.Equal(0, b.Get<int>("Depth"));
+        var area = box.Func<int>("get_Area");
+        var w = box.Field<int>("W");
+        w.Set(b, 10);
+        Assert.Equal(40, area(b));
+        Assert.Equal(10, w.Get(b));
+    }
+}
+
+/// <summary>`=> expr` functions that only read their parameters are compiled in place at each call.</summary>
+public class InlineTests
+{
+    [Theory]
+    [InlineData("int Sq(int x) => x * x; int x = 3; Sq(x + 1) + Sq(2)", 20)]
+    // a caller variable with the parameter's name, and one the body must not see
+    [InlineData("int F(int a) => a + 1; int a = 10; int b = 5; F(b) * 100 + a", 610)]
+    // arguments run once, in order
+    [InlineData("int G(int p, int q) => p * 10 + q; int k = 1; G(k++, k++) * 100 + k", 1203)]
+    // two inlined calls in one expression keep their temps apart
+    [InlineData("int A(int x, int y) => x + y; int M(int x, int y) => x * y; A(2, 3) + M(4, 5) + A(M(1, 2), 3)", 30)]
+    // recursion / calls: not inlined, still right
+    [InlineData("int Fact(int n) => n <= 1 ? 1 : n * Fact(n - 1); Fact(5)", 120)]
+    [InlineData("class V { public float X, Y; public V(float x, float y) { X = x; Y = y; } public float Dot(V o) => X * o.X + Y * o.Y; } var a = new V(1, 2); (int)a.Dot(new V(3, 4))", 11)]
+    public void Inlined(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}
