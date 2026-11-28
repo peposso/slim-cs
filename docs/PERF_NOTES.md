@@ -541,3 +541,11 @@ Current; the player's Dictionary<int,int> / List<int> have their own), so the de
 `UseIl2CppMethodPointers` now defaults to it. Confirmed: Win x64 IL2CPP and Android G127D report `IsIl2Cpp=True`,
 CoreCLR tests `False`. Perf rows still compile their plain `SlimCs` rows with pointers off (Workloads.Get) so history stays
 comparable; the `*Ptr` rows show what the default now gives (Dict Win 7.9 ms / Android 21.6 ms vs 11.0 / 42.0 without).
+
+## List<T>.Count / list[i] as VM ops
+
+`LdListCnt` / `LdList4` / `LdList8` / `LdListRef` read `_size` and `_items` at offsets measured once per List<T> type
+(`_size` by ClassFieldOffset, `_items` by scanning a fresh list for its array reference), bounds-checked against `_size`
+(ArgumentOutOfRangeException like List). Other element sizes (bool, short, structs) keep the call.
+ListFor (`for (i < l.Count) s += l[i]`, 100k ints): Win IL2CPP 1.68 → 0.93 ms (with or without pointers; native 0.12),
+Android 5.44 / 4.20 (ptr) → 3.62 ms. Probe works on both (same Unity class library field names).

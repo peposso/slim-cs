@@ -1117,6 +1117,7 @@ namespace SlimCs
                 }
                 else ops.Add(IsStruct(recvType) ? StructAddr(receiver) : Any(receiver));
                 recvType = method.DeclaringType!.IsValueType ? recvType : method.DeclaringType;
+                if (ListRead(method, ops, argOps)) return;
             }
             ops.AddRange(argOps);
             int lambdaSkip = -1;

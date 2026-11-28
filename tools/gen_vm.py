@@ -110,6 +110,14 @@ for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*
                      ('Ref', 'object?[]', 'refs[ip[1]] = a[i];', 'a[i] = refs[ip[3]];')]:
     add('LdElem' + n, 3, '{ ' + chk(t, 2) + ld + ' }')
     add('StElem' + n, 3, '{ ' + chk(t, 1) + st + ' }')
+# List<T>.Count / list[i] read straight from its fields (_size, _items at measured offsets): LdListCnt dst list offSize;
+# LdList* dst list idx offItems offSize
+LP = U + '.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[{0}])'
+LOBJ = 'var o = refs[ip[2]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); '
+add('LdListCnt', 3, '{ ' + LOBJ + '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref ' + LP.format(3) + '); }')
+for n, t, ld in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];'), ('8', 'long[]', '*(long*)(s + ip[1]) = a[i];'), ('Ref', 'object?[]', 'refs[ip[1]] = a[i];')]:
+    add('LdList' + n, 5, '{ ' + LOBJ + 'uint i = (uint)*(int*)(s + ip[3]); if (i >= (uint)' + U + '.As<byte, int>(ref ' + LP.format(5) + ')) VmHelpers.ThrowListIndex(s, (int)(ip - code)); '
+        + 'var a = ' + U + '.As<' + t + '>(' + U + '.As<byte, object>(ref ' + LP.format(4) + ')); ' + ld + ' }')
 # a[i] = b[j]: dstArr dstIdx srcArr srcIdx (load checked first, as LdElem then StElem)
 for n, t_ in [('4', 'int[]'), ('8', 'long[]')]:
     add('CpElem' + n, 4, '{ var b = ' + U + '.As<' + t_ + '>(refs[ip[3]]); uint j = (uint)*(int*)(s + ip[4]); if (b == null || j >= (uint)b.Length) VmHelpers.ThrowIndex(b, s, (int)(ip - code)); '
