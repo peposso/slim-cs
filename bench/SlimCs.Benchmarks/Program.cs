@@ -209,6 +209,8 @@ static class ProfRun
         foreach (var f in typeof(SlimScript).Assembly.GetType("SlimCs.Op")!.GetFields())
             if (f.IsLiteral && f.FieldType == typeof(int) && (int)f.GetValue(null)! is >= 0 and < 1024) names[(int)f.GetValue(null)!] = f.Name;
         SlimCs.Generated.SlimCsBindings.Register();
+        Prof.Calibrate();
+        Console.WriteLine($"Hit overhead {Prof.Overhead * 1e9 / System.Diagnostics.Stopwatch.Frequency:F1} ns");
         void One(string name, Action run)
         {
             run(); Prof.Reset(); run();
@@ -216,6 +218,13 @@ static class ProfRun
             Console.WriteLine($"== {name}: {tot:N0} ops");
             var idx = Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(i => Prof.Ops[i]).Take(14);
             foreach (var i in idx) Console.WriteLine($"  {names[i],-14} {Prof.Ops[i] * 100.0 / tot,5:F1}%");
+            // time per op (Hit overhead subtracted): where the time goes, and the slow ops
+            double tick = 1e9 / System.Diagnostics.Stopwatch.Frequency;
+            double net(int i) => Math.Max(0, Prof.Ticks[i] - Prof.Overhead * Prof.Ops[i]);
+            double totT = 0; for (int i = 0; i < 1024; i++) totT += net(i);
+            Console.WriteLine($"  time (net {totT * tick / 1e6:F1} ms, {totT * tick / tot:F2} ns/op):");
+            foreach (var i in Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(net).Take(10))
+                Console.WriteLine($"    {names[i],-14} {net(i) * 100 / totT,5:F1}%  {net(i) * tick / Prof.Ops[i],7:F2} ns/op  x{Prof.Ops[i]:N0}");
             var pr = Enumerable.Range(0, 1024 * 1024).Where(i => Prof.Pairs[i] > 0).OrderByDescending(i => Prof.Pairs[i]).Take(8);
             Console.Write("  pairs:");
             foreach (var i in pr) Console.Write($" {names[i / 1024]}>{names[i % 1024]} {Prof.Pairs[i] * 100.0 / tot:F1}%;");

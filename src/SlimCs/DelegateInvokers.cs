@@ -46,6 +46,17 @@ namespace SlimCs
         }
     }
 
+    /// <summary>EnumCur: writes IEnumerator&lt;T&gt;.Current into a slot (made per element type with MakeGenericType).</summary>
+    internal abstract unsafe class EnumReader
+    {
+        public abstract void Read(object e, byte* s, object?[] r, int dst);
+    }
+
+    internal sealed unsafe class EnumReader<T> : EnumReader
+    {
+        public override void Read(object e, byte* s, object?[] r, int dst) => V.W(s, r, dst, Unsafe.As<System.Collections.Generic.IEnumerator<T>>(e).Current);
+    }
+
     internal static class DelegateInvokers
     {
         static readonly Dictionary<MethodInfo, Invoker?> Cache = new Dictionary<MethodInfo, Invoker?>(MemberComparer.Instance);

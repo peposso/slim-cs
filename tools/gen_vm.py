@@ -233,6 +233,11 @@ add('ClsMethod', 3, 'VmHelpers.SetMethod(pool[ip[1]], ip[2], refs[ip[3]]);')
 # 12-byte structs (Vector3): one instruction instead of a block copy
 add('Mov12', 2, '{ byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); }')
 add('Mov12x2', 4, '{ byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(int*)(d0 + 8) = *(int*)(a0 + 8); *(long*)d1 = *(long*)a1; *(int*)(d1 + 8) = *(int*)(a1 + 8); }')
+# foreach over IEnumerable<T> (CompilerArrays.ForeachEnumerator): MoveNext through the interface, Current through a typed
+# reader (EnumReader<T>, no boxing) instead of a reflection call per element (struct enumerators that hold references)
+add('EnumMove', 2, 'if (!' + U + '.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; }')
+add('EnumMoveJ', 2, 'if (' + U + '.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; }')
+add('EnumCur', 3, U + '.As<EnumReader>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]);')
 # function call result: Mov dst result; Jmp end (the fast path of EmitFuncCall)
 add('MovJmp4', 3, '*(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;')
 add('MovJmp', 3, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;')
@@ -268,7 +273,7 @@ PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX'
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',
         'ToStrI32', 'ToStrI64', 'ToStrF32', 'ToStrF64', 'ToStrBool', 'ToStrChar', 'ToStrU32', 'ToStrU64',
         'IsInst', 'AsRef', 'IsNotNull', 'CloneBox'}
-HOST = {'CallW', 'CallD', 'CallR', 'Box', 'Unbox', 'ToStrRef', 'LdElemBox', 'StElemBox'}
+HOST = {'EnumMove', 'EnumMoveJ', 'EnumCur', 'CallW', 'CallD', 'CallR', 'Box', 'Unbox', 'ToStrRef', 'LdElemBox', 'StElemBox'}
 NEVER = {'Ret', 'RetJ', 'MkLambda', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
 
 def tier(n):

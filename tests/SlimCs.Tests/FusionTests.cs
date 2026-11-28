@@ -85,3 +85,30 @@ public class LongBranchTests
     [InlineData("uint x = 0xFFFFFFF0u; (int)((x >> 4) % 1000u) + (x / 3u > 1000u ? 1 : 0)", 456)]
     public void Branches(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>foreach over IEnumerable&lt;T&gt; by EnumMove / EnumCur (no reflection per element).</summary>
+public class ForeachFastTests
+{
+    [Fact]
+    public void Collections()
+    {
+        var d = new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1, ["bb"] = 2 };
+        Assert.Equal(5, SlimScript.Compile<System.Collections.Generic.Dictionary<string, int>, int>("d", "int n = 0; foreach (var kv in d) n += kv.Key.Length * kv.Value; n")(d));
+        var di = new System.Collections.Generic.Dictionary<int, int> { [1] = 10, [2] = 20, [30] = 300 };
+        Assert.Equal(30, SlimScript.Compile<System.Collections.Generic.Dictionary<int, int>, int>("d", "int n = 0; foreach (var kv in d) { if (kv.Key > 10) break; n += kv.Value; } n")(di));
+        Assert.Equal(330, SlimScript.Compile<System.Collections.Generic.Dictionary<int, int>, int>("d", "int n = 0; foreach (int v in d.Values) n += v; n")(di));
+        var l = new System.Collections.Generic.List<int> { 1, 2, 3 };
+        Assert.Equal(6L, SlimScript.Compile<System.Collections.Generic.List<int>, long>("l", "long s = 0; foreach (long x in l) s += x; s")(l)); // int -> long
+        var lo = new System.Collections.Generic.List<object> { "ab", "c" };
+        Assert.Equal(3, SlimScript.Compile<System.Collections.Generic.List<object>, int>("l", "int n = 0; foreach (string s in l) n += s.Length; n")(lo)); // checked cast
+        Assert.Equal(6, SlimScript.Run("int n = 0; foreach (var c in \"abcdef\") n++; n"));
+    }
+
+    [Fact]
+    public void ChangingTheListThrowsLikeCSharp()
+    {
+        var l = new System.Collections.Generic.List<int> { 1, 2, 3 };
+        var f = SlimScript.CompileAction<System.Collections.Generic.List<int>>("l", "foreach (var x in l) l.Add(x);");
+        Assert.Throws<InvalidOperationException>(() => f(l));
+    }
+}

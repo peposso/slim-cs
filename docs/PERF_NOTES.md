@@ -458,3 +458,22 @@ ScriptObject (members need a typed variable), methods have at most 3 parameters 
   inlined like any method). Host: `Get<T>` / `Set<T>` call the accessors.
 - Host handles: `type.Action<T1>("Damage")`, `type.Func<TR>("Describe")` return the method delegate (no lookup per call),
   `type.Field<int>("Hp")` a ScriptFieldRef<T> with the resolved place.
+
+## Time per op (SLIMCS_PROF, 2026-11-28)
+
+`prof` now also times ops: Prof.Hit takes Stopwatch.GetTimestamp and charges the gap to the previous op, minus the Hit
+overhead (Prof.Calibrate, ~20.7 ns on this machine). Ops of ~1 ns vanish in the overhead; what shows are the slow ops
+(CoreCLR, net ns per op):
+
+| op | ns | where |
+|---|---|---|
+| CallR | **398** | Dict: `foreach (var kv in dict)` — Dictionary.Enumerator is a struct holding references (kept boxed), so MoveNext / Current went through reflection |
+| CallF / RetF / RetJ | 12–21 | recursion (the callee's region is saved and restored per call): BinTrees 77 %, QSort 98 % of the net time |
+| NewObj | 17 | script object allocation (host `new TreeNode` via CallW: 11) |
+| CallD | 15 | delegate invokers (TryGetValue, indexer) |
+| Concat / ToStrI32 | 17.5 / 7 | Fnv (host string work) |
+
+Fix for the first: foreach over any IEnumerable<T> (not arrays / strings, not Nullable elements) uses EnumMove / EnumMoveJ
+(MoveNext through the interface) and EnumCur (Current through an EnumReader<T> made with MakeGenericType: no boxing).
+Per element on CoreCLR: Dictionary 722 → 16.6 ns, dict.Values 605 → 11.6 ns, List<int> 15.8 (Count + indexer calls) → 9.7 ns
+(and changing the list while it runs now throws, as in C#). IL2CPP Dict workload 25.3 → 11.7 ms (6.5x → 2.7x native).

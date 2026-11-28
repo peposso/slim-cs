@@ -1,14 +1,45 @@
 #if SLIMCS_PROF
 namespace SlimCs
 {
-    /// <summary>Dynamic opcode counts (build with -p:DefineConstants=SLIMCS_PROF). Prev/op pairs show fusion candidates.</summary>
+    /// <summary>
+    /// Dynamic opcode counts and times (build with -p:DefineConstants=SLIMCS_PROF). Prev/op pairs show fusion candidates.
+    /// Time: the gap between two Hits is charged to the first op (a host call made by an op, and the host after Ret, count
+    /// for that op; Ext ops are one row). Hit itself costs about Overhead ticks: subtract it (Calibrate).
+    /// </summary>
     public static class Prof
     {
         public static readonly long[] Ops = new long[1024];
         public static readonly long[] Pairs = new long[1024 * 1024];
+        public static readonly long[] Ticks = new long[1024];
         static int _prev;
-        public static void Hit(int op) { Ops[op]++; Pairs[_prev * 1024 + op]++; _prev = op; }
-        public static void Reset() { System.Array.Clear(Ops, 0, Ops.Length); System.Array.Clear(Pairs, 0, Pairs.Length); _prev = 0; }
+        static long _last;
+        public static double Overhead; // ticks per Hit with nothing in between
+
+        public static void Hit(int op)
+        {
+            long t = System.Diagnostics.Stopwatch.GetTimestamp();
+            Ticks[_prev] += t - _last;
+            _last = t;
+            Ops[op]++; Pairs[_prev * 1024 + op]++; _prev = op;
+        }
+
+        public static void Reset()
+        {
+            System.Array.Clear(Ops, 0, Ops.Length); System.Array.Clear(Pairs, 0, Pairs.Length); System.Array.Clear(Ticks, 0, Ticks.Length);
+            _prev = 0; _last = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
+        public static void Calibrate()
+        {
+            const int n = 2_000_000;
+            for (int k = 0; k < 3; k++)
+            {
+                Reset();
+                for (int i = 0; i < n; i++) Hit(1023);
+                Overhead = (double)Ticks[1023] / n;
+            }
+            Reset();
+        }
     }
 }
 #endif

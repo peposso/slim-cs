@@ -291,8 +291,10 @@ namespace SlimCs
             var lenExpr = new MemberExpr { Pos = fe.Pos, Target = collName, Name = lenName };
             Type lt;
             try { lt = Bind(lenExpr); } catch (SlimCsException) { lt = TVoid; }
-            if (lt != TInt || !(ct.IsArray || HasIntIndexer(ct)))
+            if (lt != TInt || !(ct.IsArray || HasIntIndexer(ct)) || (!ct.IsArray && ct != TString && FastEnumerable(ct) != null))
             {
+                // IEnumerable<T>: its enumerator, like C# (List<T>: 9.7 vs 15.8 ns per element by Count / indexer calls on CoreCLR,
+                // and a change of the list while it runs throws as in C#); arrays and strings keep the index loop
                 ForeachEnumerator(fe, coll, mark);
                 return;
             }
@@ -353,6 +355,7 @@ namespace SlimCs
         void ForeachEnumerator(ForeachStmt fe, Local coll, int mark)
         {
             var ct = coll.Type;
+            if (!ct.IsValueType && FastEnumerable(ct) is Type elemT) { ForeachFast(fe, coll, mark, elemT); return; }
             var getEnum = ct.GetMethod("GetEnumerator", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
             Type? et = getEnum?.ReturnType;
             if (getEnum == null || !IsSupported(et!) || !HasEnumeratorShape(et!))
@@ -398,6 +401,67 @@ namespace SlimCs
             PopScope(inner);
             Mark(cont);
             Jump(MoveNext(), true, top);
+            EndStatement();
+            Mark(brk);
+            DisposeEnumerator(e);
+            EndStatement();
+            PopScope(mark);
+        }
+
+        /// <summary>T of the IEnumerable&lt;T&gt; ct implements, when its values fit a slot as they are (not Nullable).</summary>
+        Type? FastEnumerable(Type ct)
+        {
+            foreach (var it in SelfAndInterfaces(ct))
+                if (it.IsGenericType && it.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                {
+                    var t = it.GetGenericArguments()[0];
+                    return IsSupported(t) && !IsNullable(t) && !t.IsPointer ? t : null;
+                }
+            return null;
+        }
+
+        /// <summary>
+        /// foreach over IEnumerable&lt;T&gt;: e = ((IEnumerable&lt;T&gt;)coll).GetEnumerator() (a struct enumerator is boxed once);
+        /// EnumMove / EnumMoveJ call MoveNext through the interface, EnumCur writes Current with a typed reader.
+        /// </summary>
+        void ForeachFast(ForeachStmt fe, Local coll, int mark, Type t)
+        {
+            var it = typeof(IEnumerable<>).MakeGenericType(t);
+            var et = typeof(IEnumerator<>).MakeGenericType(t);
+            int n = _hidden++;
+            var e = Declare("$e" + n, et, fe.Pos);
+            EmitCall(it.GetMethod("GetEnumerator")!, new NameExpr { Pos = fe.Pos, Name = coll.Name }, Array.Empty<Expr>(), e.Slot);
+            EndStatement();
+            Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : t);
+            bool castRef = IsRef(t) && IsRef(vt) && !vt.IsAssignableFrom(t);
+            if (!castRef && !ExplicitlyConvertible(t, vt)) throw new SlimCsException($"{Name(t)} を {Name(vt)} の変数に入れられません (暗黙の変換がありません)", fe.Pos);
+            int reader = PoolIndex(Activator.CreateInstance(typeof(EnumReader<>).MakeGenericType(t)));
+
+            var top = new Label();
+            var cont = new Label();
+            var brk = new Label();
+            EmitJump(Op.EnumMove, brk, e.Slot); // rotated loop
+            Mark(top);
+            Step(fe.Pos);
+            int inner = PushScope();
+            var v = Declare(fe.Name, vt, fe.Pos);
+            if (vt == t) Emit(Op.EnumCur, v.Slot, e.Slot, reader);
+            else
+            {
+                int tmp = Temp(t);
+                Emit(Op.EnumCur, tmp, e.Slot, reader);
+                if (castRef) Emit(Op.CastRef, v.Slot, tmp, PoolIndex(vt));
+                else EmitConvert(v.Slot, tmp, t, vt);
+            }
+            EndStatement();
+            _loops.Add((brk, cont, _fins.Count));
+            _enums.Add((e, _lamDepth));
+            Statement(fe.Body);
+            _enums.RemoveAt(_enums.Count - 1);
+            _loops.RemoveAt(_loops.Count - 1);
+            PopScope(inner);
+            Mark(cont);
+            EmitJump(Op.EnumMoveJ, top, e.Slot);
             EndStatement();
             Mark(brk);
             DisposeEnumerator(e);
