@@ -162,7 +162,6 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         static unsafe int* Enter(LambdaInfo info, int ret, int kind, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code, int vlen = -1, int rlen = -1)
         {
-            // a script with try runs on ExecEh, whose handler lookup goes by the code body the loop was entered for: nested loop
             LamSaved? sv = null;
             int* busy = (int*)(s + info.BusySlot);
             if (*busy != 0) { sv = vlen < 0 ? info.Save(s, refs) : info.Save(s, refs, vlen, rlen); CopyArgsSaved(info, sv, a, n, s, refs); }
@@ -253,38 +252,6 @@ namespace SlimCs
                         else System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + p[i], from, (uint)(kind - 16));
                     }
                 }
-        }
-
-        /// <summary>The call runs in a VM loop of its own (scripts with try).</summary>
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        static unsafe void CallNested(LambdaInfo info, int rk, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code)
-        {
-            int* busy = (int*)(s + info.BusySlot);
-            if (*busy == 0)
-            {
-                var p = info.ParamSlots;
-                for (int i = 0; i < n; i++) CopyKind(a[2 * i], s, refs, p[i], a[2 * i + 1]);
-                *busy = 1;
-                RunNested(info, code, s, refs, pool);
-                *busy = 0;
-                if (rk != 0) CopyKind(rk, s, refs, dst, info.ResultSlot);
-                return;
-            }
-            var sv = info.Save(s, refs, true);
-            CopyArgsSaved(info, sv, a, n, s, refs);
-            object? rref = null;
-            int size = rk == 0 || rk == 3 ? 0 : rk == 1 ? 4 : rk == 2 ? 8 : rk - 16;
-            byte* rval = stackalloc byte[size + 8];
-            try
-            {
-                RunNested(info, code, s, refs, pool);
-                // the result is read before the region is put back; the destination may be inside the region
-                if (rk == 3) rref = refs[info.ResultSlot];
-                else if (size > 0) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(rval, s + info.ResultSlot, (uint)size);
-            }
-            finally { info.Restore(sv, s, refs); }
-            if (rk == 3) refs[dst] = rref;
-            else if (size > 0) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + dst, rval, (uint)size);
         }
 
         public static void BadOpcode(int op) => throw new System.InvalidOperationException("bad opcode " + op);
