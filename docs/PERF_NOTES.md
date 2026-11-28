@@ -617,3 +617,5 @@ nested objects / arrays, numbers). Findings:
   PtrToRef / RefToPtr round trip (`ChkPtr` on the raw pointer). Checked on Win IL2CPP ([CHECK] line of the perf player).
   MiniJson ptr 52 → 50 ms (its own code has few chains). run-perf.ps1 / run-android.ps1 now flag missing AotHints as [NG]
   (run-perf exits 2): such a row measured a slow fallback.
+- Android G127D (ARM64): [CHECK] null receiver → NullReferenceException, chained Append correct; [OFFSET] UnsafeUtility
+  offsets equal the probes (same values as Win). MiniJson: native 50.2 ms, delegates 345 ms (6.9x), pointers 160 ms (3.2x).
