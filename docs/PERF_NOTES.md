@@ -619,3 +619,26 @@ nested objects / arrays, numbers). Findings:
   (run-perf exits 2): such a row measured a slow fallback.
 - Android G127D (ARM64): [CHECK] null receiver → NullReferenceException, chained Append correct; [OFFSET] UnsafeUtility
   offsets equal the probes (same values as Win). MiniJson: native 50.2 ms, delegates 345 ms (6.9x), pointers 160 ms (3.2x).
+
+## Dispatch experiment: switch vs call threading (ThreadingProbe.cs)
+
+A 9-op register VM, one 7-instruction loop body, n = 1M (7M instructions), the same code for every dispatcher:
+Switch (one switch loop), FnPtr (handler per instruction through C# `delegate*`, loop `ip = fn[ip](ip, r)`),
+NativePtr (IL2CPP: the handlers' native methodPointer through `delegate* unmanaged`), Tail (each handler calls the next
+handler itself, back to the loop every 256 steps).
+
+| ms (vs native) | CoreCLR | Win IL2CPP | Android G127D IL2CPP |
+|---|---|---|---|
+| Native C# loop | 0.62 | 0.60 | 0.96 |
+| Switch | 4.5 (7x) | 4.3-6.6 (7-11x) | 24.6 (26x) |
+| FnPtr | 16.6 (26x) | 10.3-11.2 (17-19x) | 25.5 (27x) |
+| NativePtr | - | 10.3-11.2 (17-19x) | 25.5 (27x) |
+| Tail | 4.2 (7x) | 52.7 (88x) | 34.0 (35x) |
+
+- Call threading never beats the switch: Win IL2CPP 2.4x slower (a call + return per instruction, ip / registers
+  through memory), Android equal (both ~3.6 ns per instruction there: one hot indirect branch either way).
+- On IL2CPP a managed function pointer is the MethodInfo*; the call is `il2cpp_codegen_get_direct_method_pointer(mi)`
+  (one load) then a direct call: FnPtr and NativePtr are the same speed.
+- Tail calls are only cheap on the CoreCLR JIT; IL2CPP's C++ keeps them as real calls (and the extra MethodInfo* argument).
+- il2cpp.exe crashes (NullReferenceException in GenericsCollection.Inflater) on an array of `delegate*<...>`: use void*.
+Conclusion: keep the switch VM; per-instruction work (fusions, fewer copies) is where time goes.

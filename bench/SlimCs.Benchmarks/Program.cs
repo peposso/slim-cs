@@ -77,6 +77,12 @@ static class Quick
         Work("Fnv", SlimCs.Workloads.Fnv.Script, n => SlimCs.Workloads.Fnv.Native(n), 100000);
         Work("Sieve", SlimCs.Workloads.Sieve.Script, n => SlimCs.Workloads.Sieve.Native(n), 2000000);
         Work("Dict", SlimCs.Workloads.DictCount.Script, n => SlimCs.Workloads.DictCount.Native(n), 200000);
+        // dispatch experiment (ThreadingProbe.cs): switch vs call threading through function pointers, n = 1M
+        foreach (var (nm, fn) in new (string, Func<int, long>)[] { ("Switch", SlimCs.Workloads.ThreadingProbe.Switch), ("FnPtr", SlimCs.Workloads.ThreadingProbe.FnPtr), ("Tail", SlimCs.Workloads.ThreadingProbe.Tail) })
+        {
+            if (fn(1000000) != SlimCs.Workloads.ThreadingProbe.Native(1000000)) throw new Exception(nm + ": result differs");
+            Row("Th." + nm, () => SlimCs.Workloads.ThreadingProbe.Native(1000000), () => fn(1000000));
+        }
         // an unmodified OSS source as a script: MiniJSON parse + serialize (MiniJsonBench.g.cs)
         Work("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, n => SlimCs.Workloads.MiniJsonBench.Native(n), 2000);
     }
