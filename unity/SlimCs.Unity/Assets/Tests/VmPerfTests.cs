@@ -416,6 +416,20 @@ namespace SlimCs.PerfTests
                 return () => _sinkL = f(40);
             },
             // Algorithms.cs: everyday algorithms (quicksort, CRC-32, FNV-1a, sieve, Dictionary counting)
+            // MiniJsonBench.g.cs: the unmodified MiniJSON source parsing + serializing 2000 records
+            ["MiniJson.Native"] = () => () => _sinkL = SlimCs.Workloads.MiniJsonBench.Native(2000),
+            ["MiniJson.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.MiniJsonBench.Script);
+                Assert.AreEqual(SlimCs.Workloads.MiniJsonBench.Native(2000), f(2000));
+                return () => _sinkL = f(2000);
+            },
+            ["MiniJson.SlimCsPtr"] = () => Ptr(() =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.MiniJsonBench.Script);
+                Assert.AreEqual(SlimCs.Workloads.MiniJsonBench.Native(2000), f(2000));
+                return () => _sinkL = f(2000);
+            }),
             ["QSort.Native"] = () => () => _sinkL = SlimCs.Workloads.QuickSort.Native(200000),
             ["QSort.SlimCs"] = () =>
             {

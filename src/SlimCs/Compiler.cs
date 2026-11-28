@@ -138,10 +138,9 @@ namespace SlimCs
             EhEntry[]? eh = c._eh.Count == 0 && !c._ehOps ? null : c._eh.ToArray();
             if (eh != null)
             {
+                // calls stay in the loop: an exception is matched against the function running at the throw, then its callers
+                // (VmHelpers.HandleEh walks the frame's call records); lambdas invoked from the host run on ExecEh too
                 foreach (var o in c._pool) if (o is LambdaInfo li) li.Eh = eh;
-                // a script with try calls its functions in VM loops of their own (the handler lookup goes by the code body):
-                // every fast call takes its slow path. `JmpIf busy, slow` becomes `Jmp slow` (the third word is never reached)
-                foreach (int pos in c._busyJumps) { c._code[pos] = Op.Jmp; c._code[pos + 1] = c._code[pos + 2]; }
             }
             GlobalSlot[]? globals = null;
             if (c._globals.Count > 0)

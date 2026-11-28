@@ -18,7 +18,7 @@ namespace SlimCs
     internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; }
     internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
     internal sealed class CallExpr : Expr { public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
-    internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor;
+    internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; public System.Reflection.MethodInfo? Factory; /* new string(...): StringCtors (IL2CPP cannot invoke string constructors) */
         // `{ A = 1 }` / `{ 1, 2 }` / `{ ["k"] = v }`: assignments and Add calls on Hole (the new object)
         public List<Expr>? Init; public HoleExpr? Hole;
         public CallExpr? ScriptCtor; // a script class: the call of its constructor function (first argument: the new object)

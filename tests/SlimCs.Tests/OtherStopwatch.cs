@@ -53,3 +53,33 @@ namespace SlimCs.Tests
         }
     }
 }
+
+namespace SlimCs.Tests
+{
+    public class EhAcrossCallsTests
+    {
+        [Fact]
+        public void CatchInCallerOfThrowingCallee()
+        {
+            var f = SlimScript.Compile<int, string>("k", @"
+string log = """";
+int Boom(int n) { if (n == 0) throw new System.InvalidOperationException(""x""); return Boom(n - 1) + 1; }
+int Safe(int n) { try { return Boom(n); } catch (System.InvalidOperationException) { log += ""c""; return -1; } finally { log += ""f""; } }
+int Twice(int n) => Safe(n) + Safe(n);
+int r = Twice(k);
+r = r + Safe(k);   // the functions are callable again: busy marks / saved regions were put back
+log + r");
+            Assert.Equal("cfcfcf-3", f(3));
+        }
+
+        [Fact]
+        public void UncaughtLeavesScript()
+        {
+            var f = SlimScript.Compile<int, int>("k", @"
+int Deep(int n) { try { if (n == 0) throw new System.ArgumentException(""a""); return Deep(n - 1); } finally { } }
+Deep(k)");
+            Assert.ThrowsAny<System.Exception>(() => f(5));
+            Assert.ThrowsAny<System.Exception>(() => f(2)); // runs again after an exception
+        }
+    }
+}

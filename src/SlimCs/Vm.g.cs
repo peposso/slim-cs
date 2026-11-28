@@ -286,6 +286,7 @@ namespace SlimCs
         public static void ExecEh(int* code, byte* s, object?[] refs, object?[] pool, int entry, EhEntry[] eh)
         {
             int* ip = code + entry;
+            int baseH = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!).StackOffset; // calls made in this loop sit above
             while (true)
             {
                 try
@@ -559,10 +560,10 @@ namespace SlimCs
                 }
                 catch (System.Exception ex)
                 {
-                    int h = VmHelpers.FindHandler(eh, entry, (int)(ip - code), ex);
-                    if (h < 0) { *(int*)(s - 24) = (int)(ip - code); throw; }
-                    refs[eh[h].ExRef] = ex;
-                    ip = code + eh[h].Handler;
+                    int at = (int)(ip - code);
+                    int h = VmHelpers.HandleEh(eh, entry, at, ex, refs, pool, baseH);
+                    if (h < 0) { *(int*)(s - 24) = at; throw; }
+                    ip = code + h;
                 }
             }
         }

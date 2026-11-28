@@ -80,6 +80,23 @@ namespace SlimCs
         public void PushHost() => PushRaw(0, 0);
 
         /// <summary>An exception left the VM: drops the calls above the given height and marks their lambdas as not running.</summary>
+        /// <summary>Entry offset of the function the newest call record runs (fast record: found by its busy slot).</summary>
+        public int TopEntry(object?[] pool)
+        {
+            int tag = Top[-1];
+            if (tag > 0) return Calls[tag - 1].Info.Entry;
+            foreach (var o in pool) if (o is LambdaInfo li && li.BusySlot == -tag) return li.Entry;
+            return -1;
+        }
+
+        /// <summary>Drops the newest call record (as Unwind does) and returns its return offset.</summary>
+        public int PopOne()
+        {
+            int ret = Top[-2];
+            Unwind(StackOffset - 2);
+            return ret;
+        }
+
         public void Unwind(int offset)
         {
             int* t = Top, to = _stack + offset;

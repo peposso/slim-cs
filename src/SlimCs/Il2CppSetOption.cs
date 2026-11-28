@@ -33,6 +33,25 @@ namespace SlimCs
         public static void Throw(object? e) => throw (e as System.Exception ?? new System.NullReferenceException());
         public static void Rethrow(object? e) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture((System.Exception)e!).Throw();
 
+        /// <summary>
+        /// An exception in ExecEh at code offset ip: the handler of the function running there (the callee of the newest call
+        /// made in this loop, else the loop's own code), else that call is dropped and its caller is searched at the call site.
+        /// Returns where to continue (the exception stored), or -1: none in this loop (the calls above baseH stay for Unwind).
+        /// </summary>
+        public static int HandleEh(EhEntry[] eh, int entry, int ip, System.Exception ex, object?[] refs, object?[] pool, int baseH)
+        {
+            var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            while (true)
+            {
+                bool inCall = f.StackOffset > baseH;
+                int owner = inCall ? f.TopEntry(pool) : entry;
+                int h = FindHandler(eh, owner, ip, ex);
+                if (h >= 0) { refs[eh[h].ExRef] = ex; return eh[h].Handler; }
+                if (!inCall) return -1;
+                ip = f.PopOne() - 1; // inside the call instruction of the caller
+            }
+        }
+
         /// <summary>Innermost handler of the code body starting at `owner` that covers ip and accepts ex; -1 if none.</summary>
         public static int FindHandler(EhEntry[] eh, int owner, int ip, System.Exception ex)
         {
@@ -144,7 +163,6 @@ namespace SlimCs
         static unsafe int* Enter(LambdaInfo info, int ret, int kind, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code, int vlen = -1, int rlen = -1)
         {
             // a script with try runs on ExecEh, whose handler lookup goes by the code body the loop was entered for: nested loop
-            if (info.Eh != null) { CallNested(info, kind, dst, a, n, s, refs, pool, code); return code + ret; }
             LamSaved? sv = null;
             int* busy = (int*)(s + info.BusySlot);
             if (*busy != 0) { sv = vlen < 0 ? info.Save(s, refs) : info.Save(s, refs, vlen, rlen); CopyArgsSaved(info, sv, a, n, s, refs); }

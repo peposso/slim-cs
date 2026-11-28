@@ -577,3 +577,23 @@ the whole region.
   16 bytes keeps it in locals across the restore instead of calling ReturnRecursive (stackalloc).
 - Win IL2CPP, 3 rounds: QSort 55 → 43 ms (3.6x native), Fib 2.70 → 2.44 ms; BinTrees 148 ms unchanged (its live prefix
   is most of the region: the remaining cost there is the call machinery and NewObj, not the copies).
+
+## MiniJSON workload (unmodified OSS source as a script)
+
+`MiniJsonBench.g.cs` (tools/gen_minijson_bench.py): MiniJSON parses then serializes 2000 records (strings with escapes,
+nested objects / arrays, numbers). Findings:
+- **IL2CPP cannot invoke string constructors** (`new string(char[])` by reflection or pointer: "All String constructors
+  should be redirected to String.CreateString"). Scripts' `new string(...)` now call SlimCs.StringCtors.Create overloads.
+- **A `try` anywhere (here: `using` in MiniJSON's Parser) made every function call slow**: the script ran on ExecEh and
+  each call started a nested VM loop (CallF 49 ns, 25% of the time). Now calls stay in the loop: on an exception
+  VmHelpers.HandleEh matches the handlers of the function running at the throw (found from the newest call record:
+  slow record's Info, fast record's busy slot), then drops that call and searches its caller at the call site.
+  Profiled net time 134 → 48 ms (CoreCLR); remaining time is 78% CallD (StringReader.Peek/Read, StringBuilder.Append,
+  Convert.ToChar through delegates).
+
+| MiniJson (Win IL2CPP) | ms | vs native |
+|---|---|---|
+| Native | 12.1 | |
+| SlimCs (delegates) | 111 → 98 | 8.1x |
+| SlimCs + method pointers (IL2CPP default) | 78 → 66 | 5.5x |
+| CoreCLR | 48 (native 13) | 3.7x |

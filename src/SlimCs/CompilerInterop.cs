@@ -763,6 +763,14 @@ namespace SlimCs
                 return n.Type = t;
             }
             if ((IsStruct(t) || IsBoxed(t)) && n.Args.Count == 0) { n.Type = t; BindInitializer(n); return t; } // zero-init
+            if (t == typeof(string))
+            {
+                // IL2CPP: string constructors cannot be called (by reflection or pointer: "redirected to String.CreateString")
+                n.Factory = (MethodInfo?)PickOverload(typeof(StringCtors).GetMethods(BindingFlags.Public | BindingFlags.Static), n.Args)
+                    ?? throw new SlimCsException(NoMatch("string のコンストラクタ", n.Args, t.GetConstructors()), n.Pos);
+                FinalizeRefArgs(n.Factory, n.Args);
+                return n.Type = t;
+            }
             n.Ctor = PickOverload(t.GetConstructors(), n.Args)
                 ?? throw new SlimCsException(NoMatch(t.Name + " のコンストラクタ", n.Args, t.GetConstructors()), n.Pos);
             FinalizeRefArgs(n.Ctor, n.Args);
@@ -1338,7 +1346,7 @@ namespace SlimCs
                 int tmp = Temp(n.Type!);
                 if (n.Ctor == null && IsBoxed(n.Type!)) { EmitConst(tmp, ConvertConstDefault(n.Type!), n.Type!); Emit(Op.CloneBox, tmp, tmp); }
                 else if (n.Ctor == null) Emit(Op.ZeroBytes, tmp, SlimBindings.SizeOf(n.Type!));
-                else EmitCall(n.Ctor, null, n.Args, tmp);
+                else EmitCall(n.Factory ?? (MethodBase)n.Ctor, null, n.Args, tmp);
                 n.Hole!.Slot = tmp;
                 foreach (var x in n.Init) Into(x, -1);
                 if (dst >= 0) EmitMove(dst, tmp, n.Type!);
@@ -1346,6 +1354,7 @@ namespace SlimCs
             }
             if (dst < 0) dst = Temp(n.Type!);
             if (n.Ctor == null && IsBoxed(n.Type!)) { EmitConst(dst, ConvertConstDefault(n.Type!), n.Type!); return; }
+            if (n.Factory != null) { EmitCall(n.Factory, null, n.Args, dst); return; }
             if (n.Ctor == null) { Emit(Op.ZeroBytes, dst, SlimBindings.SizeOf(n.Type!)); return; }
             EmitCall(n.Ctor, null, n.Args, dst);
         }

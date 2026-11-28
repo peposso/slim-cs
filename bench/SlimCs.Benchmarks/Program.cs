@@ -77,6 +77,8 @@ static class Quick
         Work("Fnv", SlimCs.Workloads.Fnv.Script, n => SlimCs.Workloads.Fnv.Native(n), 100000);
         Work("Sieve", SlimCs.Workloads.Sieve.Script, n => SlimCs.Workloads.Sieve.Native(n), 2000000);
         Work("Dict", SlimCs.Workloads.DictCount.Script, n => SlimCs.Workloads.DictCount.Native(n), 200000);
+        // an unmodified OSS source as a script: MiniJSON parse + serialize (MiniJsonBench.g.cs)
+        Work("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, n => SlimCs.Workloads.MiniJsonBench.Native(n), 2000);
     }
 
     // a Workloads.cs program: compile, check the script's result equals the native one, then time both
@@ -238,7 +240,7 @@ static class ProfRun
         var bth = SlimScript.Compile<int, long>("n", SlimCs.Workloads.BinaryTrees.ScriptHost); One("BinTreesHost", () => bth(12));
         var asr = SlimScript.Compile<int, long>("n", SlimCs.Workloads.AStar.Script); One("AStar", () => asr(40));
         foreach (var (name, src, n) in new[] { ("QSort", SlimCs.Workloads.QuickSort.Script, 200000), ("Crc32", SlimCs.Workloads.Crc32.Script, 1000000),
-                     ("Fnv", SlimCs.Workloads.Fnv.Script, 100000), ("Sieve", SlimCs.Workloads.Sieve.Script, 2000000), ("Dict", SlimCs.Workloads.DictCount.Script, 200000) })
+                     ("Fnv", SlimCs.Workloads.Fnv.Script, 100000), ("Sieve", SlimCs.Workloads.Sieve.Script, 2000000), ("Dict", SlimCs.Workloads.DictCount.Script, 200000), ("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, 2000) })
         {
             var f = SlimScript.Compile<int, long>("n", src); One(name, () => f(n));
         }
