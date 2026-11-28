@@ -597,3 +597,18 @@ nested objects / arrays, numbers). Findings:
 | SlimCs (delegates) | 111 → 98 | 8.1x |
 | SlimCs + method pointers (IL2CPP default) | 78 → 66 | 5.5x |
 | CoreCLR | 48 (native 13) | 3.7x |
+
+## Host calls: what the IL2CPP C++ showed (MiniJSON)
+
+- **Missing built-in hint for char results**: `Convert.ToChar(int)` (PSF1<long, ushort>), also string[i] / char.ToUpper
+  shapes, had no pre-compiled method-pointer invoker and fell back to delegates. `ushort` added to the built-in return
+  shapes (arity 0-2). MiniJson ptr 72 → 54 ms (5.5x → 3.9x).
+- **Delegate invokers' reference arguments** (`V.R<T>` / `V.W<T>` in shared generic code): `(T)r[op]` compiled to
+  rgctx init + NullCheck + bounds-checked GetAt + Castclass with an rgctx type lookup, `r[op] = v` to
+  ArrayElementTypeCheck. Now RefSlot reads / writes without a cast for reference types (structs with references keep
+  the boxed path), checks off for V. MiniJson through delegates did not move (~107 ms): the cost there is the delegate
+  invoke itself (open-instance delegates of virtual methods such as TextReader.Peek); method pointers are the IL2CPP default.
+- **Method-pointer invoker body is already minimal** (IPCF0: one indirect call with the MethodInfo*); per call the VM
+  adds CallD's virtual Invoke and a RefToPtr op per reference argument / receiver. A discarded object result
+  (`sb.Append(c);`) no longer gets its PtrToRef op.
+- MiniJson ptr now 3.1-3.2x native on Win IL2CPP (CoreCLR 3.7x).

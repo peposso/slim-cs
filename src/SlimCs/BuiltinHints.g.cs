@@ -8,6 +8,7 @@ namespace SlimCs
         public static void All()
         {
             AotHint.PSF0<byte>();
+            AotHint.PSF0<ushort>();
             AotHint.PSF0<int>();
             AotHint.PSF0<long>();
             AotHint.PSF0<float>();
@@ -17,6 +18,7 @@ namespace SlimCs
             AotHint.PSF0<Abi.F4>();
             AotHint.PSA1<long>();
             AotHint.PSF1<long, byte>();
+            AotHint.PSF1<long, ushort>();
             AotHint.PSF1<long, int>();
             AotHint.PSF1<long, long>();
             AotHint.PSF1<long, float>();
@@ -26,6 +28,7 @@ namespace SlimCs
             AotHint.PSF1<long, Abi.F4>();
             AotHint.PSA1<float>();
             AotHint.PSF1<float, byte>();
+            AotHint.PSF1<float, ushort>();
             AotHint.PSF1<float, int>();
             AotHint.PSF1<float, long>();
             AotHint.PSF1<float, float>();
@@ -35,6 +38,7 @@ namespace SlimCs
             AotHint.PSF1<float, Abi.F4>();
             AotHint.PSA1<double>();
             AotHint.PSF1<double, byte>();
+            AotHint.PSF1<double, ushort>();
             AotHint.PSF1<double, int>();
             AotHint.PSF1<double, long>();
             AotHint.PSF1<double, float>();
@@ -44,6 +48,7 @@ namespace SlimCs
             AotHint.PSF1<double, Abi.F4>();
             AotHint.PSA1<Abi.F2>();
             AotHint.PSF1<Abi.F2, byte>();
+            AotHint.PSF1<Abi.F2, ushort>();
             AotHint.PSF1<Abi.F2, int>();
             AotHint.PSF1<Abi.F2, long>();
             AotHint.PSF1<Abi.F2, float>();
@@ -53,6 +58,7 @@ namespace SlimCs
             AotHint.PSF1<Abi.F2, Abi.F4>();
             AotHint.PSA1<Abi.F3>();
             AotHint.PSF1<Abi.F3, byte>();
+            AotHint.PSF1<Abi.F3, ushort>();
             AotHint.PSF1<Abi.F3, int>();
             AotHint.PSF1<Abi.F3, long>();
             AotHint.PSF1<Abi.F3, float>();
@@ -62,6 +68,7 @@ namespace SlimCs
             AotHint.PSF1<Abi.F3, Abi.F4>();
             AotHint.PSA1<Abi.F4>();
             AotHint.PSF1<Abi.F4, byte>();
+            AotHint.PSF1<Abi.F4, ushort>();
             AotHint.PSF1<Abi.F4, int>();
             AotHint.PSF1<Abi.F4, long>();
             AotHint.PSF1<Abi.F4, float>();
@@ -71,6 +78,7 @@ namespace SlimCs
             AotHint.PSF1<Abi.F4, Abi.F4>();
             AotHint.PSA2<long, long>();
             AotHint.PSF2<long, long, byte>();
+            AotHint.PSF2<long, long, ushort>();
             AotHint.PSF2<long, long, int>();
             AotHint.PSF2<long, long, long>();
             AotHint.PSF2<long, long, float>();
@@ -80,6 +88,7 @@ namespace SlimCs
             AotHint.PSF2<long, long, Abi.F4>();
             AotHint.PSA2<long, float>();
             AotHint.PSF2<long, float, byte>();
+            AotHint.PSF2<long, float, ushort>();
             AotHint.PSF2<long, float, int>();
             AotHint.PSF2<long, float, long>();
             AotHint.PSF2<long, float, float>();
@@ -89,6 +98,7 @@ namespace SlimCs
             AotHint.PSF2<long, float, Abi.F4>();
             AotHint.PSA2<long, double>();
             AotHint.PSF2<long, double, byte>();
+            AotHint.PSF2<long, double, ushort>();
             AotHint.PSF2<long, double, int>();
             AotHint.PSF2<long, double, long>();
             AotHint.PSF2<long, double, float>();
@@ -98,6 +108,7 @@ namespace SlimCs
             AotHint.PSF2<long, double, Abi.F4>();
             AotHint.PSA2<long, Abi.F2>();
             AotHint.PSF2<long, Abi.F2, byte>();
+            AotHint.PSF2<long, Abi.F2, ushort>();
             AotHint.PSF2<long, Abi.F2, int>();
             AotHint.PSF2<long, Abi.F2, long>();
             AotHint.PSF2<long, Abi.F2, float>();
@@ -107,6 +118,7 @@ namespace SlimCs
             AotHint.PSF2<long, Abi.F2, Abi.F4>();
             AotHint.PSA2<long, Abi.F3>();
             AotHint.PSF2<long, Abi.F3, byte>();
+            AotHint.PSF2<long, Abi.F3, ushort>();
             AotHint.PSF2<long, Abi.F3, int>();
             AotHint.PSF2<long, Abi.F3, long>();
             AotHint.PSF2<long, Abi.F3, float>();
@@ -116,6 +128,7 @@ namespace SlimCs
             AotHint.PSF2<long, Abi.F3, Abi.F4>();
             AotHint.PSA2<long, Abi.F4>();
             AotHint.PSF2<long, Abi.F4, byte>();
+            AotHint.PSF2<long, Abi.F4, ushort>();
             AotHint.PSF2<long, Abi.F4, int>();
             AotHint.PSF2<long, Abi.F4, long>();
             AotHint.PSF2<long, Abi.F4, float>();
@@ -125,6 +138,7 @@ namespace SlimCs
             AotHint.PSF2<long, Abi.F4, Abi.F4>();
             AotHint.PSA2<float, long>();
             AotHint.PSF2<float, long, byte>();
+            AotHint.PSF2<float, long, ushort>();
             AotHint.PSF2<float, long, int>();
             AotHint.PSF2<float, long, long>();
             AotHint.PSF2<float, long, float>();
@@ -134,6 +148,7 @@ namespace SlimCs
             AotHint.PSF2<float, long, Abi.F4>();
             AotHint.PSA2<float, float>();
             AotHint.PSF2<float, float, byte>();
+            AotHint.PSF2<float, float, ushort>();
             AotHint.PSF2<float, float, int>();
             AotHint.PSF2<float, float, long>();
             AotHint.PSF2<float, float, float>();
@@ -143,6 +158,7 @@ namespace SlimCs
             AotHint.PSF2<float, float, Abi.F4>();
             AotHint.PSA2<float, double>();
             AotHint.PSF2<float, double, byte>();
+            AotHint.PSF2<float, double, ushort>();
             AotHint.PSF2<float, double, int>();
             AotHint.PSF2<float, double, long>();
             AotHint.PSF2<float, double, float>();
@@ -152,6 +168,7 @@ namespace SlimCs
             AotHint.PSF2<float, double, Abi.F4>();
             AotHint.PSA2<float, Abi.F2>();
             AotHint.PSF2<float, Abi.F2, byte>();
+            AotHint.PSF2<float, Abi.F2, ushort>();
             AotHint.PSF2<float, Abi.F2, int>();
             AotHint.PSF2<float, Abi.F2, long>();
             AotHint.PSF2<float, Abi.F2, float>();
@@ -161,6 +178,7 @@ namespace SlimCs
             AotHint.PSF2<float, Abi.F2, Abi.F4>();
             AotHint.PSA2<float, Abi.F3>();
             AotHint.PSF2<float, Abi.F3, byte>();
+            AotHint.PSF2<float, Abi.F3, ushort>();
             AotHint.PSF2<float, Abi.F3, int>();
             AotHint.PSF2<float, Abi.F3, long>();
             AotHint.PSF2<float, Abi.F3, float>();
@@ -170,6 +188,7 @@ namespace SlimCs
             AotHint.PSF2<float, Abi.F3, Abi.F4>();
             AotHint.PSA2<float, Abi.F4>();
             AotHint.PSF2<float, Abi.F4, byte>();
+            AotHint.PSF2<float, Abi.F4, ushort>();
             AotHint.PSF2<float, Abi.F4, int>();
             AotHint.PSF2<float, Abi.F4, long>();
             AotHint.PSF2<float, Abi.F4, float>();
@@ -179,6 +198,7 @@ namespace SlimCs
             AotHint.PSF2<float, Abi.F4, Abi.F4>();
             AotHint.PSA2<double, long>();
             AotHint.PSF2<double, long, byte>();
+            AotHint.PSF2<double, long, ushort>();
             AotHint.PSF2<double, long, int>();
             AotHint.PSF2<double, long, long>();
             AotHint.PSF2<double, long, float>();
@@ -188,6 +208,7 @@ namespace SlimCs
             AotHint.PSF2<double, long, Abi.F4>();
             AotHint.PSA2<double, float>();
             AotHint.PSF2<double, float, byte>();
+            AotHint.PSF2<double, float, ushort>();
             AotHint.PSF2<double, float, int>();
             AotHint.PSF2<double, float, long>();
             AotHint.PSF2<double, float, float>();
@@ -197,6 +218,7 @@ namespace SlimCs
             AotHint.PSF2<double, float, Abi.F4>();
             AotHint.PSA2<double, double>();
             AotHint.PSF2<double, double, byte>();
+            AotHint.PSF2<double, double, ushort>();
             AotHint.PSF2<double, double, int>();
             AotHint.PSF2<double, double, long>();
             AotHint.PSF2<double, double, float>();
@@ -206,6 +228,7 @@ namespace SlimCs
             AotHint.PSF2<double, double, Abi.F4>();
             AotHint.PSA2<double, Abi.F2>();
             AotHint.PSF2<double, Abi.F2, byte>();
+            AotHint.PSF2<double, Abi.F2, ushort>();
             AotHint.PSF2<double, Abi.F2, int>();
             AotHint.PSF2<double, Abi.F2, long>();
             AotHint.PSF2<double, Abi.F2, float>();
@@ -215,6 +238,7 @@ namespace SlimCs
             AotHint.PSF2<double, Abi.F2, Abi.F4>();
             AotHint.PSA2<double, Abi.F3>();
             AotHint.PSF2<double, Abi.F3, byte>();
+            AotHint.PSF2<double, Abi.F3, ushort>();
             AotHint.PSF2<double, Abi.F3, int>();
             AotHint.PSF2<double, Abi.F3, long>();
             AotHint.PSF2<double, Abi.F3, float>();
@@ -224,6 +248,7 @@ namespace SlimCs
             AotHint.PSF2<double, Abi.F3, Abi.F4>();
             AotHint.PSA2<double, Abi.F4>();
             AotHint.PSF2<double, Abi.F4, byte>();
+            AotHint.PSF2<double, Abi.F4, ushort>();
             AotHint.PSF2<double, Abi.F4, int>();
             AotHint.PSF2<double, Abi.F4, long>();
             AotHint.PSF2<double, Abi.F4, float>();
@@ -233,6 +258,7 @@ namespace SlimCs
             AotHint.PSF2<double, Abi.F4, Abi.F4>();
             AotHint.PSA2<Abi.F2, long>();
             AotHint.PSF2<Abi.F2, long, byte>();
+            AotHint.PSF2<Abi.F2, long, ushort>();
             AotHint.PSF2<Abi.F2, long, int>();
             AotHint.PSF2<Abi.F2, long, long>();
             AotHint.PSF2<Abi.F2, long, float>();
@@ -242,6 +268,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F2, long, Abi.F4>();
             AotHint.PSA2<Abi.F2, float>();
             AotHint.PSF2<Abi.F2, float, byte>();
+            AotHint.PSF2<Abi.F2, float, ushort>();
             AotHint.PSF2<Abi.F2, float, int>();
             AotHint.PSF2<Abi.F2, float, long>();
             AotHint.PSF2<Abi.F2, float, float>();
@@ -251,6 +278,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F2, float, Abi.F4>();
             AotHint.PSA2<Abi.F2, double>();
             AotHint.PSF2<Abi.F2, double, byte>();
+            AotHint.PSF2<Abi.F2, double, ushort>();
             AotHint.PSF2<Abi.F2, double, int>();
             AotHint.PSF2<Abi.F2, double, long>();
             AotHint.PSF2<Abi.F2, double, float>();
@@ -260,6 +288,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F2, double, Abi.F4>();
             AotHint.PSA2<Abi.F2, Abi.F2>();
             AotHint.PSF2<Abi.F2, Abi.F2, byte>();
+            AotHint.PSF2<Abi.F2, Abi.F2, ushort>();
             AotHint.PSF2<Abi.F2, Abi.F2, int>();
             AotHint.PSF2<Abi.F2, Abi.F2, long>();
             AotHint.PSF2<Abi.F2, Abi.F2, float>();
@@ -269,6 +298,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F2, Abi.F2, Abi.F4>();
             AotHint.PSA2<Abi.F2, Abi.F3>();
             AotHint.PSF2<Abi.F2, Abi.F3, byte>();
+            AotHint.PSF2<Abi.F2, Abi.F3, ushort>();
             AotHint.PSF2<Abi.F2, Abi.F3, int>();
             AotHint.PSF2<Abi.F2, Abi.F3, long>();
             AotHint.PSF2<Abi.F2, Abi.F3, float>();
@@ -278,6 +308,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F2, Abi.F3, Abi.F4>();
             AotHint.PSA2<Abi.F2, Abi.F4>();
             AotHint.PSF2<Abi.F2, Abi.F4, byte>();
+            AotHint.PSF2<Abi.F2, Abi.F4, ushort>();
             AotHint.PSF2<Abi.F2, Abi.F4, int>();
             AotHint.PSF2<Abi.F2, Abi.F4, long>();
             AotHint.PSF2<Abi.F2, Abi.F4, float>();
@@ -287,6 +318,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F2, Abi.F4, Abi.F4>();
             AotHint.PSA2<Abi.F3, long>();
             AotHint.PSF2<Abi.F3, long, byte>();
+            AotHint.PSF2<Abi.F3, long, ushort>();
             AotHint.PSF2<Abi.F3, long, int>();
             AotHint.PSF2<Abi.F3, long, long>();
             AotHint.PSF2<Abi.F3, long, float>();
@@ -296,6 +328,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F3, long, Abi.F4>();
             AotHint.PSA2<Abi.F3, float>();
             AotHint.PSF2<Abi.F3, float, byte>();
+            AotHint.PSF2<Abi.F3, float, ushort>();
             AotHint.PSF2<Abi.F3, float, int>();
             AotHint.PSF2<Abi.F3, float, long>();
             AotHint.PSF2<Abi.F3, float, float>();
@@ -305,6 +338,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F3, float, Abi.F4>();
             AotHint.PSA2<Abi.F3, double>();
             AotHint.PSF2<Abi.F3, double, byte>();
+            AotHint.PSF2<Abi.F3, double, ushort>();
             AotHint.PSF2<Abi.F3, double, int>();
             AotHint.PSF2<Abi.F3, double, long>();
             AotHint.PSF2<Abi.F3, double, float>();
@@ -314,6 +348,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F3, double, Abi.F4>();
             AotHint.PSA2<Abi.F3, Abi.F2>();
             AotHint.PSF2<Abi.F3, Abi.F2, byte>();
+            AotHint.PSF2<Abi.F3, Abi.F2, ushort>();
             AotHint.PSF2<Abi.F3, Abi.F2, int>();
             AotHint.PSF2<Abi.F3, Abi.F2, long>();
             AotHint.PSF2<Abi.F3, Abi.F2, float>();
@@ -323,6 +358,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F3, Abi.F2, Abi.F4>();
             AotHint.PSA2<Abi.F3, Abi.F3>();
             AotHint.PSF2<Abi.F3, Abi.F3, byte>();
+            AotHint.PSF2<Abi.F3, Abi.F3, ushort>();
             AotHint.PSF2<Abi.F3, Abi.F3, int>();
             AotHint.PSF2<Abi.F3, Abi.F3, long>();
             AotHint.PSF2<Abi.F3, Abi.F3, float>();
@@ -332,6 +368,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F3, Abi.F3, Abi.F4>();
             AotHint.PSA2<Abi.F3, Abi.F4>();
             AotHint.PSF2<Abi.F3, Abi.F4, byte>();
+            AotHint.PSF2<Abi.F3, Abi.F4, ushort>();
             AotHint.PSF2<Abi.F3, Abi.F4, int>();
             AotHint.PSF2<Abi.F3, Abi.F4, long>();
             AotHint.PSF2<Abi.F3, Abi.F4, float>();
@@ -341,6 +378,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F3, Abi.F4, Abi.F4>();
             AotHint.PSA2<Abi.F4, long>();
             AotHint.PSF2<Abi.F4, long, byte>();
+            AotHint.PSF2<Abi.F4, long, ushort>();
             AotHint.PSF2<Abi.F4, long, int>();
             AotHint.PSF2<Abi.F4, long, long>();
             AotHint.PSF2<Abi.F4, long, float>();
@@ -350,6 +388,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F4, long, Abi.F4>();
             AotHint.PSA2<Abi.F4, float>();
             AotHint.PSF2<Abi.F4, float, byte>();
+            AotHint.PSF2<Abi.F4, float, ushort>();
             AotHint.PSF2<Abi.F4, float, int>();
             AotHint.PSF2<Abi.F4, float, long>();
             AotHint.PSF2<Abi.F4, float, float>();
@@ -359,6 +398,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F4, float, Abi.F4>();
             AotHint.PSA2<Abi.F4, double>();
             AotHint.PSF2<Abi.F4, double, byte>();
+            AotHint.PSF2<Abi.F4, double, ushort>();
             AotHint.PSF2<Abi.F4, double, int>();
             AotHint.PSF2<Abi.F4, double, long>();
             AotHint.PSF2<Abi.F4, double, float>();
@@ -368,6 +408,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F4, double, Abi.F4>();
             AotHint.PSA2<Abi.F4, Abi.F2>();
             AotHint.PSF2<Abi.F4, Abi.F2, byte>();
+            AotHint.PSF2<Abi.F4, Abi.F2, ushort>();
             AotHint.PSF2<Abi.F4, Abi.F2, int>();
             AotHint.PSF2<Abi.F4, Abi.F2, long>();
             AotHint.PSF2<Abi.F4, Abi.F2, float>();
@@ -377,6 +418,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F4, Abi.F2, Abi.F4>();
             AotHint.PSA2<Abi.F4, Abi.F3>();
             AotHint.PSF2<Abi.F4, Abi.F3, byte>();
+            AotHint.PSF2<Abi.F4, Abi.F3, ushort>();
             AotHint.PSF2<Abi.F4, Abi.F3, int>();
             AotHint.PSF2<Abi.F4, Abi.F3, long>();
             AotHint.PSF2<Abi.F4, Abi.F3, float>();
@@ -386,6 +428,7 @@ namespace SlimCs
             AotHint.PSF2<Abi.F4, Abi.F3, Abi.F4>();
             AotHint.PSA2<Abi.F4, Abi.F4>();
             AotHint.PSF2<Abi.F4, Abi.F4, byte>();
+            AotHint.PSF2<Abi.F4, Abi.F4, ushort>();
             AotHint.PSF2<Abi.F4, Abi.F4, int>();
             AotHint.PSF2<Abi.F4, Abi.F4, long>();
             AotHint.PSF2<Abi.F4, Abi.F4, float>();
@@ -620,6 +663,7 @@ namespace SlimCs
             AotHint.PSF4<float, float, float, float, long>();
             AotHint.PSF4<float, float, float, float, float>();
             AotHint.PVF0<byte>();
+            AotHint.PVF0<ushort>();
             AotHint.PVF0<int>();
             AotHint.PVF0<long>();
             AotHint.PVF0<float>();
@@ -629,6 +673,7 @@ namespace SlimCs
             AotHint.PVF0<Abi.F4>();
             AotHint.PVA1<long>();
             AotHint.PVF1<long, byte>();
+            AotHint.PVF1<long, ushort>();
             AotHint.PVF1<long, int>();
             AotHint.PVF1<long, long>();
             AotHint.PVF1<long, float>();
@@ -638,6 +683,7 @@ namespace SlimCs
             AotHint.PVF1<long, Abi.F4>();
             AotHint.PVA1<float>();
             AotHint.PVF1<float, byte>();
+            AotHint.PVF1<float, ushort>();
             AotHint.PVF1<float, int>();
             AotHint.PVF1<float, long>();
             AotHint.PVF1<float, float>();
@@ -647,6 +693,7 @@ namespace SlimCs
             AotHint.PVF1<float, Abi.F4>();
             AotHint.PVA1<double>();
             AotHint.PVF1<double, byte>();
+            AotHint.PVF1<double, ushort>();
             AotHint.PVF1<double, int>();
             AotHint.PVF1<double, long>();
             AotHint.PVF1<double, float>();
@@ -656,6 +703,7 @@ namespace SlimCs
             AotHint.PVF1<double, Abi.F4>();
             AotHint.PVA1<Abi.F2>();
             AotHint.PVF1<Abi.F2, byte>();
+            AotHint.PVF1<Abi.F2, ushort>();
             AotHint.PVF1<Abi.F2, int>();
             AotHint.PVF1<Abi.F2, long>();
             AotHint.PVF1<Abi.F2, float>();
@@ -665,6 +713,7 @@ namespace SlimCs
             AotHint.PVF1<Abi.F2, Abi.F4>();
             AotHint.PVA1<Abi.F3>();
             AotHint.PVF1<Abi.F3, byte>();
+            AotHint.PVF1<Abi.F3, ushort>();
             AotHint.PVF1<Abi.F3, int>();
             AotHint.PVF1<Abi.F3, long>();
             AotHint.PVF1<Abi.F3, float>();
@@ -674,6 +723,7 @@ namespace SlimCs
             AotHint.PVF1<Abi.F3, Abi.F4>();
             AotHint.PVA1<Abi.F4>();
             AotHint.PVF1<Abi.F4, byte>();
+            AotHint.PVF1<Abi.F4, ushort>();
             AotHint.PVF1<Abi.F4, int>();
             AotHint.PVF1<Abi.F4, long>();
             AotHint.PVF1<Abi.F4, float>();
@@ -683,6 +733,7 @@ namespace SlimCs
             AotHint.PVF1<Abi.F4, Abi.F4>();
             AotHint.PVA2<long, long>();
             AotHint.PVF2<long, long, byte>();
+            AotHint.PVF2<long, long, ushort>();
             AotHint.PVF2<long, long, int>();
             AotHint.PVF2<long, long, long>();
             AotHint.PVF2<long, long, float>();
@@ -692,6 +743,7 @@ namespace SlimCs
             AotHint.PVF2<long, long, Abi.F4>();
             AotHint.PVA2<long, float>();
             AotHint.PVF2<long, float, byte>();
+            AotHint.PVF2<long, float, ushort>();
             AotHint.PVF2<long, float, int>();
             AotHint.PVF2<long, float, long>();
             AotHint.PVF2<long, float, float>();
@@ -701,6 +753,7 @@ namespace SlimCs
             AotHint.PVF2<long, float, Abi.F4>();
             AotHint.PVA2<long, double>();
             AotHint.PVF2<long, double, byte>();
+            AotHint.PVF2<long, double, ushort>();
             AotHint.PVF2<long, double, int>();
             AotHint.PVF2<long, double, long>();
             AotHint.PVF2<long, double, float>();
@@ -710,6 +763,7 @@ namespace SlimCs
             AotHint.PVF2<long, double, Abi.F4>();
             AotHint.PVA2<long, Abi.F2>();
             AotHint.PVF2<long, Abi.F2, byte>();
+            AotHint.PVF2<long, Abi.F2, ushort>();
             AotHint.PVF2<long, Abi.F2, int>();
             AotHint.PVF2<long, Abi.F2, long>();
             AotHint.PVF2<long, Abi.F2, float>();
@@ -719,6 +773,7 @@ namespace SlimCs
             AotHint.PVF2<long, Abi.F2, Abi.F4>();
             AotHint.PVA2<long, Abi.F3>();
             AotHint.PVF2<long, Abi.F3, byte>();
+            AotHint.PVF2<long, Abi.F3, ushort>();
             AotHint.PVF2<long, Abi.F3, int>();
             AotHint.PVF2<long, Abi.F3, long>();
             AotHint.PVF2<long, Abi.F3, float>();
@@ -728,6 +783,7 @@ namespace SlimCs
             AotHint.PVF2<long, Abi.F3, Abi.F4>();
             AotHint.PVA2<long, Abi.F4>();
             AotHint.PVF2<long, Abi.F4, byte>();
+            AotHint.PVF2<long, Abi.F4, ushort>();
             AotHint.PVF2<long, Abi.F4, int>();
             AotHint.PVF2<long, Abi.F4, long>();
             AotHint.PVF2<long, Abi.F4, float>();
@@ -737,6 +793,7 @@ namespace SlimCs
             AotHint.PVF2<long, Abi.F4, Abi.F4>();
             AotHint.PVA2<float, long>();
             AotHint.PVF2<float, long, byte>();
+            AotHint.PVF2<float, long, ushort>();
             AotHint.PVF2<float, long, int>();
             AotHint.PVF2<float, long, long>();
             AotHint.PVF2<float, long, float>();
@@ -746,6 +803,7 @@ namespace SlimCs
             AotHint.PVF2<float, long, Abi.F4>();
             AotHint.PVA2<float, float>();
             AotHint.PVF2<float, float, byte>();
+            AotHint.PVF2<float, float, ushort>();
             AotHint.PVF2<float, float, int>();
             AotHint.PVF2<float, float, long>();
             AotHint.PVF2<float, float, float>();
@@ -755,6 +813,7 @@ namespace SlimCs
             AotHint.PVF2<float, float, Abi.F4>();
             AotHint.PVA2<float, double>();
             AotHint.PVF2<float, double, byte>();
+            AotHint.PVF2<float, double, ushort>();
             AotHint.PVF2<float, double, int>();
             AotHint.PVF2<float, double, long>();
             AotHint.PVF2<float, double, float>();
@@ -764,6 +823,7 @@ namespace SlimCs
             AotHint.PVF2<float, double, Abi.F4>();
             AotHint.PVA2<float, Abi.F2>();
             AotHint.PVF2<float, Abi.F2, byte>();
+            AotHint.PVF2<float, Abi.F2, ushort>();
             AotHint.PVF2<float, Abi.F2, int>();
             AotHint.PVF2<float, Abi.F2, long>();
             AotHint.PVF2<float, Abi.F2, float>();
@@ -773,6 +833,7 @@ namespace SlimCs
             AotHint.PVF2<float, Abi.F2, Abi.F4>();
             AotHint.PVA2<float, Abi.F3>();
             AotHint.PVF2<float, Abi.F3, byte>();
+            AotHint.PVF2<float, Abi.F3, ushort>();
             AotHint.PVF2<float, Abi.F3, int>();
             AotHint.PVF2<float, Abi.F3, long>();
             AotHint.PVF2<float, Abi.F3, float>();
@@ -782,6 +843,7 @@ namespace SlimCs
             AotHint.PVF2<float, Abi.F3, Abi.F4>();
             AotHint.PVA2<float, Abi.F4>();
             AotHint.PVF2<float, Abi.F4, byte>();
+            AotHint.PVF2<float, Abi.F4, ushort>();
             AotHint.PVF2<float, Abi.F4, int>();
             AotHint.PVF2<float, Abi.F4, long>();
             AotHint.PVF2<float, Abi.F4, float>();
@@ -791,6 +853,7 @@ namespace SlimCs
             AotHint.PVF2<float, Abi.F4, Abi.F4>();
             AotHint.PVA2<double, long>();
             AotHint.PVF2<double, long, byte>();
+            AotHint.PVF2<double, long, ushort>();
             AotHint.PVF2<double, long, int>();
             AotHint.PVF2<double, long, long>();
             AotHint.PVF2<double, long, float>();
@@ -800,6 +863,7 @@ namespace SlimCs
             AotHint.PVF2<double, long, Abi.F4>();
             AotHint.PVA2<double, float>();
             AotHint.PVF2<double, float, byte>();
+            AotHint.PVF2<double, float, ushort>();
             AotHint.PVF2<double, float, int>();
             AotHint.PVF2<double, float, long>();
             AotHint.PVF2<double, float, float>();
@@ -809,6 +873,7 @@ namespace SlimCs
             AotHint.PVF2<double, float, Abi.F4>();
             AotHint.PVA2<double, double>();
             AotHint.PVF2<double, double, byte>();
+            AotHint.PVF2<double, double, ushort>();
             AotHint.PVF2<double, double, int>();
             AotHint.PVF2<double, double, long>();
             AotHint.PVF2<double, double, float>();
@@ -818,6 +883,7 @@ namespace SlimCs
             AotHint.PVF2<double, double, Abi.F4>();
             AotHint.PVA2<double, Abi.F2>();
             AotHint.PVF2<double, Abi.F2, byte>();
+            AotHint.PVF2<double, Abi.F2, ushort>();
             AotHint.PVF2<double, Abi.F2, int>();
             AotHint.PVF2<double, Abi.F2, long>();
             AotHint.PVF2<double, Abi.F2, float>();
@@ -827,6 +893,7 @@ namespace SlimCs
             AotHint.PVF2<double, Abi.F2, Abi.F4>();
             AotHint.PVA2<double, Abi.F3>();
             AotHint.PVF2<double, Abi.F3, byte>();
+            AotHint.PVF2<double, Abi.F3, ushort>();
             AotHint.PVF2<double, Abi.F3, int>();
             AotHint.PVF2<double, Abi.F3, long>();
             AotHint.PVF2<double, Abi.F3, float>();
@@ -836,6 +903,7 @@ namespace SlimCs
             AotHint.PVF2<double, Abi.F3, Abi.F4>();
             AotHint.PVA2<double, Abi.F4>();
             AotHint.PVF2<double, Abi.F4, byte>();
+            AotHint.PVF2<double, Abi.F4, ushort>();
             AotHint.PVF2<double, Abi.F4, int>();
             AotHint.PVF2<double, Abi.F4, long>();
             AotHint.PVF2<double, Abi.F4, float>();
@@ -845,6 +913,7 @@ namespace SlimCs
             AotHint.PVF2<double, Abi.F4, Abi.F4>();
             AotHint.PVA2<Abi.F2, long>();
             AotHint.PVF2<Abi.F2, long, byte>();
+            AotHint.PVF2<Abi.F2, long, ushort>();
             AotHint.PVF2<Abi.F2, long, int>();
             AotHint.PVF2<Abi.F2, long, long>();
             AotHint.PVF2<Abi.F2, long, float>();
@@ -854,6 +923,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F2, long, Abi.F4>();
             AotHint.PVA2<Abi.F2, float>();
             AotHint.PVF2<Abi.F2, float, byte>();
+            AotHint.PVF2<Abi.F2, float, ushort>();
             AotHint.PVF2<Abi.F2, float, int>();
             AotHint.PVF2<Abi.F2, float, long>();
             AotHint.PVF2<Abi.F2, float, float>();
@@ -863,6 +933,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F2, float, Abi.F4>();
             AotHint.PVA2<Abi.F2, double>();
             AotHint.PVF2<Abi.F2, double, byte>();
+            AotHint.PVF2<Abi.F2, double, ushort>();
             AotHint.PVF2<Abi.F2, double, int>();
             AotHint.PVF2<Abi.F2, double, long>();
             AotHint.PVF2<Abi.F2, double, float>();
@@ -872,6 +943,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F2, double, Abi.F4>();
             AotHint.PVA2<Abi.F2, Abi.F2>();
             AotHint.PVF2<Abi.F2, Abi.F2, byte>();
+            AotHint.PVF2<Abi.F2, Abi.F2, ushort>();
             AotHint.PVF2<Abi.F2, Abi.F2, int>();
             AotHint.PVF2<Abi.F2, Abi.F2, long>();
             AotHint.PVF2<Abi.F2, Abi.F2, float>();
@@ -881,6 +953,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F2, Abi.F2, Abi.F4>();
             AotHint.PVA2<Abi.F2, Abi.F3>();
             AotHint.PVF2<Abi.F2, Abi.F3, byte>();
+            AotHint.PVF2<Abi.F2, Abi.F3, ushort>();
             AotHint.PVF2<Abi.F2, Abi.F3, int>();
             AotHint.PVF2<Abi.F2, Abi.F3, long>();
             AotHint.PVF2<Abi.F2, Abi.F3, float>();
@@ -890,6 +963,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F2, Abi.F3, Abi.F4>();
             AotHint.PVA2<Abi.F2, Abi.F4>();
             AotHint.PVF2<Abi.F2, Abi.F4, byte>();
+            AotHint.PVF2<Abi.F2, Abi.F4, ushort>();
             AotHint.PVF2<Abi.F2, Abi.F4, int>();
             AotHint.PVF2<Abi.F2, Abi.F4, long>();
             AotHint.PVF2<Abi.F2, Abi.F4, float>();
@@ -899,6 +973,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F2, Abi.F4, Abi.F4>();
             AotHint.PVA2<Abi.F3, long>();
             AotHint.PVF2<Abi.F3, long, byte>();
+            AotHint.PVF2<Abi.F3, long, ushort>();
             AotHint.PVF2<Abi.F3, long, int>();
             AotHint.PVF2<Abi.F3, long, long>();
             AotHint.PVF2<Abi.F3, long, float>();
@@ -908,6 +983,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F3, long, Abi.F4>();
             AotHint.PVA2<Abi.F3, float>();
             AotHint.PVF2<Abi.F3, float, byte>();
+            AotHint.PVF2<Abi.F3, float, ushort>();
             AotHint.PVF2<Abi.F3, float, int>();
             AotHint.PVF2<Abi.F3, float, long>();
             AotHint.PVF2<Abi.F3, float, float>();
@@ -917,6 +993,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F3, float, Abi.F4>();
             AotHint.PVA2<Abi.F3, double>();
             AotHint.PVF2<Abi.F3, double, byte>();
+            AotHint.PVF2<Abi.F3, double, ushort>();
             AotHint.PVF2<Abi.F3, double, int>();
             AotHint.PVF2<Abi.F3, double, long>();
             AotHint.PVF2<Abi.F3, double, float>();
@@ -926,6 +1003,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F3, double, Abi.F4>();
             AotHint.PVA2<Abi.F3, Abi.F2>();
             AotHint.PVF2<Abi.F3, Abi.F2, byte>();
+            AotHint.PVF2<Abi.F3, Abi.F2, ushort>();
             AotHint.PVF2<Abi.F3, Abi.F2, int>();
             AotHint.PVF2<Abi.F3, Abi.F2, long>();
             AotHint.PVF2<Abi.F3, Abi.F2, float>();
@@ -935,6 +1013,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F3, Abi.F2, Abi.F4>();
             AotHint.PVA2<Abi.F3, Abi.F3>();
             AotHint.PVF2<Abi.F3, Abi.F3, byte>();
+            AotHint.PVF2<Abi.F3, Abi.F3, ushort>();
             AotHint.PVF2<Abi.F3, Abi.F3, int>();
             AotHint.PVF2<Abi.F3, Abi.F3, long>();
             AotHint.PVF2<Abi.F3, Abi.F3, float>();
@@ -944,6 +1023,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F3, Abi.F3, Abi.F4>();
             AotHint.PVA2<Abi.F3, Abi.F4>();
             AotHint.PVF2<Abi.F3, Abi.F4, byte>();
+            AotHint.PVF2<Abi.F3, Abi.F4, ushort>();
             AotHint.PVF2<Abi.F3, Abi.F4, int>();
             AotHint.PVF2<Abi.F3, Abi.F4, long>();
             AotHint.PVF2<Abi.F3, Abi.F4, float>();
@@ -953,6 +1033,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F3, Abi.F4, Abi.F4>();
             AotHint.PVA2<Abi.F4, long>();
             AotHint.PVF2<Abi.F4, long, byte>();
+            AotHint.PVF2<Abi.F4, long, ushort>();
             AotHint.PVF2<Abi.F4, long, int>();
             AotHint.PVF2<Abi.F4, long, long>();
             AotHint.PVF2<Abi.F4, long, float>();
@@ -962,6 +1043,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F4, long, Abi.F4>();
             AotHint.PVA2<Abi.F4, float>();
             AotHint.PVF2<Abi.F4, float, byte>();
+            AotHint.PVF2<Abi.F4, float, ushort>();
             AotHint.PVF2<Abi.F4, float, int>();
             AotHint.PVF2<Abi.F4, float, long>();
             AotHint.PVF2<Abi.F4, float, float>();
@@ -971,6 +1053,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F4, float, Abi.F4>();
             AotHint.PVA2<Abi.F4, double>();
             AotHint.PVF2<Abi.F4, double, byte>();
+            AotHint.PVF2<Abi.F4, double, ushort>();
             AotHint.PVF2<Abi.F4, double, int>();
             AotHint.PVF2<Abi.F4, double, long>();
             AotHint.PVF2<Abi.F4, double, float>();
@@ -980,6 +1063,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F4, double, Abi.F4>();
             AotHint.PVA2<Abi.F4, Abi.F2>();
             AotHint.PVF2<Abi.F4, Abi.F2, byte>();
+            AotHint.PVF2<Abi.F4, Abi.F2, ushort>();
             AotHint.PVF2<Abi.F4, Abi.F2, int>();
             AotHint.PVF2<Abi.F4, Abi.F2, long>();
             AotHint.PVF2<Abi.F4, Abi.F2, float>();
@@ -989,6 +1073,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F4, Abi.F2, Abi.F4>();
             AotHint.PVA2<Abi.F4, Abi.F3>();
             AotHint.PVF2<Abi.F4, Abi.F3, byte>();
+            AotHint.PVF2<Abi.F4, Abi.F3, ushort>();
             AotHint.PVF2<Abi.F4, Abi.F3, int>();
             AotHint.PVF2<Abi.F4, Abi.F3, long>();
             AotHint.PVF2<Abi.F4, Abi.F3, float>();
@@ -998,6 +1083,7 @@ namespace SlimCs
             AotHint.PVF2<Abi.F4, Abi.F3, Abi.F4>();
             AotHint.PVA2<Abi.F4, Abi.F4>();
             AotHint.PVF2<Abi.F4, Abi.F4, byte>();
+            AotHint.PVF2<Abi.F4, Abi.F4, ushort>();
             AotHint.PVF2<Abi.F4, Abi.F4, int>();
             AotHint.PVF2<Abi.F4, Abi.F4, long>();
             AotHint.PVF2<Abi.F4, Abi.F4, float>();
@@ -1232,6 +1318,7 @@ namespace SlimCs
             AotHint.PVF4<float, float, float, float, long>();
             AotHint.PVF4<float, float, float, float, float>();
             AotHint.PCF0<byte>();
+            AotHint.PCF0<ushort>();
             AotHint.PCF0<int>();
             AotHint.PCF0<long>();
             AotHint.PCF0<float>();
@@ -1241,6 +1328,7 @@ namespace SlimCs
             AotHint.PCF0<Abi.F4>();
             AotHint.PCA1<long>();
             AotHint.PCF1<long, byte>();
+            AotHint.PCF1<long, ushort>();
             AotHint.PCF1<long, int>();
             AotHint.PCF1<long, long>();
             AotHint.PCF1<long, float>();
@@ -1250,6 +1338,7 @@ namespace SlimCs
             AotHint.PCF1<long, Abi.F4>();
             AotHint.PCA1<float>();
             AotHint.PCF1<float, byte>();
+            AotHint.PCF1<float, ushort>();
             AotHint.PCF1<float, int>();
             AotHint.PCF1<float, long>();
             AotHint.PCF1<float, float>();
@@ -1259,6 +1348,7 @@ namespace SlimCs
             AotHint.PCF1<float, Abi.F4>();
             AotHint.PCA1<double>();
             AotHint.PCF1<double, byte>();
+            AotHint.PCF1<double, ushort>();
             AotHint.PCF1<double, int>();
             AotHint.PCF1<double, long>();
             AotHint.PCF1<double, float>();
@@ -1268,6 +1358,7 @@ namespace SlimCs
             AotHint.PCF1<double, Abi.F4>();
             AotHint.PCA1<Abi.F2>();
             AotHint.PCF1<Abi.F2, byte>();
+            AotHint.PCF1<Abi.F2, ushort>();
             AotHint.PCF1<Abi.F2, int>();
             AotHint.PCF1<Abi.F2, long>();
             AotHint.PCF1<Abi.F2, float>();
@@ -1277,6 +1368,7 @@ namespace SlimCs
             AotHint.PCF1<Abi.F2, Abi.F4>();
             AotHint.PCA1<Abi.F3>();
             AotHint.PCF1<Abi.F3, byte>();
+            AotHint.PCF1<Abi.F3, ushort>();
             AotHint.PCF1<Abi.F3, int>();
             AotHint.PCF1<Abi.F3, long>();
             AotHint.PCF1<Abi.F3, float>();
@@ -1286,6 +1378,7 @@ namespace SlimCs
             AotHint.PCF1<Abi.F3, Abi.F4>();
             AotHint.PCA1<Abi.F4>();
             AotHint.PCF1<Abi.F4, byte>();
+            AotHint.PCF1<Abi.F4, ushort>();
             AotHint.PCF1<Abi.F4, int>();
             AotHint.PCF1<Abi.F4, long>();
             AotHint.PCF1<Abi.F4, float>();
@@ -1295,6 +1388,7 @@ namespace SlimCs
             AotHint.PCF1<Abi.F4, Abi.F4>();
             AotHint.PCA2<long, long>();
             AotHint.PCF2<long, long, byte>();
+            AotHint.PCF2<long, long, ushort>();
             AotHint.PCF2<long, long, int>();
             AotHint.PCF2<long, long, long>();
             AotHint.PCF2<long, long, float>();
@@ -1304,6 +1398,7 @@ namespace SlimCs
             AotHint.PCF2<long, long, Abi.F4>();
             AotHint.PCA2<long, float>();
             AotHint.PCF2<long, float, byte>();
+            AotHint.PCF2<long, float, ushort>();
             AotHint.PCF2<long, float, int>();
             AotHint.PCF2<long, float, long>();
             AotHint.PCF2<long, float, float>();
@@ -1313,6 +1408,7 @@ namespace SlimCs
             AotHint.PCF2<long, float, Abi.F4>();
             AotHint.PCA2<long, double>();
             AotHint.PCF2<long, double, byte>();
+            AotHint.PCF2<long, double, ushort>();
             AotHint.PCF2<long, double, int>();
             AotHint.PCF2<long, double, long>();
             AotHint.PCF2<long, double, float>();
@@ -1322,6 +1418,7 @@ namespace SlimCs
             AotHint.PCF2<long, double, Abi.F4>();
             AotHint.PCA2<long, Abi.F2>();
             AotHint.PCF2<long, Abi.F2, byte>();
+            AotHint.PCF2<long, Abi.F2, ushort>();
             AotHint.PCF2<long, Abi.F2, int>();
             AotHint.PCF2<long, Abi.F2, long>();
             AotHint.PCF2<long, Abi.F2, float>();
@@ -1331,6 +1428,7 @@ namespace SlimCs
             AotHint.PCF2<long, Abi.F2, Abi.F4>();
             AotHint.PCA2<long, Abi.F3>();
             AotHint.PCF2<long, Abi.F3, byte>();
+            AotHint.PCF2<long, Abi.F3, ushort>();
             AotHint.PCF2<long, Abi.F3, int>();
             AotHint.PCF2<long, Abi.F3, long>();
             AotHint.PCF2<long, Abi.F3, float>();
@@ -1340,6 +1438,7 @@ namespace SlimCs
             AotHint.PCF2<long, Abi.F3, Abi.F4>();
             AotHint.PCA2<long, Abi.F4>();
             AotHint.PCF2<long, Abi.F4, byte>();
+            AotHint.PCF2<long, Abi.F4, ushort>();
             AotHint.PCF2<long, Abi.F4, int>();
             AotHint.PCF2<long, Abi.F4, long>();
             AotHint.PCF2<long, Abi.F4, float>();
@@ -1349,6 +1448,7 @@ namespace SlimCs
             AotHint.PCF2<long, Abi.F4, Abi.F4>();
             AotHint.PCA2<float, long>();
             AotHint.PCF2<float, long, byte>();
+            AotHint.PCF2<float, long, ushort>();
             AotHint.PCF2<float, long, int>();
             AotHint.PCF2<float, long, long>();
             AotHint.PCF2<float, long, float>();
@@ -1358,6 +1458,7 @@ namespace SlimCs
             AotHint.PCF2<float, long, Abi.F4>();
             AotHint.PCA2<float, float>();
             AotHint.PCF2<float, float, byte>();
+            AotHint.PCF2<float, float, ushort>();
             AotHint.PCF2<float, float, int>();
             AotHint.PCF2<float, float, long>();
             AotHint.PCF2<float, float, float>();
@@ -1367,6 +1468,7 @@ namespace SlimCs
             AotHint.PCF2<float, float, Abi.F4>();
             AotHint.PCA2<float, double>();
             AotHint.PCF2<float, double, byte>();
+            AotHint.PCF2<float, double, ushort>();
             AotHint.PCF2<float, double, int>();
             AotHint.PCF2<float, double, long>();
             AotHint.PCF2<float, double, float>();
@@ -1376,6 +1478,7 @@ namespace SlimCs
             AotHint.PCF2<float, double, Abi.F4>();
             AotHint.PCA2<float, Abi.F2>();
             AotHint.PCF2<float, Abi.F2, byte>();
+            AotHint.PCF2<float, Abi.F2, ushort>();
             AotHint.PCF2<float, Abi.F2, int>();
             AotHint.PCF2<float, Abi.F2, long>();
             AotHint.PCF2<float, Abi.F2, float>();
@@ -1385,6 +1488,7 @@ namespace SlimCs
             AotHint.PCF2<float, Abi.F2, Abi.F4>();
             AotHint.PCA2<float, Abi.F3>();
             AotHint.PCF2<float, Abi.F3, byte>();
+            AotHint.PCF2<float, Abi.F3, ushort>();
             AotHint.PCF2<float, Abi.F3, int>();
             AotHint.PCF2<float, Abi.F3, long>();
             AotHint.PCF2<float, Abi.F3, float>();
@@ -1394,6 +1498,7 @@ namespace SlimCs
             AotHint.PCF2<float, Abi.F3, Abi.F4>();
             AotHint.PCA2<float, Abi.F4>();
             AotHint.PCF2<float, Abi.F4, byte>();
+            AotHint.PCF2<float, Abi.F4, ushort>();
             AotHint.PCF2<float, Abi.F4, int>();
             AotHint.PCF2<float, Abi.F4, long>();
             AotHint.PCF2<float, Abi.F4, float>();
@@ -1403,6 +1508,7 @@ namespace SlimCs
             AotHint.PCF2<float, Abi.F4, Abi.F4>();
             AotHint.PCA2<double, long>();
             AotHint.PCF2<double, long, byte>();
+            AotHint.PCF2<double, long, ushort>();
             AotHint.PCF2<double, long, int>();
             AotHint.PCF2<double, long, long>();
             AotHint.PCF2<double, long, float>();
@@ -1412,6 +1518,7 @@ namespace SlimCs
             AotHint.PCF2<double, long, Abi.F4>();
             AotHint.PCA2<double, float>();
             AotHint.PCF2<double, float, byte>();
+            AotHint.PCF2<double, float, ushort>();
             AotHint.PCF2<double, float, int>();
             AotHint.PCF2<double, float, long>();
             AotHint.PCF2<double, float, float>();
@@ -1421,6 +1528,7 @@ namespace SlimCs
             AotHint.PCF2<double, float, Abi.F4>();
             AotHint.PCA2<double, double>();
             AotHint.PCF2<double, double, byte>();
+            AotHint.PCF2<double, double, ushort>();
             AotHint.PCF2<double, double, int>();
             AotHint.PCF2<double, double, long>();
             AotHint.PCF2<double, double, float>();
@@ -1430,6 +1538,7 @@ namespace SlimCs
             AotHint.PCF2<double, double, Abi.F4>();
             AotHint.PCA2<double, Abi.F2>();
             AotHint.PCF2<double, Abi.F2, byte>();
+            AotHint.PCF2<double, Abi.F2, ushort>();
             AotHint.PCF2<double, Abi.F2, int>();
             AotHint.PCF2<double, Abi.F2, long>();
             AotHint.PCF2<double, Abi.F2, float>();
@@ -1439,6 +1548,7 @@ namespace SlimCs
             AotHint.PCF2<double, Abi.F2, Abi.F4>();
             AotHint.PCA2<double, Abi.F3>();
             AotHint.PCF2<double, Abi.F3, byte>();
+            AotHint.PCF2<double, Abi.F3, ushort>();
             AotHint.PCF2<double, Abi.F3, int>();
             AotHint.PCF2<double, Abi.F3, long>();
             AotHint.PCF2<double, Abi.F3, float>();
@@ -1448,6 +1558,7 @@ namespace SlimCs
             AotHint.PCF2<double, Abi.F3, Abi.F4>();
             AotHint.PCA2<double, Abi.F4>();
             AotHint.PCF2<double, Abi.F4, byte>();
+            AotHint.PCF2<double, Abi.F4, ushort>();
             AotHint.PCF2<double, Abi.F4, int>();
             AotHint.PCF2<double, Abi.F4, long>();
             AotHint.PCF2<double, Abi.F4, float>();
@@ -1457,6 +1568,7 @@ namespace SlimCs
             AotHint.PCF2<double, Abi.F4, Abi.F4>();
             AotHint.PCA2<Abi.F2, long>();
             AotHint.PCF2<Abi.F2, long, byte>();
+            AotHint.PCF2<Abi.F2, long, ushort>();
             AotHint.PCF2<Abi.F2, long, int>();
             AotHint.PCF2<Abi.F2, long, long>();
             AotHint.PCF2<Abi.F2, long, float>();
@@ -1466,6 +1578,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F2, long, Abi.F4>();
             AotHint.PCA2<Abi.F2, float>();
             AotHint.PCF2<Abi.F2, float, byte>();
+            AotHint.PCF2<Abi.F2, float, ushort>();
             AotHint.PCF2<Abi.F2, float, int>();
             AotHint.PCF2<Abi.F2, float, long>();
             AotHint.PCF2<Abi.F2, float, float>();
@@ -1475,6 +1588,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F2, float, Abi.F4>();
             AotHint.PCA2<Abi.F2, double>();
             AotHint.PCF2<Abi.F2, double, byte>();
+            AotHint.PCF2<Abi.F2, double, ushort>();
             AotHint.PCF2<Abi.F2, double, int>();
             AotHint.PCF2<Abi.F2, double, long>();
             AotHint.PCF2<Abi.F2, double, float>();
@@ -1484,6 +1598,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F2, double, Abi.F4>();
             AotHint.PCA2<Abi.F2, Abi.F2>();
             AotHint.PCF2<Abi.F2, Abi.F2, byte>();
+            AotHint.PCF2<Abi.F2, Abi.F2, ushort>();
             AotHint.PCF2<Abi.F2, Abi.F2, int>();
             AotHint.PCF2<Abi.F2, Abi.F2, long>();
             AotHint.PCF2<Abi.F2, Abi.F2, float>();
@@ -1493,6 +1608,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F2, Abi.F2, Abi.F4>();
             AotHint.PCA2<Abi.F2, Abi.F3>();
             AotHint.PCF2<Abi.F2, Abi.F3, byte>();
+            AotHint.PCF2<Abi.F2, Abi.F3, ushort>();
             AotHint.PCF2<Abi.F2, Abi.F3, int>();
             AotHint.PCF2<Abi.F2, Abi.F3, long>();
             AotHint.PCF2<Abi.F2, Abi.F3, float>();
@@ -1502,6 +1618,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F2, Abi.F3, Abi.F4>();
             AotHint.PCA2<Abi.F2, Abi.F4>();
             AotHint.PCF2<Abi.F2, Abi.F4, byte>();
+            AotHint.PCF2<Abi.F2, Abi.F4, ushort>();
             AotHint.PCF2<Abi.F2, Abi.F4, int>();
             AotHint.PCF2<Abi.F2, Abi.F4, long>();
             AotHint.PCF2<Abi.F2, Abi.F4, float>();
@@ -1511,6 +1628,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F2, Abi.F4, Abi.F4>();
             AotHint.PCA2<Abi.F3, long>();
             AotHint.PCF2<Abi.F3, long, byte>();
+            AotHint.PCF2<Abi.F3, long, ushort>();
             AotHint.PCF2<Abi.F3, long, int>();
             AotHint.PCF2<Abi.F3, long, long>();
             AotHint.PCF2<Abi.F3, long, float>();
@@ -1520,6 +1638,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F3, long, Abi.F4>();
             AotHint.PCA2<Abi.F3, float>();
             AotHint.PCF2<Abi.F3, float, byte>();
+            AotHint.PCF2<Abi.F3, float, ushort>();
             AotHint.PCF2<Abi.F3, float, int>();
             AotHint.PCF2<Abi.F3, float, long>();
             AotHint.PCF2<Abi.F3, float, float>();
@@ -1529,6 +1648,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F3, float, Abi.F4>();
             AotHint.PCA2<Abi.F3, double>();
             AotHint.PCF2<Abi.F3, double, byte>();
+            AotHint.PCF2<Abi.F3, double, ushort>();
             AotHint.PCF2<Abi.F3, double, int>();
             AotHint.PCF2<Abi.F3, double, long>();
             AotHint.PCF2<Abi.F3, double, float>();
@@ -1538,6 +1658,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F3, double, Abi.F4>();
             AotHint.PCA2<Abi.F3, Abi.F2>();
             AotHint.PCF2<Abi.F3, Abi.F2, byte>();
+            AotHint.PCF2<Abi.F3, Abi.F2, ushort>();
             AotHint.PCF2<Abi.F3, Abi.F2, int>();
             AotHint.PCF2<Abi.F3, Abi.F2, long>();
             AotHint.PCF2<Abi.F3, Abi.F2, float>();
@@ -1547,6 +1668,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F3, Abi.F2, Abi.F4>();
             AotHint.PCA2<Abi.F3, Abi.F3>();
             AotHint.PCF2<Abi.F3, Abi.F3, byte>();
+            AotHint.PCF2<Abi.F3, Abi.F3, ushort>();
             AotHint.PCF2<Abi.F3, Abi.F3, int>();
             AotHint.PCF2<Abi.F3, Abi.F3, long>();
             AotHint.PCF2<Abi.F3, Abi.F3, float>();
@@ -1556,6 +1678,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F3, Abi.F3, Abi.F4>();
             AotHint.PCA2<Abi.F3, Abi.F4>();
             AotHint.PCF2<Abi.F3, Abi.F4, byte>();
+            AotHint.PCF2<Abi.F3, Abi.F4, ushort>();
             AotHint.PCF2<Abi.F3, Abi.F4, int>();
             AotHint.PCF2<Abi.F3, Abi.F4, long>();
             AotHint.PCF2<Abi.F3, Abi.F4, float>();
@@ -1565,6 +1688,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F3, Abi.F4, Abi.F4>();
             AotHint.PCA2<Abi.F4, long>();
             AotHint.PCF2<Abi.F4, long, byte>();
+            AotHint.PCF2<Abi.F4, long, ushort>();
             AotHint.PCF2<Abi.F4, long, int>();
             AotHint.PCF2<Abi.F4, long, long>();
             AotHint.PCF2<Abi.F4, long, float>();
@@ -1574,6 +1698,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F4, long, Abi.F4>();
             AotHint.PCA2<Abi.F4, float>();
             AotHint.PCF2<Abi.F4, float, byte>();
+            AotHint.PCF2<Abi.F4, float, ushort>();
             AotHint.PCF2<Abi.F4, float, int>();
             AotHint.PCF2<Abi.F4, float, long>();
             AotHint.PCF2<Abi.F4, float, float>();
@@ -1583,6 +1708,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F4, float, Abi.F4>();
             AotHint.PCA2<Abi.F4, double>();
             AotHint.PCF2<Abi.F4, double, byte>();
+            AotHint.PCF2<Abi.F4, double, ushort>();
             AotHint.PCF2<Abi.F4, double, int>();
             AotHint.PCF2<Abi.F4, double, long>();
             AotHint.PCF2<Abi.F4, double, float>();
@@ -1592,6 +1718,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F4, double, Abi.F4>();
             AotHint.PCA2<Abi.F4, Abi.F2>();
             AotHint.PCF2<Abi.F4, Abi.F2, byte>();
+            AotHint.PCF2<Abi.F4, Abi.F2, ushort>();
             AotHint.PCF2<Abi.F4, Abi.F2, int>();
             AotHint.PCF2<Abi.F4, Abi.F2, long>();
             AotHint.PCF2<Abi.F4, Abi.F2, float>();
@@ -1601,6 +1728,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F4, Abi.F2, Abi.F4>();
             AotHint.PCA2<Abi.F4, Abi.F3>();
             AotHint.PCF2<Abi.F4, Abi.F3, byte>();
+            AotHint.PCF2<Abi.F4, Abi.F3, ushort>();
             AotHint.PCF2<Abi.F4, Abi.F3, int>();
             AotHint.PCF2<Abi.F4, Abi.F3, long>();
             AotHint.PCF2<Abi.F4, Abi.F3, float>();
@@ -1610,6 +1738,7 @@ namespace SlimCs
             AotHint.PCF2<Abi.F4, Abi.F3, Abi.F4>();
             AotHint.PCA2<Abi.F4, Abi.F4>();
             AotHint.PCF2<Abi.F4, Abi.F4, byte>();
+            AotHint.PCF2<Abi.F4, Abi.F4, ushort>();
             AotHint.PCF2<Abi.F4, Abi.F4, int>();
             AotHint.PCF2<Abi.F4, Abi.F4, long>();
             AotHint.PCF2<Abi.F4, Abi.F4, float>();

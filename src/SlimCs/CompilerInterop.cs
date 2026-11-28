@@ -1101,6 +1101,7 @@ namespace SlimCs
         {
             var ret = method is MethodInfo mi ? mi.ReturnType : method is ConstructorInfo ci ? ci.DeclaringType! : TVoid;
             bool hasRet = ret != TVoid;
+            bool discard = dst < 0; // the result is not used (sb.Append(c);)
             if (hasRet && dst < 0) dst = Temp(ret);
             var ops = new List<int>();
             if (hasRet) ops.Add(dst);
@@ -1200,7 +1201,7 @@ namespace SlimCs
                 _code.Add(Op.CallD); _code.Add(PoolIndex(pinv)); _code.Add(ops.Count);
                 _code.AddRange(ops);
                 _lastInc = _lastMov = -1;
-                if (refDst >= 0) Emit(Op.PtrToRef, refDst, ops[0]);
+                if (refDst >= 0 && !discard) Emit(Op.PtrToRef, refDst, ops[0]); // (a discarded object result stays a raw pointer)
                 if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
                 return;
             }

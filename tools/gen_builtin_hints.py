@@ -12,11 +12,11 @@ ARGS = {
     3: ['long', 'float', 'Abi.F3'],
     4: ['long', 'float'],
 }
-# return classes per arity (None = void)
+# return classes per arity (None = void; ushort: char results such as string[i], Convert.ToChar, char.ToUpper)
 RETS = {
-    0: [None, 'byte', 'int', 'long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
-    1: [None, 'byte', 'int', 'long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
-    2: [None, 'byte', 'int', 'long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
+    0: [None, 'byte', 'ushort', 'int', 'long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
+    1: [None, 'byte', 'ushort', 'int', 'long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
+    2: [None, 'byte', 'ushort', 'int', 'long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
     3: [None, 'byte', 'int', 'long', 'float', 'Abi.F3'],
     4: [None, 'int', 'long', 'float'],
 }

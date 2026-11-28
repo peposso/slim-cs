@@ -16,13 +16,24 @@ namespace SlimCs
         public abstract void Invoke(byte* s, object?[] r, int* o);
     }
 
-    /// <summary>Typed frame access shared by all invokers.</summary>
+    /// <summary>
+    /// Typed frame access shared by all invokers. References go through RefSlot without a cast: on IL2CPP the invokers
+    /// run as shared generic code, where `(T)r[op]` is a Castclass with a runtime generic-context lookup and `r[op] = v`
+    /// an array element type check, per argument (the compiler already checked the types).
+    /// </summary>
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal static unsafe class V
     {
+        /// <summary>T is a reference type (a pointer-sized type whose default is null; constant per instantiation).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool IsObj<T>() => RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Unsafe.SizeOf<T>() == sizeof(IntPtr) && default(T) == null;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T R<T>(byte* s, object?[] r, int op)
         {
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) return (T)r[op]!;
+            if (IsObj<T>()) { object? o = Unsafe.As<RefSlot[]>(r)[op].V; return Unsafe.As<object?, T>(ref o); }
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) return (T)r[op]!; // a struct with references: boxed
             return Unsafe.Read<T>(s + op); // bool/char slots hold int 0/1 / code unit: the low bytes are the value
         }
 
@@ -40,6 +51,7 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void W<T>(byte* s, object?[] r, int op, T value)
         {
+            if (IsObj<T>()) { Unsafe.As<RefSlot[]>(r)[op].V = Unsafe.As<T, object?>(ref value); return; }
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) { r[op] = value; return; }
             if (Unsafe.SizeOf<T>() < sizeof(int)) *(int*)(s + op) = 0; // bool/char are read back as int
             Unsafe.Write(s + op, value);
