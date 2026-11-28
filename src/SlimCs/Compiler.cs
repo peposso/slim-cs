@@ -1147,10 +1147,19 @@ namespace SlimCs
         }
 
         /// <summary>Returns a slot holding e converted to type t.</summary>
+        /// <summary>A numeric conversion that is a plain Mov4 of the slot (EmitNumConvert): byte / ushort / char / int bits widening.</summary>
+        static bool NumConvIsMove(Type from, Type to)
+        {
+            int nf = Num(Under(from)), nt = Num(Under(to));
+            if (nf == 0 || nt == 0 || nf > 7 || nt > 7 || nf == 1 || nf == 3) return nf == nt && nf > 0 && nf <= 7;
+            if (nt == 1 || nt == 3 || nt == 6 || nt == 7) return true;
+            return nf <= 5 && nf <= nt && !(nf == 5 && nt == 4) && !(nf == 4 && nt == 5);
+        }
+
         int AnyAs(Expr e, Type t)
         {
             var et = Bind(e);
-            if (et == t) return Any(e);
+            if (et == t || NumConvIsMove(et, t)) return Any(e);
             if (e is LitExpr lit && lit.Value != null && IsNumeric(et) && IsNumeric(t)) return ConstSlot(ConvertConst(lit.Value, t));
             int tmp = Temp(t);
             IntoAs(e, tmp, t);
@@ -1160,7 +1169,7 @@ namespace SlimCs
         void IntoAs(Expr e, int dst, Type t)
         {
             var et = Bind(e);
-            if (et == t) { Into(e, dst); return; }
+            if (et == t || NumConvIsMove(et, t)) { Into(e, dst); return; }
             if (e is LitExpr lit && lit.Value != null && IsNumeric(et) && IsNumeric(t))
             {
                 EmitConst(dst, ConvertConst(lit.Value, t), t);

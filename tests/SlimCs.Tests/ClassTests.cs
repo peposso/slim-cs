@@ -273,3 +273,15 @@ public class SpanMoreTests
         Assert.Throws<System.ArgumentOutOfRangeException>(() => f(0));
     }
 }
+
+/// <summary>a[p++] reads / writes with p itself, then steps p (no copy of the old p).</summary>
+public class IndexStepTests
+{
+    [Theory]
+    [InlineData("var a = new int[] { 5, 6, 7 }; int p = 0; int x = a[p++]; int y = a[p++]; x * 100 + y * 10 + p", 562)]
+    [InlineData("var a = new byte[] { 5, 6, 7 }; int p = 2; int x = a[p--]; x * 10 + p", 71)]
+    [InlineData("var a = new int[4]; int p = 0; a[p++] = 3; a[p++] = p; a[p++] = 9; a[0] * 100 + a[1] * 10 + a[2] + p * 1000", 3329)]
+    [InlineData("var a = new int[] { 1, 2, 3 }; var b = new int[3]; int p = 0; b[p++] = a[p]; b[p++] = a[2]; b[0] * 10 + b[1] + p * 100", 223)]
+    [InlineData("var a = new int[] { 1, 2, 3 }; int p = 0; p = a[p++]; p", 1)]
+    public void Step(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}

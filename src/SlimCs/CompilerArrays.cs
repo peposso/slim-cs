@@ -93,11 +93,46 @@ namespace SlimCs
         }
 
         /// <summary>Array and index slots of ix (evaluated once; reused by compound assignment / ++).</summary>
-        (int Arr, int Idx) ArrIdx(IndexExpr ix)
+        /// <summary>a[p++] / a[p--] of an int local: the element op reads p, then p steps (no copy of the old p).
+        /// The caller emits the step (FlushIndexStep) right after the element op. -1: none.</summary>
+        int _indexStep = -1, _indexStepBy;
+
+        bool DeferStep(Expr index, int dst)
+        {
+            if (index is UnaryExpr { Postfix: true, Op: "++" or "--", Operand: NameExpr { Local: { ReadOnly: false, Global: null } l } } u && l.Type == TInt && l.Slot != dst)
+            {
+                _indexStep = l.Slot; _indexStepBy = u.Op == "++" ? 1 : -1;
+                return true;
+            }
+            return false;
+        }
+
+        void FlushIndexStep()
+        {
+            if (_indexStep < 0) return;
+            Increment(_indexStep, TInt, _indexStepBy);
+            _indexStep = -1;
+        }
+
+        /// <summary>e reads no variable named name and has no effects (so p++ may step after e runs).</summary>
+        static bool ReadsNot(Expr e, string name) => e switch
+        {
+            LitExpr => true,
+            NameExpr n => n.Name != name,
+            CastExpr c => ReadsNot(c.Operand, name),
+            BinaryExpr b => b.OpMethod == null && ReadsNot(b.Left, name) && ReadsNot(b.Right, name),
+            UnaryExpr u => !(u.Op == "++" || u.Op == "--") && u.OpMethod == null && ReadsNot(u.Operand, name),
+            IndexExpr x => x.Elem != null && ReadsNot(x.Target, name) && x.Args.TrueForAll(a => ReadsNot(a, name)),
+            _ => false,
+        };
+
+        (int Arr, int Idx) ArrIdx(IndexExpr ix, int deferDst = int.MinValue)
         {
             if (ix.CachedArr >= 0) return (ix.CachedArr, ix.CachedIdx);
             int arr = Any(ix.Target);
             ix.Off = 0;
+            if (deferDst != int.MinValue && !IsStruct(ix.Elem!) && !IsBoxed(ix.Elem!) && DeferStep(ix.Args[0], deferDst))
+                return (arr, _indexStep);
             // a[i + 3] / a[3 + i] / a[i - 3]: the constant goes into the element instruction
             if (!IsStruct(ix.Elem!) && !IsBoxed(ix.Elem!) && ix.Args[0] is BinaryExpr { OpMethod: null } b && b.OpType == TInt && (b.Op == "+" || b.Op == "-"))
             {
@@ -122,8 +157,9 @@ namespace SlimCs
             if (dst < 0) dst = Temp(t);
             if (ix.Elem != null)
             {
-                var (arr, idx) = ArrIdx(ix);
+                var (arr, idx) = ArrIdx(ix, dst);
                 EmitElem(ElemOps(t).Ld, dst, arr, idx, t, ix.Off);
+                FlushIndexStep();
                 return;
             }
             if (ix.Target.Type == TString) { Emit(Op.LdChar, dst, Any(ix.Target), AnyAs(ix.Args[0], TInt)); return; }
@@ -181,7 +217,9 @@ namespace SlimCs
         {
             var et = ix.Type!;
             int arr = -1, idx = -1;
-            if (ix.Elem != null) { (arr, idx) = ArrIdx(ix); ix.CachedArr = arr; ix.CachedIdx = idx; }
+            bool step = a.Compound == null && dst < 0 && ix.Elem != null && !(a.Value is IndexExpr) && ix.Args[0] is UnaryExpr { Operand: NameExpr pn } && ReadsNot(a.Value, pn.Name) && ReadsNot(ix.Target, pn.Name);
+            if (ix.Elem != null) { (arr, idx) = step ? ArrIdx(ix, -1) : ArrIdx(ix); ix.CachedArr = arr; ix.CachedIdx = idx; }
+            int pendingStep = _indexStep, pendingBy = _indexStepBy; _indexStep = -1; // the value may index arrays too
             if (a.Compound is { OpMethod: null, Lifted: null } cb && dst < 0 && ix.Elem != null && ix.Off == 0 && cb.Type == et && cb.OpType == et
                 && (cb.Op == "+" || cb.Op == "-") && (et == TInt || et == TFloat || et == TDouble) && NoEffects(cb.Right))
             {
@@ -236,6 +274,7 @@ namespace SlimCs
                 else { src = Temp(et); EmitConvert(src, tmp, bt, et); }
             }
             StoreIndex(ix, arr, idx, src);
+            if (pendingStep >= 0) Increment(pendingStep, TInt, pendingBy);
             ix.CachedArr = ix.CachedIdx = -1;
             if (dst >= 0) EmitMove(dst, src, et);
         }

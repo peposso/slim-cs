@@ -702,3 +702,22 @@ Measured on CoreCLR: `Sum(a.AsSpan(k, 16))` against `Sum(a[k..(k + 16)])`, 1M ca
   Copying costs +35-50% plus garbage. Both new ops (SpanIx, SpanChk) run correctly under IL2CPP.
 - Not done: dropping `SpanIx` for a constant index. The length is only known at run time, so the check stays. Fusing
   `SpanIx` with LdElem would mean one op per element type (the op explosion we avoid); measure a real workload first.
+
+## Byte-loop codegen: no-op widenings and a[p++] (2026-11-28)
+
+A bytecode dump of QoiSharp (reflection over ScriptProgram._code with Op.Names / Op.Arity) showed two kinds of waste:
+
+- **`LdElemU8 t; Mov4 x, t`**: byte / ushort / char -> int conversions emitted a Mov4. Slots hold these zero-extended, so
+  the conversion is a plain copy. AnyAs / IntoAs now skip it (NumConvIsMove), and a byte local used as an int is read in
+  place.
+- **`a[p++]`**: it became `Mov4 t, p; IncI32 p; LdElem .. t`. Now the element op reads p and IncI32 follows. For a store,
+  this happens only when the value and the target do not read p, and not for the element-copy fast path. Side effect: if
+  the access throws, p has not stepped yet (C# would have stepped it); only a catch that reads p can see the difference.
+- Class consts with literal values are folded at their uses (Parser._constVals): 6% fewer ops on Qoi.
+
+| Qoi | before | after |
+|---|---|---|
+| CoreCLR | 13.0 ms (19.6x) | 9.7 ms (13.2x) |
+| IL2CPP Win x64 | 10.5 ms | 8.1 ms (-23%) |
+
+On IL2CPP Win x64, Span also gained -14%. The other rows moved within the ±15-20% build placement noise.

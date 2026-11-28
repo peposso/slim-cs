@@ -735,15 +735,16 @@ namespace SlimCs
                         finally { _members = om; _declared = od; }
                         continue;
                     }
-                    bool isStatic = false;
+                    bool isStatic = false, isConst = false;
                     while (Cur.Kind == Tk.Ident && (Modifiers.Contains(Cur.Text) || Cur.Text == "static" || Cur.Text == "const"))
                     {
                         var mt = Next();
                         if (mt.Text == "static" || mt.Text == "const") isStatic = true;
+                        if (mt.Text == "const") isConst = true;
                     }
                     _members = collectOnly ? null : members;
                     _declared = collectOnly ? null : new HashSet<string> { "this" };
-                    if (isStatic) { StaticMember(cd, collectOnly); continue; }
+                    if (isStatic) { StaticMember(cd, collectOnly, isConst); continue; }
                     if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "("))
                     {
                         // constructor
@@ -970,7 +971,24 @@ namespace SlimCs
         /// `static` / `const` member of class cd: a top-level function / variable named "Class.Name" (no `this`). Pass 1 only
         /// records the name; pass 2 parses it into the hoisted statements.
         /// </summary>
-        void StaticMember(ClassDeclStmt cd, bool collectOnly)
+        /// <summary>Class consts with a literal value ("Class.Name"): their uses become the literal (calls can then inline).</summary>
+        readonly Dictionary<string, object> _constVals = new Dictionary<string, object>();
+
+        static object? ConstValue(Expr? e, Type? t)
+        {
+            object? v = e is LitExpr { Value: { } lv } ? lv
+                : e is UnaryExpr { Op: "-", Operand: LitExpr { Value: { } nv } } && nv is int or long or double or float ? (nv switch { int i => -i, long l => -l, double d => -d, float f => (object)(-f), _ => null })
+                : null;
+            if (v == null || t == null) return null;
+            if (v.GetType() == t) return v;
+            if (!t.IsPrimitive || !(v is IConvertible) || v is string || v is bool) return null;
+            try { return Convert.ChangeType(v, t, System.Globalization.CultureInfo.InvariantCulture); }
+            catch (Exception) { return null; }
+        }
+
+        Expr? ConstUse(string full, int pos) => _constVals.TryGetValue(full, out var v) ? new LitExpr { Pos = pos, Value = v, Type = v.GetType() } : null;
+
+        void StaticMember(ClassDeclStmt cd, bool collectOnly, bool isConst = false)
         {
             if (IsFuncDecl())
             {
@@ -991,6 +1009,7 @@ namespace SlimCs
                 _statics![id.Text] = cd.Name + "." + id.Text;
                 Expr? init = null;
                 if (Accept("=")) init = VarInit(ft, ftn);
+                if (isConst && ConstValue(init, ft ?? (ftn == "string" ? typeof(string) : null)) is object cv) _constVals[cd.Name + "." + id.Text] = cv;
                 decl.Vars.Add((cd.Name + "." + id.Text, init, id.Pos));
             } while (Accept(","));
             Expect(";");
@@ -1637,9 +1656,9 @@ namespace SlimCs
                 }
                 case Tk.Ident when ScanOf.Classes.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)):
                     Next();
-                    return new NameExpr { Pos = tok.Pos, Name = tok.Text + "." + Next().Text }; // a static member
+                    { var mn = Next(); return ConstUse(tok.Text + "." + mn.Text, tok.Pos) ?? new NameExpr { Pos = tok.Pos, Name = tok.Text + "." + mn.Text }; } // a static member
                 case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)):
-                    return new NameExpr { Pos = tok.Pos, Name = sname };
+                    return ConstUse(sname, tok.Pos) ?? new NameExpr { Pos = tok.Pos, Name = sname };
                 case Tk.Ident:
                     if (_members != null && _members.Contains(tok.Text) && !_declared!.Contains(tok.Text))
                         return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "this" }, Name = tok.Text }; // a member of the script class
