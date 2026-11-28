@@ -16,7 +16,7 @@ namespace SlimCs
                 while (true)
                 {
 #if SLIMCS_PROF
-                    Prof.Hit(*ip);
+                    Prof.Hit(*ip); if (*ip == Op.NewObj) Prof.Site((int)(ip - code));
 #endif
                     switch (*ip)
                     {
@@ -252,6 +252,7 @@ namespace SlimCs
                         case Op.LdFldS: { var o = refs[ip[2]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[3]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); } ip += 5; continue;
                         case Op.StFldS: { var o = refs[ip[1]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[2]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); } ip += 5; continue;
                         case Op.NewObj: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<ScriptType>(pool[ip[2]])!.Alloc(); ip += 3; continue;
+                        case Op.RenewS: { var old = refs[ip[2]]; System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[2]].V = null; var st = System.Runtime.CompilerServices.Unsafe.As<ScriptType>(pool[ip[3]])!; if (old is ScriptObject o && (object)o.Type == st && o.RX == null && o.VX == null && st.StructFields == null) { o.R0 = o.R1 = o.R2 = o.R3 = null; o.V0 = o.V1 = o.V2 = o.V3 = 0; System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = o; } else System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = st.Renew(old); } ip += 4; continue;
                         case Op.CloneS: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[2]])?.CloneStruct(); ip += 3; continue;
                         case Op.FillS: ScriptObject.FillStructs(refs[ip[1]], System.Runtime.CompilerServices.Unsafe.As<ScriptType>(pool[ip[2]])!); ip += 3; continue;
                         case Op.LdOF4: { var o = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[2]]); if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); *(int*)(s + ip[1]) = System.Runtime.CompilerServices.Unsafe.As<byte, int>(ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref System.Runtime.CompilerServices.Unsafe.As<long, byte>(ref o!.V0), (System.IntPtr)ip[3])); } ip += 4; continue;
@@ -305,7 +306,7 @@ namespace SlimCs
                     while (true)
                     {
 #if SLIMCS_PROF
-                        Prof.Hit(*ip);
+                        Prof.Hit(*ip); if (*ip == Op.NewObj) Prof.Site((int)(ip - code));
 #endif
                         switch (*ip)
                         {
@@ -545,6 +546,7 @@ namespace SlimCs
                             case Op.LdFldS: { var o = refs[ip[2]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[3]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); } ip += 5; continue;
                             case Op.StFldS: { var o = refs[ip[1]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[2]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); } ip += 5; continue;
                             case Op.NewObj: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<ScriptType>(pool[ip[2]])!.Alloc(); ip += 3; continue;
+                            case Op.RenewS: { var old = refs[ip[2]]; System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[2]].V = null; var st = System.Runtime.CompilerServices.Unsafe.As<ScriptType>(pool[ip[3]])!; if (old is ScriptObject o && (object)o.Type == st && o.RX == null && o.VX == null && st.StructFields == null) { o.R0 = o.R1 = o.R2 = o.R3 = null; o.V0 = o.V1 = o.V2 = o.V3 = 0; System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = o; } else System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = st.Renew(old); } ip += 4; continue;
                             case Op.CloneS: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[2]])?.CloneStruct(); ip += 3; continue;
                             case Op.FillS: ScriptObject.FillStructs(refs[ip[1]], System.Runtime.CompilerServices.Unsafe.As<ScriptType>(pool[ip[2]])!); ip += 3; continue;
                             case Op.LdOF4: { var o = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[2]]); if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); *(int*)(s + ip[1]) = System.Runtime.CompilerServices.Unsafe.As<byte, int>(ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref System.Runtime.CompilerServices.Unsafe.As<long, byte>(ref o!.V0), (System.IntPtr)ip[3])); } ip += 4; continue;

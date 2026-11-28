@@ -22,6 +22,19 @@ static class Dump
         const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
         var prog = (ScriptProgram)typeof(SlimScript).GetMethod("CompileProgram", F)!.Invoke(null, new object[] { src, "n", typeof(int), typeof(long) })!;
         var code = (int[])typeof(ScriptProgram).GetField("_code", F)!.GetValue(prog)!;
+        if (Environment.GetEnvironmentVariable("DUMP_AT") is string at)
+        {
+            // the source line of each code offset (PosMap: pairs of end offset, source position)
+            var pm = (int[])typeof(ScriptProgram).GetField("PosMap", F | System.Reflection.BindingFlags.Public)!.GetValue(prog)!;
+            foreach (var a in at.Split(','))
+            {
+                int off = int.Parse(a), pos = -1;
+                for (int k = 0; k + 1 < pm.Length; k += 2) if (pm[k] > off) { pos = pm[k + 1]; break; }
+                int ls = pos < 0 ? 0 : src.LastIndexOf('\n', Math.Max(0, pos - 1)) + 1, le = pos < 0 ? 0 : src.IndexOf('\n', pos);
+                Console.WriteLine($"@{off}: line {src.Take(Math.Max(0, pos)).Count(c => c == '\n') + 1}: {(pos < 0 ? "?" : src[ls..(le < 0 ? src.Length : le)].Trim())}");
+            }
+            return;
+        }
         var op = typeof(SlimScript).Assembly.GetType("SlimCs.Op")!;
         var names = (string[])op.GetField("Names")!.GetValue(null)!;
         var ar = (byte[])op.GetField("Arity")!.GetValue(null)!;
@@ -259,12 +272,15 @@ static class ProfRun
         Console.WriteLine($"Hit overhead {Prof.Overhead * 1e9 / System.Diagnostics.Stopwatch.Frequency:F1} ns");
         void One(string name, Action run)
         {
-            run(); Prof.Reset(); run();
+            run(); Prof.Reset();
+            long b0 = GC.GetAllocatedBytesForCurrentThread();
+            run();
+            long alloc = GC.GetAllocatedBytesForCurrentThread() - b0;
             long tot = 0; foreach (var c in Prof.Ops) tot += c;
-            Console.WriteLine($"== {name}: {tot:N0} ops");
+            Console.WriteLine($"== {name}: {tot:N0} ops, {alloc / 1024.0:N0} KB allocated (profiling on)");
             totals.Add((name, tot));
-            var idx = Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(i => Prof.Ops[i]).Take(14);
-            foreach (var i in idx) Console.WriteLine($"  {names[i],-14} {Prof.Ops[i] * 100.0 / tot,5:F1}%");
+            var idx = Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(i => Prof.Ops[i]).Take(14).Concat(Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0 && (names[i] is "CloneS" or "NewObj" or "FillS" or "RenewS"))).Distinct();
+            foreach (var i in idx) Console.WriteLine($"  {names[i],-14} {Prof.Ops[i] * 100.0 / tot,5:F1}%  x{Prof.Ops[i]:N0}");
             // time per op (Hit overhead subtracted): where the time goes, and the slow ops
             double tick = 1e9 / System.Diagnostics.Stopwatch.Frequency;
             double net(int i) => Math.Max(0, Prof.Ticks[i] - Prof.Overhead * Prof.Ops[i]);
@@ -276,6 +292,8 @@ static class ProfRun
             Console.Write("  pairs:");
             foreach (var i in pr) Console.Write($" {names[i / 1024]}>{names[i % 1024]} {Prof.Pairs[i] * 100.0 / tot:F1}%;");
             Console.WriteLine();
+            if (Environment.GetEnvironmentVariable("PROF_SITES") == name)
+                foreach (var kv in Prof.Sites.OrderByDescending(k => k.Value).Take(12)) Console.WriteLine($"  NewObj @{kv.Key} x{kv.Value:N0}");
         }
         var ray = SlimScript.Compile<int, long>("step", SlimCs.Workloads.MiniRay.Script);
         One("MiniRay", () => ray(10));

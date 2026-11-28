@@ -83,7 +83,13 @@ namespace SlimCs
         {
             public readonly HashSet<string> Sure = new HashSet<string>();
             public readonly List<(string Method, string Root)> IfMutating = new List<(string, string)>();
+            public readonly HashSet<string> Captured = new HashSet<string>(); // names read / written inside a nested lambda / local function (no box recycling)
+            public readonly HashSet<string> Recyclable = new HashSet<string>(); // x = (a new box), T x = (a new box), x op= v
+            public readonly HashSet<string> ByRef = new HashSet<string>();      // passed by ref / out
         }
+
+        /// <summary>A value that makes a new struct box (a recycled box may hold it: Compiler.Recycle).</summary>
+        static bool MakesBox(Expr? e) => e is NewExpr || e is CallExpr || e is BinaryExpr || e is StructCopyExpr { New: { } } || e is TypeExpr { Default: true } || e is LitExpr { Value: null };
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, InPlaceInfo> InPlaceCache = new System.Runtime.CompilerServices.ConditionalWeakTable<object, InPlaceInfo>();
 
         static InPlaceInfo Info(object body)
@@ -97,14 +103,37 @@ namespace SlimCs
                 {
                     case AssignExpr a when a.Target is IndexExpr ti && ti.Target is NameExpr tn: i.IfMutating.Add(("set_Item", tn.Name)); break;
                     case CallExpr c when c.Callee is MemberExpr cm && Root(cm.Target) is string cr: i.IfMutating.Add((cm.Name, cr)); break;
-                    case RefArgExpr { DeclName: string d }: i.Sure.Add(d); break;
-                    default: if (InPlaceRoot(x, Empty) is string s) i.Sure.Add(s); break;
+                    case RefArgExpr { DeclName: string d }: i.Sure.Add(d); i.ByRef.Add(d); break;
+                    // x = new T(..) / F(..) / a + b, x op= v, T x = new ..: x's box is overwritten in place (a recycled box), so it is x's own
+                    case AssignExpr { Target: NameExpr rn } ra when ra.Op != "=" || MakesBox(ra.Value): i.Sure.Add(rn.Name); i.Recyclable.Add(rn.Name); break;
+                    case DeclStmt ds: foreach (var v in ds.Vars) if (MakesBox(v.Init)) { i.Sure.Add(v.Name); i.Recyclable.Add(v.Name); } break;
+                    case LambdaExpr: case FuncDeclStmt: Names(x, i.Captured); break;
+                    default:
+                        if (InPlaceRoot(x, Empty) is string s) i.Sure.Add(s);
+                        if (x is RefArgExpr { Operand: NameExpr rr }) i.ByRef.Add(rr.Name);
+                        break;
                 }
             });
             InPlaceCache.AddOrUpdate(body, info);
             return info;
         }
         static readonly HashSet<string> Empty = new HashSet<string>();
+
+        static void Names(object n, HashSet<string> into) => Walk(n, y => { if (y is NameExpr ne) into.Add(ne.Name); });
+
+        /// <summary>Recycle's slots for the names of a body (the fixed variable slot unless a parameter, the reusable box's).</summary>
+        Dictionary<string, (int X, int Sr)> RecycleSlots(InPlaceInfo ri, HashSet<string> captured, ICollection<string> paramNames)
+        {
+            var slots = new Dictionary<string, (int X, int Sr)>();
+            foreach (var nm in ri.Recyclable)
+                if (!ri.ByRef.Contains(nm) && !captured.Contains(nm))
+                {
+                    slots[nm] = (paramNames.Contains(nm) ? -1 : _localRef++, _localRef++);
+                    if (_localRef > _maxRef) _maxRef = _localRef;
+                }
+            _ref = Math.Max(_ref, _localRef); _outerMaxRef = Math.Max(_outerMaxRef, _localRef);
+            return slots;
+        }
 
         /// <summary>The names changed in place anywhere in body (nested lambdas / local functions too).</summary>
         static HashSet<string> InPlaceNames(object? body, HashSet<string> mutating)
@@ -212,5 +241,38 @@ namespace SlimCs
 
         HashSet<string> _mutating = new HashSet<string>();    // the script's methods that change `this`
         HashSet<string> _inPlace = new HashSet<string>();     // names changed in place in the function being compiled
+        bool _noRecycle = true;                               // the function being compiled has lambdas (Recycle is off)
+        int _recycle = -1;                                    // the slot of a box the struct being made may reuse (RenewS), -1: none, -2: the function's return box (sret, Fix 4)
+        // per name that Recycle may serve: the variable's own slot (-1: a parameter's) and the reusable box's, both for the whole function
+        Dictionary<string, (int X, int Sr)>? _recycleSlots;
+        HashSet<Local>? _recycleParams;
+
+        /// <summary>
+        /// x = (a value making a new struct box) for a local x that owns its box: the value is made in the box of a hidden
+        /// per-site local, then x and that local swap boxes (x's old box is the next one to reuse). Both boxes are held by
+        /// nothing else: x is in _inPlace (never shares a box) and the hidden local only by this site; RenewS checks the type.
+        /// </summary>
+        bool Recycle(Local x, Expr value, int pos, Action<int> make)
+        {
+            if (_noRecycle || _recycleSlots == null || !_recycleSlots.TryGetValue(x.Name, out var rs) || !(x.Fixed || _recycleParams!.Contains(x))
+                || !IsScriptStruct(x.Type) || !_inPlace.Contains(x.Name) || x.LamDepth != _lamDepth || x.ReadOnly || !MakesBox(value)) return false;
+            int sr = rs.Sr;
+            int tmp = Temp(x.Type);
+            int saved = _recycle;
+            _recycle = sr;
+            try { make(tmp); }
+            finally { _recycle = saved; }
+            EmitMove(sr, x.Slot, x.Type);
+            EmitMove(x.Slot, tmp, x.Type);
+            return true;
+        }
+
+        /// <summary>The struct being made takes the reusable box, if there is one (once: nested values make their own).</summary>
+        void EmitNewStruct(int dst, ScriptType cls)
+        {
+            if (_recycle == -2 && cls.IsStruct) { _code.Add(Op.RenewS); _code.Add(dst); Fix(_curFn!, 4); _code.Add(PoolIndex(cls)); _lastInc = _lastMov = -1; _recycle = -1; }
+            else if (_recycle >= 0 && cls.IsStruct) { Emit(Op.RenewS, dst, _recycle, PoolIndex(cls)); _recycle = -1; }
+            else Emit(Op.NewObj, dst, PoolIndex(cls));
+        }
     }
 }

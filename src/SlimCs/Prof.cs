@@ -23,8 +23,13 @@ namespace SlimCs
             Ops[op]++; Pairs[_prev * 1024 + op]++; _prev = op;
         }
 
+        /// <summary>Per code offset: how often a NewObj there ran (where the allocations come from).</summary>
+        public static readonly System.Collections.Generic.Dictionary<int, long> Sites = new System.Collections.Generic.Dictionary<int, long>();
+        public static void Site(int at) { Sites.TryGetValue(at, out var c); Sites[at] = c + 1; }
+
         public static void Reset()
         {
+            Sites.Clear();
             System.Array.Clear(Ops, 0, Ops.Length); System.Array.Clear(Pairs, 0, Pairs.Length); System.Array.Clear(Ticks, 0, Ticks.Length);
             _prev = 0; _last = System.Diagnostics.Stopwatch.GetTimestamp();
         }

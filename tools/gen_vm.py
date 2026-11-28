@@ -228,6 +228,8 @@ add('LdFldS', 4, '{ ' + FLD.format(2, 3) + U + '.CopyBlockUnaligned(ref *(s + ip
 add('StFldS', 4, '{ ' + FLD.format(1, 2) + U + '.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); }')
 # script classes (ScriptObject.cs): NewObj dst classPool; fields: value bytes at V[off], references at R[index]
 add('NewObj', 2, 'refs[ip[1]] = ' + U + '.As<ScriptType>(pool[ip[2]])!.Alloc();')
+# RenewS dst old classPool: a zero struct value in old's box (a recycled box, Compiler.Recycle), or a new one; old is cleared (taken once)
+add('RenewS', 3, '{ var old = refs[ip[2]]; refs[ip[2]] = null; var st = ' + U + '.As<ScriptType>(pool[ip[3]])!; if (old is ScriptObject o && (object)o.Type == st && o.RX == null && o.VX == null && st.StructFields == null) { o.R0 = o.R1 = o.R2 = o.R3 = null; o.V0 = o.V1 = o.V2 = o.V3 = 0; refs[ip[1]] = o; } else refs[ip[1]] = st.Renew(old); }')
 # script structs: CloneS dst src (a copy of the value; null stays null), FillS array classPool (new elements: zero boxes)
 add('CloneS', 2, 'refs[ip[1]] = ' + U + '.As<ScriptObject>(refs[ip[2]])?.CloneStruct();')
 add('FillS', 2, 'ScriptObject.FillStructs(refs[ip[1]], ' + U + '.As<ScriptType>(pool[ip[2]])!);')
@@ -298,7 +300,7 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^J(Lt|Le|Gt|Ge|Eq|Ne)I64$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
-PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'LdOF4', 'AddOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddI32', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
+PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'RenewS', 'LdOF4', 'AddOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddI32', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
         'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'RecvPtr', 'ChkPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',
@@ -368,7 +370,7 @@ namespace SlimCs
                 while (true)
                 {
 #if SLIMCS_PROF
-                    Prof.Hit(*ip);
+                    Prof.Hit(*ip); if (*ip == Op.NewObj) Prof.Site((int)(ip - code));
 #endif
                     switch (*ip)
                     {
@@ -393,7 +395,7 @@ namespace SlimCs
                     while (true)
                     {
 #if SLIMCS_PROF
-                        Prof.Hit(*ip);
+                        Prof.Hit(*ip); if (*ip == Op.NewObj) Prof.Site((int)(ip - code));
 #endif
                         switch (*ip)
                         {

@@ -404,3 +404,22 @@ public class WidenTests
     [InlineData("class P { public int Off = 5; } var p = new P(); int i = 2; int r = p.Off + i; r = 10 + p.Off + r; P q = null; try { r += q.Off + i; } catch (System.NullReferenceException) { r += 100; } return r;", 122)]
     public void Widen(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>Struct boxes reused for x = new T(..) / x = F(..) (Compiler.Recycle, return boxes): no value leaks into another variable.</summary>
+public class RecycleTests
+{
+    const string P = "struct P { public int[] A; public int O; public P(int[] a, int o) { A = a; O = o; } public static P operator +(P p, int k) { return new P(p.A) { O = p.O + k }; } public static P operator -(P p, int k) { return p + -k; } public P(int[] a) { A = a; O = 0; } public int Get() => A[O]; }\n";
+
+    [Theory]
+    // in a function: x = x + k in a loop, copies taken on the way keep their values
+    [InlineData("int F() { var a = new int[] { 1, 2, 3, 4, 5 }; var p = new P(a, 0); var saved = p; int s = 0; for (int i = 0; i < 4; i++) { p = p + 1; s = s * 10 + p.Get(); if (i == 1) saved = p; } return s * 10 + saved.Get(); } return F();", 23453)]
+    // copies into an array
+    [InlineData("int F() { var a = new int[] { 1, 2, 3, 4, 5 }; var p = new P(a, 0); var arr = new P[3]; for (int i = 0; i < 3; i++) { arr[i] = p; p = p + 1; } return arr[0].O * 100 + arr[1].O * 10 + arr[2].O + p.O * 1000; } return F();", 3012)]
+    // declared in a loop (fixed slot), kept in an outer variable
+    [InlineData("int F() { var a = new int[] { 7, 8, 9 }; P keep = new P(a, 0); int s = 0; for (int i = 0; i < 3; i++) { var q = new P(a, i); if (i == 1) keep = q; s += q.Get(); } return s * 10 + keep.Get(); } return F();", 248)]
+    // the return box passed on (operator - calls operator +), and a recursive function making its value after the recursive call
+    [InlineData("P G(P p, int d) { if (d == 0) return p - 1; var r = G(p + 2, d - 1); return new P(r.A, r.O + 1); } int F() { var a = new int[20]; for (int i = 0; i < 20; i++) a[i] = i; var x = new P(a, 0); var y = x; x = G(x, 3); y = y + 1; return x.Get() * 100 + y.Get(); } return F();", 801)]
+    // top level, and a variable a lambda reads (not recycled)
+    [InlineData("var a = new int[] { 1, 2, 3, 4 }; var p = new P(a, 0); var q = p; for (int i = 0; i < 3; i++) p = p + 1; System.Func<int> f = () => q.Get(); q = q + 1; return p.Get() * 100 + q.Get() * 10 + f();", 422)]
+    public void Recycle(string src, int expected) => Assert.Equal(expected, SlimScript.Run(P + src));
+}

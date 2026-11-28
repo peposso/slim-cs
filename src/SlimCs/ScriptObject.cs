@@ -60,6 +60,23 @@ namespace SlimCs
             return o;
         }
 
+        /// <summary>
+        /// A zero value of this struct in old's box when old is one of this type (a box nobody else holds: Compiler.Recycle),
+        /// else a new one.
+        /// </summary>
+        internal ScriptObject Renew(object? old)
+        {
+            if (!(old is ScriptObject o) || !ReferenceEquals(o.Type, this)) return Alloc();
+            List<ScriptObject?>? inner = null;
+            if (StructFields != null) { inner = new List<ScriptObject?>(); foreach (var (f, _) in StructFields) inner.Add(o.GetRef(f) as ScriptObject); }
+            o.R0 = o.R1 = o.R2 = o.R3 = null;
+            o.V0 = o.V1 = o.V2 = o.V3 = 0;
+            if (o.RX != null) Array.Clear(o.RX, 0, o.RX.Length);
+            if (o.VX != null) Array.Clear(o.VX, 0, o.VX.Length);
+            if (StructFields != null) for (int i = 0; i < StructFields.Count; i++) o.SetRef(StructFields[i].Field, StructFields[i].Type.Renew(inner![i]));
+            return o;
+        }
+
         internal readonly Dictionary<string, ScriptProp> Props = new Dictionary<string, ScriptProp>();
 
         public IEnumerable<string> FieldNames => Fields.Keys;

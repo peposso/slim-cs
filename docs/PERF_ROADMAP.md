@@ -332,7 +332,7 @@ git worktree remove --force ..\SlimCs-exp
 - [x] A4 `StrLenJLtI32` → `.Length` のループ外出しで代替 (`LdCharI64` は未実装)
 - [x] A5 `AddOF4` (`AddFld4` は未実装)
 - [ ] A6 `SubElem8`
-- [ ] B1 参照 1 個の構造体の非ボックス表現（設計）
+- [x] B1 → 汎用の box の使い回し (Recycle) と戻り値 box (sret) で代替 (Stb の割り当て −73%)
 - [ ] B2 run アリーナ（エスケープ解析とセット）
 - [ ] B3 `FreshFrames` の絞り込み
 - [ ] B4 virtual のメソッドスロット方式（派生 3 個以上のとき）

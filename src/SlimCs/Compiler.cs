@@ -213,6 +213,17 @@ namespace SlimCs
             }
             c.HoistFunctions(stmts);
             foreach (var s in stmts) if (!(s is FuncDeclStmt || s is ClassDeclStmt)) c._inPlace.UnionWith(InPlaceNames(s, c._mutating)); // the script's own statements (functions are analyzed on their own: CompilerStructs)
+            {
+                // box recycling for the script's own variables: not those a function / lambda uses (they may share a box there)
+                var top = new BlockStmt();
+                var captured = new HashSet<string>();
+                foreach (var s in stmts)
+                    if (s is FuncDeclStmt || s is ClassDeclStmt) Names(s, captured);
+                    else { top.Body.Add(s); captured.UnionWith(Info(s).Captured); }
+                c._noRecycle = false;
+                c._recycleParams = new HashSet<Local>();
+                c._recycleSlots = c.RecycleSlots(Info(top), captured, paramNames);
+            }
             // the script's value is its last statement; function declarations may follow it
             int lastIndex = stmts.Count - 1;
             while (lastIndex >= 0 && (stmts[lastIndex] is FuncDeclStmt || stmts[lastIndex] is ClassDeclStmt)) lastIndex--;
@@ -576,7 +587,8 @@ namespace SlimCs
             // declaring a name again hides the earlier variable until the scope ends (CsLite allowed it)
             if (_locals.TryGetValue(name, out var hidden)) { _shadowed.Add(hidden); _locals.Remove(name); }
             var l = new Local { Name = name, Type = t, LamDepth = _lamDepth };
-            if (IsRef(t)) { l.Slot = _localRef++; if (_localRef > _maxRef) _maxRef = _localRef; }
+            if (hidden == null && _inlineDepth == 0 && _recycleSlots != null && _recycleSlots.TryGetValue(name, out var rs) && rs.X >= 0 && IsScriptStruct(t)) { l.Slot = rs.X; l.Fixed = true; }
+            else if (IsRef(t)) { l.Slot = _localRef++; if (_localRef > _maxRef) _maxRef = _localRef; }
             else { l.Slot = _localVal; l.Size = SlotBytes(t); _localVal += l.Size; if (_localVal > _maxVal) _maxVal = _localVal; }
             _val = Math.Max(_val, _localVal); _ref = Math.Max(_ref, _localRef);
             _outerMaxVal = Math.Max(_outerMaxVal, _localVal); _outerMaxRef = Math.Max(_outerMaxRef, _localRef);
@@ -1381,7 +1393,7 @@ namespace SlimCs
                     return;
                 case StructCopyExpr sce:
                     if (dst < 0) dst = Temp(sce.Type!);
-                    if (sce.New != null) Emit(Op.NewObj, dst, PoolIndex(sce.New.Class));
+                    if (sce.New != null) EmitNewStruct(dst, sce.New.Class);
                     else Emit(Op.CloneS, dst, Any(sce.Operand!));
                     return;
                 case TupleExpr tu:
@@ -1451,6 +1463,12 @@ namespace SlimCs
                     if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
                     else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
                     var lt = a.Target.Type!;
+                    if (dst < 0 && a.Target is NameExpr { Local: { } rl } && Recycle(rl, a.Compound ?? a.Value, a.Pos, t =>
+                        {
+                            if (a.Compound == null) IntoAs(a.Value, t, lt);
+                            else if (a.Compound.Type == lt) Binary(a.Compound, t);
+                            else { int c2 = Temp(a.Compound.Type!); Binary(a.Compound, c2); EmitConvert(t, c2, a.Compound.Type!, lt); }
+                        })) return;
                     if (a.Compound == null) IntoAs(a.Value, slot, lt);
                     else
                     {
@@ -1936,7 +1954,11 @@ namespace SlimCs
                             }
                         }
                         var local = Declare(name, t, pos);
-                        if (init != null) IntoAs(StructValue(init, t, name), local.Slot, t);
+                        if (init != null)
+                        {
+                            var iv = StructValue(init, t, name);
+                            if (!Recycle(local, iv, d.Pos, tt => IntoAs(iv, tt, t))) IntoAs(iv, local.Slot, t);
+                        }
                         else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
                         else EmitConst(local.Slot, ConvertConstDefault(t), t);
                         EndStatement();
@@ -2077,7 +2099,12 @@ namespace SlimCs
                 }
                 case ReturnStmt r when _inlineRet is { } ir && ir.LamDepth == _lamDepth:
                     // in an inlined body: the result into the call's slot, then past the body
-                    if (r.Value != null && ir.Dst >= 0) IntoAs(StructValue(r.Value, ir.Ret), ir.Dst, ir.Ret);
+                    if (r.Value != null && ir.Dst >= 0)
+                    {
+                        int sv = _recycle; _recycle = ir.Recycle;
+                        try { IntoAs(StructValue(r.Value, ir.Ret), ir.Dst, ir.Ret); }
+                        finally { _recycle = sv; }
+                    }
                     else if (r.Value != null) Into(r.Value, -1);
                     EndStatement();
                     EmitJump(Op.Jmp, ir.End);
@@ -2130,7 +2157,12 @@ namespace SlimCs
             if (_result == null && _lamDepth == 0 && SlotBytes(t) > _resBytes) throw new SlimCsException($"結果の構造体 '{t.Name}' が大きすぎます", e.Pos);
             if (_result == null) _result = t;
             if (!ImplicitlyConvertible(t, _result) && !ConstFits(e, _result)) throw new SlimCsException($"{Name(t)} を戻り値の型 {Name(_result)} にできません", e.Pos);
-            IntoAs(StructValue(e, _result), IsRef(_result) ? _resRef : _resVal, _result);
+            var rv = StructValue(e, _result);
+            int saved = _recycle;
+            // a function's struct result: made in the box its caller passed (the return box), if any
+            if (_lamDepth > 0 && _curFn != null && IsScriptStruct(_result) && !(rv is StructCopyExpr { Operand: { } })) _recycle = -2;
+            try { IntoAs(rv, IsRef(_result) ? _resRef : _resVal, _result); }
+            finally { _recycle = saved; }
         }
 
         // ---- the result of a script that declares no result type (Run / Evaluate) ----
@@ -2219,7 +2251,7 @@ namespace SlimCs
                 _locals.Remove(l.Name);
                 for (int k = _shadowed.Count - 1; k >= 0; k--)
                     if (_shadowed[k].Name == l.Name) { _locals[l.Name] = _shadowed[k]; _shadowed.RemoveAt(k); break; }
-                if (l.Alias) { } else if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
+                if (l.Alias || l.Fixed) { } else if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
             }
             _scopeNames.RemoveRange(mark, _scopeNames.Count - mark);
             EndStatement();

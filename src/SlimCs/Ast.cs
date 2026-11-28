@@ -171,6 +171,7 @@ namespace SlimCs
         public bool ReadOnly => Func != null || Global != null || Alias;
         public int LamDepth;     // how deep in lambdas it was declared (0: the script itself)
         public bool Alias;       // another name for a slot it does not own (an inlined call's parameter): no space to give back
+        public bool Fixed;       // a slot of its own for the whole function (Compiler.Recycle): no space to give back
         public int EnumAdapter = -1; // a foreach enumerator of EnumBegin: the pool index of its adapter (EnumEnd disposes it)
     }
 

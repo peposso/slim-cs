@@ -1371,6 +1371,7 @@ namespace SlimCs
 
         void IntoNew(NewExpr n, int dst)
         {
+            int recycle = _recycle; _recycle = -1; // the object made here may take the reusable box, not its arguments
             if ((n.Type!.IsPrimitive || n.Type.IsEnum) && n.Ctor == null && n.ScriptCtor == null) { if (dst >= 0) EmitConst(dst, ConvertConstDefault(n.Type), n.Type); return; }
             if (n.ScriptCtor is CallExpr sc && n.Init == null && ((ScriptClassType)n.Type!).Class.InlineCtor is { } inline)
             {
@@ -1386,7 +1387,8 @@ namespace SlimCs
                 }
                 // straight into dst when no argument sits there (the arguments are all read before the object exists)
                 int obj = dst >= 0 && Array.IndexOf(srcs, dst) < 0 ? dst : Temp(n.Type!);
-                Emit(Op.NewObj, obj, PoolIndex(((ScriptClassType)n.Type!).Class));
+                _recycle = recycle;
+                EmitNewStruct(obj, ((ScriptClassType)n.Type!).Class);
                 foreach (var (f, k, lit) in inline)
                 {
                     int v;
@@ -1408,7 +1410,9 @@ namespace SlimCs
                 // in a temp: dst may be a variable the arguments read
                 var hole = (HoleExpr)call.Args[0];
                 hole.Slot = Temp(n.Type!);
-                Emit(Op.NewObj, hole.Slot, PoolIndex(((ScriptClassType)n.Type!).Class));
+                _recycle = recycle;
+                EmitNewStruct(hole.Slot, ((ScriptClassType)n.Type!).Class);
+                _recycle = -1;
                 Into(call, -1);
                 if (n.Init != null) { n.Hole!.Slot = hole.Slot; foreach (var x in n.Init) Into(x, -1); }
                 if (dst >= 0) EmitMove(dst, hole.Slot, n.Type!);

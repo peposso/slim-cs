@@ -135,6 +135,8 @@ namespace SlimCs
             var savedFn = (_curFn, _curBaseVal, _curBaseRef);
             var savedInPlace = _inPlace;
             _inPlace = InPlaceNames((object?)lam.Block ?? lam.Body, _mutating);
+            var savedNoRecycle = _noRecycle;
+            _noRecycle = false;
             _fins = new List<(Label, int)>(); _catchEx = new List<int>(); _owner = entry;
             int index = _lamSizes.Count;
             _lamSizes.Add((0, 0));
@@ -151,6 +153,11 @@ namespace SlimCs
             _localRef = _ref = _outerMaxRef = baseRef;
 
             int cache = _localRef++;
+            var savedRecycleSlots = (_recycleSlots, _recycleParams);
+            _recycleSlots = null; _recycleParams = new HashSet<Local>();
+            var ri0 = Info(((object?)lam.Block ?? lam.Body)!);
+            var pnames = new List<string>(); foreach (var p in lam.Params) pnames.Add(p.Name);
+            var recycleSlots = RecycleSlots(ri0, ri0.Captured, pnames);
             if (infer) { _resRef = _localRef++; _resVal = _localVal; _localVal += 64; }
             else if (ret != TVoid)
             {
@@ -172,7 +179,13 @@ namespace SlimCs
 
             int mark = PushScope();
             var slots = new int[pts.Length];
-            for (int i = 0; i < pts.Length; i++) slots[i] = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos).Slot;
+            for (int i = 0; i < pts.Length; i++)
+            {
+                var pl = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
+                slots[i] = pl.Slot;
+                if (recycleSlots.ContainsKey(pl.Name)) _recycleParams.Add(pl);
+            }
+            _recycleSlots = recycleSlots;
             if (infer)
             {
                 if (lam.Body != null)
@@ -212,6 +225,8 @@ namespace SlimCs
             (_fins, _catchEx, _owner) = savedEh;
             (_curFn, _curBaseVal, _curBaseRef) = savedFn;
             _inPlace = savedInPlace;
+            _noRecycle = savedNoRecycle;
+            (_recycleSlots, _recycleParams) = savedRecycleSlots;
             _lamDepth--;
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 
@@ -267,6 +282,13 @@ namespace SlimCs
                 ip += len;
             }
             _code.Add(Op.Ret); // in place of RetF: leaves the VM loop the host started
+            // code words filled in later (Fix) inside the body: the copy's too
+            foreach (var fi in _fixInfos)
+            {
+                var fl = fi.Fixups!;
+                for (int i = 0, cnt = fl.Count; i < cnt; i++)
+                    if (fl[i].Pos >= entry && fl[i].Pos < end) fl.Add((fl[i].Pos + delta, fl[i].What, fl[i].Index));
+            }
             // error positions: the copy reports where the original does (pairs (end offset, position), in code order)
             int n = _posMap.Count;
             for (int i = 0; i < n; i += 2)
@@ -479,9 +501,14 @@ namespace SlimCs
 
         void ApplyFixups()
         {
+            // a function's return box slot (what 4): a refs slot after every region, so CallF's save / restore of a region never touches it
+            var rb = new Dictionary<LambdaInfo, int>();
             foreach (var info in _fixInfos)
                 foreach (var (pos, what, index) in info.Fixups!)
-                    _code[pos] = what == 0 ? info.Entry : what == 1 ? info.BusySlot : what == 2 ? info.ParamSlots[index] : info.ResultSlot;
+                {
+                    if (what == 4 && !rb.ContainsKey(info)) rb[info] = _maxRef++;
+                    _code[pos] = what == 0 ? info.Entry : what == 1 ? info.BusySlot : what == 2 ? info.ParamSlots[index] : what == 4 ? rb[info] : info.ResultSlot;
+                }
         }
 
         /// <summary>
@@ -498,7 +525,7 @@ namespace SlimCs
 
         const int InlineTokens = 80, InlineDepth = 3;
         int _inlineDepth;
-        (Label End, int Dst, Type Ret, int LamDepth)? _inlineRet; // `return` of the inlined body being compiled
+        (Label End, int Dst, Type Ret, int LamDepth, int Recycle)? _inlineRet; // `return` of the inlined body being compiled
 
         /// <summary>A small body with only plain statements (no lambdas, try, foreach, switch, nested functions, calls of itself).</summary>
         static bool BlockInlinable(FuncDeclStmt fd)
@@ -558,10 +585,12 @@ namespace SlimCs
             EndStatement();
             var savedRet = _inlineRet;
             var end = new Label();
-            _inlineRet = (end, dst, ret, _lamDepth);
+            _inlineRet = (end, dst, ret, _lamDepth, _recycle);
+            int savedRecycle = _recycle; _recycle = -1; // only the returned value may take the reusable box
             _inlineDepth++;
             try { Statement(body); }
-            finally { _inlineDepth--; _inlineRet = savedRet; }
+            finally { _inlineDepth--; _inlineRet = savedRet; _recycle = savedRecycle; }
+            _recycle = -1;
             Mark(end);
             _lastInc = _lastMov = -1;
             PopScope(mark);
@@ -576,7 +605,9 @@ namespace SlimCs
             var ps = inv.GetParameters();
             var ret = info.SigRet ?? inv.ReturnType;
             var srcs = new int[ps.Length];
+            int recycle = _recycle; _recycle = -1; // for the result (an inlined body's), not the arguments
             for (int i = 0; i < ps.Length; i++) srcs[i] = AnyAs(call.Args[i], info.SigParams?[i] ?? ps[i].ParameterType);
+            _recycle = recycle;
             bool hasRet = ret != TVoid;
             if (hasRet && dst < 0) dst = Temp(ret);
             if (info.InlineBlock != null && InlineBlockCall(call, info, ps, srcs, ret, hasRet ? dst : -1)) return;
@@ -593,6 +624,14 @@ namespace SlimCs
             var slow = new Label();
             var end = new Label();
             _lastInc = _lastMov = -1;
+            if (_recycle != -1 && hasRet && IsScriptStruct(ret))
+            {
+                // the callee's `return new T(..)` may make its value in this box (its return box slot; RenewS there clears it)
+                _code.Add(Op.MovRef); Fix(info, 4);
+                if (_recycle >= 0) _code.Add(_recycle);
+                else { Fix(_curFn!, 4); _code.Add(Op.ConstRef); Fix(_curFn!, 4); _code.Add(PoolIndex(null)); } // passed on: ours is then empty
+                _recycle = -1;
+            }
 
             _busyJumps.Add(_code.Count);
             _code.Add(Op.JmpIf); Fix(info, 1); slow.Patches.Add(_code.Count); _code.Add(0);

@@ -865,3 +865,23 @@ IL2CPP Win (ABBA 3 回の中央値): Sieve −28.6%、QSort −12.6%、AStar −
 - `AddOF4 dst obj off x` = `o.f + x` (スクリプトオブジェクトの int / uint インラインフィールド)。
   Stb の FakePtr `_array[Offset + i]` に効く。もう一方の項に副作用がない場合だけ融合する。
 - Fnv の残り `LdChar → I32ToI64` (12%) は、char を long スロットへ読む命令が要る。足す case 1 つ分の価値があるかは保留。
+
+## struct の box の使い回し (Compiler.Recycle) と戻り値 box (sret)
+
+調べた結果: Stb の割り当て 4 万回/デコードは、ほぼ全部が `new` (NewObj) で、コピー (CloneS) は 2,453 回だけだった。
+主な出どころは、インライン展開されない `FakePtr<T>.operator +` の `return new FakePtr<T>(p._array) { Offset = ... }`。
+そのため「x = y の移動」や「コピーを上書きに変える」はほぼ効かず、`new` を既存の box の中に作るほうが本命だった。
+- 対象: `x = new T(..)` / `x = F(..)` / `x = a + b` / `x op= v` / `T x = new ..`。x は script struct のローカル変数で、その場で変更される名前 (_inPlace) に入る (= box を誰とも共有しない)。
+  - 名前ごとに 2 つの専用 ref スロット (x 自身と使い回し用 $sr) を関数の入口で確保し、スコープが終わっても再利用しない。
+  - 値は $sr の box に作り (`RenewS`: 型が同じならゼロにして使う、違えば新しく作る)、そのあと x と $sr を入れ替える (x の古い box が次回の使い回し用になる)。
+  - ネストした関数・ラムダの中で使われている名前、ref / out で渡す名前は対象外。
+- 戻り値 box (sret): struct を返す関数ごとに、どの関数のフレーム領域にも属さない ref スロット (RB) を 1 つ置く (CallF の退避・復元の対象外)。
+  - 呼ぶ側は、使い回し用 box を持っている場所でだけ、呼び出しの直前に RB へ入れる。
+  - 呼ばれた側は `return new T(..)` を RB の box に作る (RenewS は元のスロットを null にする = 1 回だけ使う)。
+  - `return G(..)` は自分の RB の box を G の RB へ渡し、自分の RB は空にする。
+  - 取られなかった box は誰も持たない box なので、後で使われても安全。
+- `readonly struct` は class として扱っている (box を自由に共有している) ので対象外。Png の Pixel (1.6 万回) はこれに当たる。
+- 罠: 関数本体のホスト呼び出し用の複製 (HostCopy) が、後から埋める番号 (Fix) を複製していなかった。RenewS の RB 番号が 0 のまま残り、refs[0] を壊していた。複製するように修正した。
+- 結果: Stb の割り当て 4.7 MB → 1.27 MB (NewObj 40,231 → 1,730)、命令数 +1% (入れ替えの MovRef)。
+  CoreCLR quick: Stb 9.8x → 8.6〜9.2x。IL2CPP Win (変更前のビルドとの ABBA、7 回): 18.36 → 17.20 ms (−6.3%)。
+- RenewS は、参照 4 個以下・値 32 バイト以下でネストした struct がないとき、VM 命令の中で直接ゼロにする (Renew の呼び出しを省く)。
