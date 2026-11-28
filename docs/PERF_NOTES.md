@@ -967,3 +967,20 @@ FakePtr を値として持っても減らせるのはこれだけ (Stb の時間
 - 命令数: MiniJson −17.9%、Png −3.5%、Stb −1.3%。
 - IL2CPP Win (変更前のビルドとの ABBA、5 回): MiniJson 113.2 → 101.0 ms (−10.7%)、Png 7.45 → 6.79 ms (−9.0%)、Stb ±1%。
   - Native 側も −5〜7% 動いているので、実際の改善は命令数の減少分程度と見る。
+
+## コンパイル時間: AST のたどり (Walk) が 8 割だった
+
+dotnet-trace (`dotnet run -c Release -- ctime` を `dotnet-trace collect` で計測、`dotnet-trace report <file> topN`) で調べると、
+Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレクションで子の節点を取り出す反復子) だった。
+- 内訳: Children 自身 42%、その中のロック (NodeFields の lock) 24%、反復子のオブジェクト生成による GC 16%。
+  - 補足: report の GC.RunFinalizers / PollGC は別スレッドの待ちで、コンパイルの時間ではない。
+- パース (2 回) は合計 16% だけで、トークン列のキャッシュ (ロードマップの C1) は約 6 ms しか減らない。C1 は見送り。
+- 対策:
+  1. たどる回数を減らす: トップレベルの変数が捕まっているかの判定でクラスのメソッドをたどらない (メソッドから見えないため)、
+     InlineBlockCall の複数回のたどりを 1 回にまとめる、WidenInvariants は条件式に候補がない for 文の本体をたどらない。
+     → 約 285 ms。
+  2. Walk をリフレクションからコード生成にした (src/SlimCs/AstWalk.g.cs)。生成器は tests/SlimCs.Tests/AstWalkTests.cs にあり、
+     AST の型を変えたら `UPDATE_AST_WALK=1 dotnet test --filter AstWalk` で生成し直す (ずれていればテストが落ちる)。
+     → 約 205 ms (最初から −68%)。
+- 生成されるバイトコードは同じ (全ワークロードで命令数の変化 0%)。
+- IL2CPP ではリフレクションが CoreCLR より遅いので、効果はさらに大きい見込み (未計測)。

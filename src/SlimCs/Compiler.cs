@@ -218,7 +218,8 @@ namespace SlimCs
                 var top = new BlockStmt();
                 var captured = new HashSet<string>();
                 foreach (var s in stmts)
-                    if (s is FuncDeclStmt || s is ClassDeclStmt) Names(s, captured);
+                    if (s is FuncDeclStmt) Names(s, captured); // (a class's methods do not see the script's variables)
+                    else if (s is ClassDeclStmt) { }
                     else { top.Body.Add(s); captured.UnionWith(Info(s).Captured); }
                 c._noRecycle = false;
                 c._recycleParams = new HashSet<Local>();
@@ -1282,6 +1283,12 @@ namespace SlimCs
         void WidenInvariants(ForStmt f)
         {
             if (f.Cond == null) return;
+            // only a loop whose condition / step reads a .Length or computes in long has anything to hoist (skip walking its body)
+            Bind(f.Cond);
+            bool candidate = false;
+            void Pre(object n) => Walk(n, x => { if (x is MemberExpr { Name: "Length" } || x is BinaryExpr { OpType: var ot } && ot == TLong) candidate = true; });
+            Pre(f.Cond); foreach (var it in f.Iter) { Bind(it); Pre(it); }
+            if (!candidate) return;
             var written = new HashSet<string>();
             bool opaque = false;
             void Scan(object n) => Walk(n, x =>

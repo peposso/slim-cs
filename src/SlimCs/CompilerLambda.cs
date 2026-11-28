@@ -615,21 +615,25 @@ namespace SlimCs
             var own = new HashSet<string>();
             var written = new HashSet<string>();
             foreach (var p in lam.Params) own.Add(p.Name);
+            var names = new List<NameExpr>();
             Walk(body, x =>
             {
                 if (x is DeclStmt d) foreach (var v in d.Vars) own.Add(v.Name);
                 if (x is AssignExpr { Target: NameExpr an }) written.Add(an.Name);
                 if (x is UnaryExpr { Op: "++" or "--", Operand: NameExpr un }) written.Add(un.Name);
+                if (x is NameExpr nx) names.Add(nx);
             });
             var inPlace = InPlaceNames(body, _mutating); // p.X = v on a value struct parameter changes the parameter's own copy
             string? clash = null;
-            Walk(body, x =>
+            foreach (var x in names)
             {
-                if (!(x is NameExpr n) || own.Contains(n.Name) || n.Name == "this") return;
+                var n = x;
+                if (own.Contains(n.Name) || n.Name == "this") continue;
                 // (a local function called in the function it is declared in: the name is that same variable)
                 if (_locals.TryGetValue(n.Name, out var l)) { if (_lamDepth > 0 && l.LamDepth == _lamDepth && !(info.DeclIn != null && ReferenceEquals(info.DeclIn, _curFn))) clash ??= n.Name + " (a caller's local of that name)"; }
                 else if (!_globals.ContainsKey(n.Name) && ResolveType(n.Name) == null && !IsNamespace(n.Name)) clash ??= n.Name + " (not declared yet)"; // declared later (a static below): call it
-            });
+                if (clash != null) break;
+            }
             if (clash != null) { info.NoInline = "at a call: name " + clash; return false; }
             // the body's locals go above the temps in use (the caller's expression keeps them)
             var saved = (_localVal, _localRef, _val, _ref);

@@ -13,37 +13,6 @@ namespace SlimCs
     /// </summary>
     internal sealed partial class Compiler
     {
-        static readonly Dictionary<Type, FieldInfo[]> NodeFields = new Dictionary<Type, FieldInfo[]>();
-
-        /// <summary>Every direct child expression / statement of a node.</summary>
-        static IEnumerable<object> Children(object n)
-        {
-            FieldInfo[] fs;
-            lock (NodeFields)
-                if (!NodeFields.TryGetValue(n.GetType(), out fs!))
-                {
-                    var l = new List<FieldInfo>();
-                    foreach (var f in n.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
-                        if (typeof(Expr).IsAssignableFrom(f.FieldType) || typeof(Stmt).IsAssignableFrom(f.FieldType)
-                            || f.FieldType == typeof(List<Expr>) || f.FieldType == typeof(List<Stmt>) || f.FieldType == typeof(List<Expr>)
-                            || f.FieldType.IsGenericType && f.FieldType.GetGenericTypeDefinition() == typeof(List<>))
-                            l.Add(f);
-                    NodeFields[n.GetType()] = fs = l.ToArray();
-                }
-            foreach (var f in fs)
-            {
-                var v = f.GetValue(n);
-                if (v is Expr || v is Stmt) yield return v;
-                else if (v is System.Collections.IList list)
-                    foreach (var x in list)
-                    {
-                        if (x is Expr || x is Stmt) yield return x;
-                        else if (x is System.Runtime.CompilerServices.ITuple t)
-                            for (int i = 0; i < t.Length; i++) if (t[i] is Expr || t[i] is Stmt) yield return t[i]!;
-                    }
-            }
-        }
-
         /// <summary>The variable a place starts from: x of x, x.f.g, x[i] (null: not a variable's).</summary>
         static string? Root(Expr e) => e switch
         {
@@ -69,11 +38,7 @@ namespace SlimCs
             }
         }
 
-        static void Walk(object n, Action<object> f)
-        {
-            f(n);
-            foreach (var c in Children(n)) Walk(c, f);
-        }
+        // Walk: AstWalk.g.cs (generated from the AST types by tests/SlimCs.Tests/AstWalkTests.cs)
 
         /// <summary>
         /// One walk of a body: the roots it changes in place for sure, and per method name the roots it calls that
