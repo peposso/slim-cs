@@ -294,7 +294,7 @@ Stb の内訳（JIT が温まった状態）: **parse1 24ms / pass1 29ms / parse
   `Disassemble` 用なのでデバッグ時以外は `ToArray` を捨てる。
 - **`Prof` の安全化**: `Ops`/`Ticks`/`Pairs` は 1024 固定。Ext サブ命令を個別計測するなら
   `Prof.Hit` に `op < 1024` ガードを入れ、900+sub などのマッピングを使う（レビュー時に一時使用）。
-- **`bench/ops_baseline.txt`** は未追跡。コミットするか `.gitignore` に入れる。
+- ~~`bench/ops_baseline.txt` は未追跡~~ → コミット済み。
 
 ---
 
@@ -324,11 +324,11 @@ git worktree remove --force ..\SlimCs-exp
 
 ## 7. 実装チェックリスト
 
-- [ ] A1 `LdElem4 + Jcc`（副作用なしの右辺のみ）
-- [ ] A2 `MulAddI32`
-- [ ] A3-a インデックスの `I64ToI32` 省略
+- [x] A1 `LdElem4 + Jcc`（副作用なしの右辺のみ）
+- [x] A2 `MulAddI32`
+- [x] A3-a インデックスの `I64ToI32` 省略
 - [ ] A3-b `AddI64I32` / `JLeI64I32`
-- [ ] A3-c 簡易 LICM（変換のループ外 hoist）
+- [x] A3-c 簡易 LICM（変換のループ外 hoist）
 - [ ] A4 `LdCharI64` / `StrLenJLtI32`
 - [ ] A5 `AddOF4` / `AddFld4`
 - [ ] A6 `SubElem8`

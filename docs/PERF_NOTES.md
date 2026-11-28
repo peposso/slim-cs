@@ -846,3 +846,12 @@ A call `x.M(...)`, where M is virtual in x's static class or a base, branches on
 IL2CPP はビルドごとのコード配置で ±15-20% 揺れるため、改善の判定は動的命令数で行う。
 `dotnet run -c Release -p:DefineConstants=SLIMCS_PROF -- prof --cmp` で `bench/ops_baseline.txt` との差分 (%) を表示、
 改善を確定したら `prof --save` で基準を更新してコミットする。命令数は決定的 (同じコードなら毎回同じ値)。
+
+## A1/A2/A3 (PERF_ROADMAP): 添字の I64ToI32 省略・for のループ不変 int→long 変換の外出し・MulAddI32・J{Lt,Gt}Elem4
+
+命令数 (`prof --cmp`): Sieve −36.9%、QSort −13.1%、Dict −12.2%、Crc32 −8.3%、AStar −7.6%、Qoi −3.7%、Png −1.9%、Stb −1.3%。
+IL2CPP Win (ABBA 3 回の中央値): Sieve −28.6%、QSort −12.6%、AStar −10.6%。その他は ±10% のノイズ内。追加した case は 3 つ。
+- `a[(int)j]` (j が long): 要素命令は添字スロットの下位 32bit を読むので、変換なしで j のスロットを渡す (リトルエンディアン前提)。
+- for 文: 条件・更新式で long として読まれる int ローカルのうち、ループ内で書かれないものは、ループ前に 1 回だけ long へ変換する。
+  ループ内に呼び出し・ラムダ・ref 引数・try があるときは対象外 (呼び出し先のラムダが書き換える可能性があるため)。
+- `J{Lt,Gt}Elem4 arr idx x target`: 右辺に副作用がない場合だけ融合する (評価順が「右辺 → 要素の読み込み」になるため)。

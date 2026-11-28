@@ -1259,9 +1259,49 @@ namespace SlimCs
             return nf <= 5 && nf <= nt && !(nf == 5 && nt == 4) && !(nf == 4 && nt == 5);
         }
 
+        /// <summary>int locals read as long in a for loop's condition / step that nothing in the loop writes: their long value, made before the loop.</summary>
+        Dictionary<Local, int>? _widen;
+
+        void WidenInvariants(ForStmt f)
+        {
+            if (f.Cond == null) return;
+            var written = new HashSet<string>();
+            bool opaque = false;
+            void Scan(object n) => Walk(n, x =>
+            {
+                switch (x)
+                {
+                    case AssignExpr { Target: NameExpr an }: written.Add(an.Name); break;
+                    case UnaryExpr { Op: "++" or "--", Operand: NameExpr un }: written.Add(un.Name); break;
+                    case RefArgExpr: case CallExpr: case LambdaExpr: case FuncDeclStmt: case TryStmt: opaque = true; break; // a call may run a lambda that writes it
+                }
+            });
+            Scan(f.Cond); Scan(f.Body); foreach (var it in f.Iter) Scan(it);
+            if (opaque) return;
+            var found = new List<Local>();
+            void Find(object n) => Walk(n, x =>
+            {
+                if (x is BinaryExpr { OpMethod: null, Lifted: null } b && b.OpType == TLong)
+                    foreach (var o in new[] { b.Left, b.Right })
+                        if (o is NameExpr { Local: { } l } on && l.Type == TInt && !l.ReadOnly && l.LamDepth == _lamDepth && !written.Contains(on.Name) && !found.Contains(l)) found.Add(l);
+            });
+            Bind(f.Cond); Find(f.Cond);
+            foreach (var it in f.Iter) { Bind(it); Find(it); }
+            if (found.Count == 0) return;
+            _widen = _widen == null ? new Dictionary<Local, int>() : new Dictionary<Local, int>(_widen);
+            foreach (var l in found)
+            {
+                var w = Declare("$w" + _hidden++, TLong, f.Pos);
+                EmitConvert(w.Slot, l.Slot, TInt, TLong);
+                _widen[l] = w.Slot;
+            }
+            EndStatement();
+        }
+
         int AnyAs(Expr e, Type t)
         {
             var et = Bind(e);
+            if (t == TLong && _widen != null && e is NameExpr { Local: { } wl } && _widen.TryGetValue(wl, out int ws)) return ws;
             if (et == t || NumConvIsMove(et, t)) return Any(e);
             if (e is LitExpr lit && lit.Value != null && IsNumeric(et) && IsNumeric(t)) return ConstSlot(ConvertConst(lit.Value, t));
             int tmp = Temp(t);
@@ -1272,6 +1312,7 @@ namespace SlimCs
         void IntoAs(Expr e, int dst, Type t)
         {
             var et = Bind(e);
+            if (t == TLong && _widen != null && e is NameExpr { Local: { } wl } && _widen.TryGetValue(wl, out int ws)) { EmitMove(dst, ws, TLong); return; }
             if (et == t || NumConvIsMove(et, t)) { Into(e, dst); return; }
             if (e is LitExpr lit && lit.Value != null && IsNumeric(et) && IsNumeric(t))
             {
@@ -1639,6 +1680,22 @@ namespace SlimCs
                     return;
                 }
             }
+            if (b.Op == "+" && (ot == TInt || ot == typeof(uint)))
+            {
+                // a*b + c / c + a*b on int / uint: one op (same wraparound)
+                if (IsPlainMul(b.Left, ot, out var m))
+                {
+                    int ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot), c = AnyAs(b.Right, ot);
+                    Emit(Op.MulAddI32, dst, ma, mb, c);
+                    return;
+                }
+                if (IsPlainMul(b.Right, ot, out m))
+                {
+                    int c = AnyAs(b.Left, ot), ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot);
+                    Emit(Op.MulAddI32, dst, ma, mb, c);
+                    return;
+                }
+            }
             var k = KindOf(ot);
             if (k == Kind.I32 && (b.Op == "+" || b.Op == "-"))
             {
@@ -1729,6 +1786,25 @@ namespace SlimCs
                     {
                         EmitJump(CmpJumpImm(Mirror(op)), target, AnyAs(b.Right, b.OpType), imm);
                         return;
+                    }
+                    // a[i] < x / x > a[i] (and > ): one checked load + branch; x has no effects, so reading it first changes nothing
+                    {
+                        var (ex, other, eop) = b.Left is IndexExpr ? (b.Left as IndexExpr, b.Right, op) : (b.Right as IndexExpr, b.Left, Mirror(op));
+                        if (ex != null && (eop == "<" || eop == ">") && ex.ScriptGet == null && Bind(ex) == TInt && ex.Elem == TInt && NoEffects(other))
+                        {
+                            var (ea, ei) = ArrIdx(ex);
+                            if (ex.Off == 0)
+                            {
+                                int x = AnyAs(other, TInt);
+                                EmitJump(eop == "<" ? Op.JLtElem4 : Op.JGtElem4, target, ea, ei, x);
+                                return;
+                            }
+                            int v = Temp(TInt);
+                            EmitElem(Op.LdElem4, v, ea, ei, TInt, ex.Off);
+                            int o2 = AnyAs(other, TInt);
+                            EmitJump(CmpJump(op), target, ReferenceEquals(ex, b.Left) ? v : o2, ReferenceEquals(ex, b.Left) ? o2 : v);
+                            return;
+                        }
                     }
                     int l = AnyAs(b.Left, b.OpType), r = AnyAs(b.Right, b.OpType);
                     EmitJump(CmpJump(op), target, l, r);
@@ -1874,6 +1950,8 @@ namespace SlimCs
                 {
                     int mark = PushScope();
                     foreach (var x in f.Init) Statement(x);
+                    var savedWiden = _widen;
+                    WidenInvariants(f);
                     var top = new Label();
                     var cont = new Label();
                     var brk = new Label();
@@ -1892,6 +1970,7 @@ namespace SlimCs
                     else EmitJump(Op.Jmp, top);
                     EndStatement();
                     Mark(brk);
+                    _widen = savedWiden;
                     PopScope(mark);
                     return;
                 }

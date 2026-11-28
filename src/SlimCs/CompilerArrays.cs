@@ -155,6 +155,9 @@ namespace SlimCs
                     return (arr, Any(b.Right));
                 }
             }
+            // a[(int)j] with a long j: the element instructions read the index slot's low 32 bits (little-endian), the cast's result
+            if (ix.Args[0] is CastExpr ic && Bind(ic) == TInt && (Bind(ic.Operand) == TLong || ic.Operand.Type == typeof(ulong)))
+                return (arr, Any(ic.Operand));
             int idx = AnyAs(ix.Args[0], TInt);
             return (arr, idx);
         }

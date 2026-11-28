@@ -118,6 +118,9 @@ for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*
                      ('Ref', 'object?[]', 'refs[ip[1]] = a[i];', 'a[i] = refs[ip[3]];')]:
     add('LdElem' + n, 3, '{ ' + chk(t, 2) + ld + ' }')
     add('StElem' + n, 3, '{ ' + chk(t, 1) + st + ' }')
+# a[i] < x / a[i] > x then branch: J{Lt,Gt}Elem4 arr idx x target (QSort's partition loops)
+for nm, o in [('Lt', '<'), ('Gt', '>')]:
+    add(f'J{nm}Elem4', 4, '{ ' + chk('int[]', 1) + f'if (a[i] {o} {r("int",3)}) {{ ip = code + ip[4]; continue; }} }}')
 # List<T>.Count / list[i] read straight from its fields (_size, _items at measured offsets): LdListCnt dst list offSize;
 # LdList* dst list idx offItems offSize
 LP = U + '.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[{0}])'
@@ -273,6 +276,8 @@ for k in ['F32', 'F64']:
     add('MulAdd' + k, 4, f'{r(t_,1)} = {r(t_,2)} * {r(t_,3)} + {r(t_,4)};')
     add('MulSub' + k, 4, f'{r(t_,1)} = {r(t_,2)} * {r(t_,3)} - {r(t_,4)};')
     add('SubMul' + k, 4, f'{r(t_,1)} = {r(t_,4)} - {r(t_,2)} * {r(t_,3)};')
+# a*b + c on int / uint (wraps like unchecked C#): LCGs, hashes
+add('MulAddI32', 4, f"{r('int',1)} = unchecked({r('int',2)} * {r('int',3)} + {r('int',4)});")
 # strings: s[i] and s.Length without a call
 add('LdChar', 3, '{ var str = ' + U + '.As<string>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (str == null || i >= (uint)str.Length) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str[(int)i]; }')
 add('StrLen', 2, '{ var str = ' + U + '.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; }')
@@ -291,7 +296,7 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^J(Lt|Le|Gt|Ge|Eq|Ne)I64$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
-PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'LdOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
+PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'LdOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddI32', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
         'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'RecvPtr', 'ChkPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',

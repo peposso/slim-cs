@@ -384,3 +384,19 @@ public class VirtualTests
     [InlineData("class A { public int G() => 7; } class B : A { public int H() => base.G() + 1; } new B().H()", 8)]
     public void Virtual(string src, int expected) => Assert.Equal(expected, SlimScript.Run("using System.Collections.Generic;\n" + src));
 }
+
+/// <summary>for loops: int locals read as long hoisted out of the loop; a[(int)j] uses j's slot.</summary>
+public class WidenTests
+{
+    [Theory]
+    [InlineData("int n = 20, k = 3; long s = 0; for (long j = 0; j < n; j += k) s += j; return (int)s;", 63)]
+    [InlineData("int n = 20, k = 1; long s = 0; for (long j = 0; j < n; j += k) { s += j; k++; } return (int)s;", 30)]
+    [InlineData("int n = 10; long s = 0; for (long j = 0; j < n; j++) { s += j; if (j == 3) n = 5; } return (int)s;", 10)]
+    [InlineData("var a = new int[10]; for (long j = 0; j < 10; j++) a[(int)j] = (int)j * 2; return a[9] + a[(int)(4L + 0)];", 26)]
+    [InlineData("var a = new int[4]; long j = (1L << 32) + 2; a[(int)j] = 7; return a[2];", 7)]
+    [InlineData("uint x = 7; for (int i = 0; i < 5; i++) x = x * 1664525 + 1013904223; return (int)(x >> 1);", 105959367)]
+    [InlineData("int a = 3, b = 4, c = 5; return c + a * b;", 17)]
+    [InlineData("var a = new[] { 1, 5, 2, 8 }; int i = 0, n = 0; while (a[i] < 6) i++; int j = 3; while (4 > a[j]) j--; while (a[n] > 0 && n < 3) n++; return i * 100 + j * 10 + n;", 333)]
+    [InlineData("var a = new[] { 1, 2 }; int i = 0; try { while (a[i] < 9) i++; } catch (System.IndexOutOfRangeException) { return 42; } return 0;", 42)]
+    public void Widen(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}
