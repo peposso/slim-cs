@@ -122,7 +122,7 @@ namespace SlimCs
             {
                 // T?: Nullable<T> of a value type (a reference type stays itself)
                 var inner = ResolveType(name.Substring(0, name.Length - 1));
-                return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? typeof(Nullable<>).MakeGenericType(inner) : inner;
+                return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? typeof(Nullable<>).MakeGenericType(ScriptTypes.Erase(inner)) : inner; // (a value struct: Nullable<BitsN>)
             }
             int lt = name.IndexOf('<');
             if (lt > 0 && name.EndsWith(">"))
@@ -219,7 +219,13 @@ namespace SlimCs
             if (tt == TMethodGroup) throw new SlimCsException("メソッドの名前にメンバーはありません", m.Pos);
             if (tt is ScriptClassType sct)
             {
-                if (sct.Class.Fields.TryGetValue(m.Name, out var sf)) { m.M = new Member { Kind = MemberKind.ScriptField, SField = sf }; return m.Type = sf.Type; }
+                if (sct.Class.Fields.TryGetValue(m.Name, out var sf))
+                {
+                    // a value struct's field: a struct field at its byte offset ((T)cell.Value of a ref parameter: the cell's BitsN itself)
+                    if (sct.Class.Value != null && m.Target is CastExpr vc && ReferenceEquals(Bind(vc.Operand), sct.Class.Value)) m.Target = vc.Operand;
+                    m.M = sct.Class.Value != null ? new Member { Kind = MemberKind.StructField, Field = new ScriptValueField(sf, sct), Offset = sf.Offset } : new Member { Kind = MemberKind.ScriptField, SField = sf };
+                    return m.Type = sf.Type;
+                }
                 if (sct.Class.Props.TryGetValue(m.Name, out var sp)) { m.M = new Member { Kind = MemberKind.ScriptProperty, SProp = sp }; return m.Type = sp.Type; }
                 if (sct.Class.MethodIndex.ContainsKey(m.Name)) throw new SlimCsException($"メソッド '{m.Name}' は呼び出してください", m.Pos);
                 throw new SlimCsException($"{sct.Name} に '{m.Name}' はありません", m.Pos);
@@ -1369,6 +1375,13 @@ namespace SlimCs
             else Emit(Is32(f.Type) ? (x ? Op.StOF4X : Op.StOF4) : (x ? Op.StOF8X : Op.StOF8), obj, f.Offset, src);
         }
 
+        /// <summary>Does a value of size bytes at dst cover any of the argument slots (value ones)?</summary>
+        static bool Overlaps(int[] srcs, Type[] pts, int dst, int size)
+        {
+            for (int i = 0; i < srcs.Length; i++) if (!IsRef(pts[i]) && srcs[i] < dst + size && srcs[i] + SlotBytes(pts[i]) > dst) return true;
+            return false;
+        }
+
         void IntoNew(NewExpr n, int dst)
         {
             int recycle = _recycle; _recycle = -1; // the object made here may take the reusable box, not its arguments
@@ -1387,6 +1400,29 @@ namespace SlimCs
                 }
                 // straight into dst when no argument sits there (the arguments are all read before the object exists)
                 int obj = dst >= 0 && Array.IndexOf(srcs, dst) < 0 ? dst : Temp(n.Type!);
+                var vcls = ((ScriptClassType)n.Type!).Class;
+                if (vcls.Value != null)
+                {
+                    // a value struct: zero bytes, then the fields at their offsets
+                    int obj2 = dst >= 0 && Array.IndexOf(srcs, dst) < 0 && !Overlaps(srcs, pts, dst, SlimBindings.SizeOf(n.Type!)) ? dst : Temp(n.Type!);
+                    Emit(Op.ZeroBytes, obj2, SlimBindings.SizeOf(n.Type!));
+                    foreach (var (f, k, lit) in inline)
+                    {
+                        if (k < 0 ? IsDefaultLit(lit) : sc.Args[k + 1] is LitExpr { Value: var av2 } && IsDefaultLit(av2)) continue;
+                        int v;
+                        if (k >= 0)
+                        {
+                            v = srcs[k];
+                            if (pts[k] != f.Type) { int c = Temp(f.Type); EmitConvert(c, v, pts[k], f.Type); v = c; }
+                        }
+                        else v = AnyAs(new LitExpr { Pos = n.Pos, Value = lit, Type = lit?.GetType() ?? typeof(NullType) }, f.Type);
+                        int nb = NarrowBytes(f.Type);
+                        if (nb > 0) Emit(nb == 1 ? Op.StU8 : Op.StU16, obj2 + f.Offset, v);
+                        else EmitMove(obj2 + f.Offset, v, f.Type);
+                    }
+                    if (dst >= 0 && dst != obj2) EmitMove(dst, obj2, n.Type!);
+                    return;
+                }
                 _recycle = recycle;
                 EmitNewStruct(obj, ((ScriptClassType)n.Type!).Class);
                 foreach (var (f, k, lit) in inline)
@@ -1403,6 +1439,18 @@ namespace SlimCs
                     EmitStoreField(obj, f, v);
                 }
                 if (dst >= 0 && dst != obj) EmitMove(dst, obj, n.Type!);
+                return;
+            }
+            if (n.ScriptCtor is CallExpr vcall && n.Type is ScriptClassType { Class: { Value: { } } })
+            {
+                // a value struct: its constructor takes a zero value and returns the made one
+                var hole = (HoleExpr)vcall.Args[0];
+                hole.Slot = Temp(n.Type!);
+                Emit(Op.ZeroBytes, hole.Slot, SlimBindings.SizeOf(n.Type!));
+                int res = Temp(n.Type!);
+                Into(vcall, res);
+                if (n.Init != null) { n.Hole!.Slot = res; foreach (var x in n.Init) Into(x, -1); }
+                if (dst >= 0) EmitMove(dst, res, n.Type!);
                 return;
             }
             if (n.ScriptCtor is CallExpr call)

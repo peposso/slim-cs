@@ -311,7 +311,7 @@ namespace SlimCs
             var e = na.Elem!;
             int size = na.Size != null ? AnyAs(na.Size, TInt) : ConstSlot(na.Init!.Count);
             Emit(Op.NewArr, dst, PoolIndex(ScriptTypes.Erase(e)), size);
-            if (na.Init == null && e is ScriptClassType { Class: { IsStruct: true } } se) { Emit(Op.FillS, dst, PoolIndex(se.Class)); return; }
+            if (na.Init == null && e is ScriptClassType { Class: { IsStruct: true, Value: null } } se) { Emit(Op.FillS, dst, PoolIndex(se.Class)); return; }
             if (na.Init == null) return;
             var st = ElemOps(e).St;
             for (int i = 0; i < na.Init.Count; i++)

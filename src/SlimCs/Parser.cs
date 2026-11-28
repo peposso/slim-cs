@@ -93,10 +93,7 @@ namespace SlimCs
 
         static ScanInfo Scan(List<Token> t)
         {
-            // `readonly struct S`: a class (immutable, so sharing the object cannot be told from copying it)
-            for (int i = 1; i < t.Count; i++)
-                if (t[i].Kind == Tk.Ident && t[i].Text == "struct" && t[i - 1].Kind == Tk.Ident && t[i - 1].Text == "readonly")
-                    t[i] = new Token(Tk.Ident, "class", null, t[i].Pos);
+            // `readonly struct S` is a struct like any other (unmanaged fields: held as its bytes, Compiler.DeclareValueStructs)
             // `interface I { R M(...); }`: a class whose methods throw (scripts can only pass null as an I; there is no dispatch)
             for (int i = 0; i + 2 < t.Count; i++)
             {

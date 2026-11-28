@@ -563,6 +563,7 @@ namespace SlimCs
                 if (x is AssignExpr { Target: NameExpr an }) written.Add(an.Name);
                 if (x is UnaryExpr { Op: "++" or "--", Operand: NameExpr un }) written.Add(un.Name);
             });
+            written.UnionWith(InPlaceNames(body, _mutating)); // p.X = v on a value struct parameter changes the parameter's own copy
             bool clash = false;
             Walk(body, x =>
             {
@@ -710,9 +711,75 @@ namespace SlimCs
                     if (!_classes.TryGetValue(cb.BaseClass, out var bt)) throw new SlimCsException($"基底クラス '{cb.BaseClass}' がありません", cb.Pos);
                     cb.Type!.Class.Base = bt.Class;
                 }
+            foreach (var s in stmts) if (s is ClassDeclStmt vd) DeclareValueStruct(vd);
             var laid = new HashSet<ClassDeclStmt>();
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd) LayOut(cd, decls, laid);
+        }
+
+        /// <summary>
+        /// A struct whose fields are all numbers / bools / enums (at most 64 bytes, no base / interfaces, no method but the
+        /// constructors changes `this`): held as its bytes in a BitsN (value slots, BitsN[] arrays, copies are moves). Its
+        /// constructors become functions returning `this` (a zero value passed in).
+        /// </summary>
+        void DeclareValueStruct(ClassDeclStmt cd)
+        {
+            var st = cd.Type!.Class;
+            if (!cd.IsStruct || st.Value != null || st.Methods.Length > 0 || cd.BaseClass != null || cd.Bases.Count > 0) return;
+            if (Environment.GetEnvironmentVariable("SLIMCS_NOVALUE") == "1") return;
+            var types = new List<Type>();
+            foreach (var (tn, t0, name, pos) in cd.Fields)
+            {
+                Type? t = t0;
+                try { t ??= ResolveType(tn!); } catch (SlimCsException) { return; }
+                if (t == null || !(Num(t) > 0 || t == TBool || t.IsEnum)) return;
+                types.Add(t);
+            }
+            foreach (var (mn, mf) in cd.Methods)
+                if (mn != ".ctor" && InPlaceNames((object?)mf.Lambda.Block ?? mf.Lambda.Body, _mutating).Contains("this")) return;
+            // the C# layout: each field at a multiple of its size, the whole a multiple of the largest
+            int off = 0, align = 1;
+            var offs = new int[types.Count];
+            for (int i = 0; i < types.Count; i++)
+            {
+                var u = Under(types[i]);
+                int size = u == TBool ? 1 : Num(u) switch { 1 or 2 => 1, 3 or 4 or 5 => 2, 6 or 7 or 10 => 4, _ => 8 };
+                off = (off + size - 1) / size * size;
+                offs[i] = off; off += size; align = Math.Max(align, size);
+            }
+            int total = Math.Max(1, (off + align - 1) / align * align);
+            var bits = BitsTypes.For(total);
+            if (bits == null) return;
+            cd.Type.HoldAs(bits);
+            for (int i = 0; i < types.Count; i++)
+            {
+                var (_, _, name, pos) = cd.Fields[i];
+                if (st.Fields.ContainsKey(name)) throw new SlimCsException($"フィールド '{name}' は既にあります", pos);
+                st.Fields[name] = new ScriptField { Name = name, Type = types[i], Runtime = types[i], Offset = offs[i], Inline = true };
+            }
+            foreach (var (mn, mf) in cd.Methods)
+            {
+                if (mn != ".ctor") continue;
+                // void .ctor(this, ..) -> P .ctor(this, ..) { ..; return this; }  (`: this(..)`: this = P..ctor(this, ..))
+                mf.IsVoid = false; mf.ReturnType = cd.Type; mf.ReturnTypeName = null;
+                var lam = mf.Lambda;
+                if (lam.Block == null) { var b = new BlockStmt { Pos = lam.Pos }; if (lam.Body != null) b.Body.Add(new ExprStmt { Pos = lam.Body.Pos, E = lam.Body }); lam.Block = b; lam.Body = null; lam.BodyStart = -1; }
+                ThisReturns(lam.Block);
+                ((BlockStmt)lam.Block).Body.Add(new ReturnStmt { Pos = lam.Pos, Value = new NameExpr { Pos = lam.Pos, Name = "this" } });
+                lam.BlockStart = lam.BlockEnd = -1; // not re-parsed for inlining (the parse would lose the rewrite)
+            }
+        }
+
+        static void ThisReturns(Stmt s)
+        {
+            Walk(s, x =>
+            {
+                if (x is ReturnStmt { Value: null } r) r.Value = new NameExpr { Pos = r.Pos, Name = "this" };
+                if (x is BlockStmt b)
+                    for (int i = 0; i < b.Body.Count; i++)
+                        if (b.Body[i] is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr cn } cc } es && cn.Name.EndsWith("..ctor"))
+                            es.E = new AssignExpr { Pos = es.Pos, Op = "=", Target = new NameExpr { Pos = es.Pos, Name = "this" }, Value = cc };
+            });
         }
 
         void LayOut(ClassDeclStmt cd, Dictionary<string, ClassDeclStmt> decls, HashSet<ClassDeclStmt> laid)
@@ -733,14 +800,14 @@ namespace SlimCs
                         if (bs.StructFields != null) st.StructFields = new List<(ScriptField, ScriptType)>(bs.StructFields);
                         val = bs.InlineValUsed; refs = bs.InlineRefsUsed; valX = bs.ValBytes; refsX = bs.RefCount;
                     }
-                    foreach (var (tn, t0, name, pos) in cd.Fields)
+                    foreach (var (tn, t0, name, pos) in st.Value != null ? new List<(string?, Type?, string, int)>() : cd.Fields) // (a value struct's: DeclareValueStruct)
                     {
                         var t = t0 ?? ResolveTypeOrThrow(tn!, pos);
                         if (st.Fields.ContainsKey(name)) throw new SlimCsException(st.Base?.Fields.ContainsKey(name) == true ? $"フィールド '{name}' は基底クラスにあります" : $"フィールド '{name}' は既にあります", pos);
                         var rt = ScriptTypes.Erase(t);
                         if (!IsSupported(rt)) throw new SlimCsException($"型 '{t}' は使えません", pos);
                         var f = new ScriptField { Name = name, Type = t, Runtime = rt, IsRef = IsRef(t) };
-                        if (t is ScriptClassType fst && fst.Class.IsStruct) (st.StructFields ??= new List<(ScriptField, ScriptType)>()).Add((f, fst.Class));
+                        if (t is ScriptClassType fst && fst.Class.IsStruct && fst.Class.Value == null) (st.StructFields ??= new List<(ScriptField, ScriptType)>()).Add((f, fst.Class));
                         if (f.IsRef)
                         {
                             f.Inline = refs < ScriptObject.InlineRefs;
@@ -782,6 +849,7 @@ namespace SlimCs
             var r = new List<(ScriptField, int, object?)>();
             foreach (var s in b.Body)
             {
+                if (st.Value != null && s is ReturnStmt { Value: NameExpr { Name: "this" } } && ReferenceEquals(s, b.Body[b.Body.Count - 1])) break; // a value struct's (DeclareValueStruct)
                 if (s is not ExprStmt { E: AssignExpr { Op: "=", Compound: null, Target: MemberExpr { Target: NameExpr { Name: "this" }, Name: var fname }, Value: var v } }) return null;
                 if (!st.Fields.TryGetValue(fname, out var f)) return null;
                 if (v is LitExpr lit) { r.Add((f, -1, lit.Value)); continue; }

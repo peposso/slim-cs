@@ -50,6 +50,11 @@ namespace SlimCs
 
         /// <summary>A script struct: a box per variable / field / element, copied (CloneStruct) where C# copies a value.</summary>
         internal bool IsStruct;
+        /// <summary>
+        /// A struct of unmanaged fields held as its bytes (a BitsN: value slots, BitsN[] arrays; no ScriptObject). Its fields'
+        /// Offset is the byte offset in the value. Compiler.DeclareValueStructs.
+        /// </summary>
+        internal Type? Value;
         /// <summary>Fields whose type is a script struct: a new object gets zero boxes there, a copy copies them too.</summary>
         internal List<(ScriptField Field, ScriptType Type)>? StructFields;
 
@@ -276,6 +281,8 @@ namespace SlimCs
         public readonly ScriptType Class;
         ScriptArrayType? _array;
         public ScriptClassType(ScriptType c) : base(typeof(ScriptObject)) { Class = c; }
+        /// <summary>From now on a value of bits (a BitsN): sizes, value-type checks and reflection see that type.</summary>
+        internal void HoldAs(Type bits) { Class.Value = bits; typeImpl = bits; }
         public override string Name => Class.Name;
         public override string? FullName => Class.Name;
         public override string? Namespace => null;
@@ -285,17 +292,18 @@ namespace SlimCs
         public override bool IsAssignableFrom(Type? c)
         {
             for (var k = (c as ScriptClassType)?.Class; k != null; k = k.Base) if (ReferenceEquals(Class, k)) return true; // a derived class too
+            if (Class.Value != null && c == Class.Value) return true; // a boxed value (object is Pixel: a BitsN of that size)
             return false;
         }
         public override string ToString() => Class.Name;
-        public override Type MakeArrayType() => _array ??= new ScriptArrayType(this);
+        public override Type MakeArrayType() => _array ??= new ScriptArrayType(this, Class.Value?.MakeArrayType() ?? typeof(ScriptObject[]));
     }
 
     /// <summary>`T[]` of a script class T: a ScriptObject[] at run time that remembers T.</summary>
     internal sealed class ScriptArrayType : TypeDelegator
     {
         readonly ScriptClassType _elem;
-        public ScriptArrayType(ScriptClassType e) : base(typeof(ScriptObject[])) { _elem = e; }
+        public ScriptArrayType(ScriptClassType e, Type runtime) : base(runtime) { _elem = e; }
         public override string Name => _elem.Name + "[]";
         public override string? FullName => Name;
         public override string? Namespace => null;
@@ -311,6 +319,24 @@ namespace SlimCs
     internal static class ScriptTypes
     {
         /// <summary>The runtime type of t (script classes and their arrays → ScriptObject / ScriptObject[]).</summary>
-        public static Type Erase(Type t) => t is ScriptClassType ? typeof(ScriptObject) : t is ScriptArrayType ? typeof(ScriptObject[]) : t;
+        public static Type Erase(Type t) => t is ScriptClassType sc ? sc.Class.Value ?? typeof(ScriptObject) : t is ScriptArrayType sa ? sa.UnderlyingSystemType : t;
+    }
+
+    /// <summary>A field of a value-held script struct, for the struct field paths (MemberKind.StructField): its type and name.</summary>
+    internal sealed class ScriptValueField : FieldInfo
+    {
+        readonly ScriptField _f; readonly Type _owner;
+        public ScriptValueField(ScriptField f, Type owner) { _f = f; _owner = owner; }
+        public override string Name => _f.Name;
+        public override Type FieldType => _f.Type;
+        public override FieldAttributes Attributes => FieldAttributes.Public;
+        public override Type? DeclaringType => _owner;
+        public override Type? ReflectedType => _owner;
+        public override RuntimeFieldHandle FieldHandle => throw new NotSupportedException();
+        public override object? GetValue(object? obj) => throw new NotSupportedException();
+        public override void SetValue(object? obj, object? value, BindingFlags invokeAttr, Binder? binder, System.Globalization.CultureInfo? culture) => throw new NotSupportedException();
+        public override object[] GetCustomAttributes(bool inherit) => Array.Empty<object>();
+        public override object[] GetCustomAttributes(Type attributeType, bool inherit) => Array.Empty<object>();
+        public override bool IsDefined(Type attributeType, bool inherit) => false;
     }
 }

@@ -121,6 +121,7 @@ namespace SlimCs
 
         internal static int SizeOf(Type t)
         {
+            if (t is TypeDelegator) t = t.UnderlyingSystemType; // a value-held script struct: its BitsN
             if (Layouts.TryGetValue(t, out var l)) return l.Size;
             lock (Sizes)
             {

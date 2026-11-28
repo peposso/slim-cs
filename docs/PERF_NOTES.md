@@ -885,3 +885,22 @@ IL2CPP Win (ABBA 3 回の中央値): Sieve −28.6%、QSort −12.6%、AStar −
 - 結果: Stb の割り当て 4.7 MB → 1.27 MB (NewObj 40,231 → 1,730)、命令数 +1% (入れ替えの MovRef)。
   CoreCLR quick: Stb 9.8x → 8.6〜9.2x。IL2CPP Win (変更前のビルドとの ABBA、7 回): 18.36 → 17.20 ms (−6.3%)。
 - RenewS は、参照 4 個以下・値 32 バイト以下でネストした struct がないとき、VM 命令の中で直接ゼロにする (Renew の呼び出しを省く)。
+
+## 値で持つ struct (BitsN)
+
+フィールドが数値・bool・enum だけの struct (readonly かどうかは問わない) を、ScriptObject の box ではなく、固定サイズの値型 `BitsN` として持つ。
+- `BitsN` は生成コード (tools/gen_bits.py → src/SlimCs/Bits.g.cs)。サイズは 1〜8 バイトと 16/24/32/48/64 バイトで、struct のサイズ以上で最小のものを使う。
+  - 型はビルド時に存在するので、IL2CPP でも `BitsN[]` や box 化が使える (実行時に組み合わせる ValueTuple は AOT で問題がある)。
+- 実装は ScriptClassType (TypeDelegator) の元の型を `BitsN` に差し替える (HoldAs)。サイズ・値型の判定・スロットの種類は、ホスト struct の経路にそのまま乗る。
+  - フィールドは StructField (ScriptValueField という FieldInfo を自前で用意) として扱い、C# と同じ配置にする (各フィールドを自分のサイズの倍数の位置に置く)。
+  - コンストラクタは「ゼロの this を受け取り、this を返す関数」に書き換える。
+  - 配列は `BitsN[]` (LdElemS / StElemS)。コピーは MovBytes。CloneS や RenewS は通らない。
+- 対象外: 基底クラスやインターフェースを持つもの、64 バイトを超えるもの、コンストラクタ以外のメソッドが this を変更するもの。
+- 制約:
+  - 同じサイズの別の struct は CLR 上で同じ `BitsN` なので、object を経由した `is` では区別できない。
+  - `List<Pixel>` は `List<BitsN>` になる (IL2CPP では値型の総称型が共有されないので、ビルドされていない組み合わせは作れない)。
+  - `Pixel?` は `Nullable<BitsN>`。
+- 罠: インライン展開した関数本体の中で `p.X = v` (値 struct の引数への代入) が呼び出し元の変数を書き換えていた。
+  値で持つ struct では引数がスロットの別名になるため。その場で変更される名前も「書かれる引数」に含めて、引数のコピーを作るようにした。
+- 結果: Png (BigGustave の Pixel) の割り当て 2,527 KB → 351 KB (NewObj 16,392 → 6)、LdOF4 19.7 万回が LdU8 に置き換わった。命令数は +0.9%。
+  - CoreCLR quick: Png 7.0x → 6.6x。IL2CPP Win (ABBA 7 回): 9.01 → 8.68 ms (−3.6%、ノイズの大きい回)。

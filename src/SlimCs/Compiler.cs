@@ -445,6 +445,8 @@ namespace SlimCs
         {
             if (from == to) return true;
             if (to is ScriptClassType && from == typeof(ScriptObject)) return true; // a delegate's erased result / parameter (not checked)
+            if (to is ScriptClassType { Class: { Value: { } tv } } && ReferenceEquals(from, tv) || from is ScriptClassType { Class: { Value: { } fv } } && ReferenceEquals(to, fv)) return true; // a value struct <-> its BitsN (erased signatures)
+            if (from == TNull && to is ScriptClassType { Class: { Value: { } } }) return true; // `default` (StructValue makes it the zero value)
             if (from == TNull) return IsRef(to) && !IsBoxedStruct(to);
             if (IsNullable(to) && !IsNullable(from)) return StdImplicit(from, Nullable.GetUnderlyingType(to)!); // T -> T?
             int nf = Num(from);
@@ -842,7 +844,7 @@ namespace SlimCs
             return d.Substring(0, d.IndexOf('`')) + "<" + string.Join(",", Array.ConvertAll(t.GetGenericArguments(), TypeNameOf)) + ">";
         }
 
-        static bool IsScriptStruct(Type? t) => t is ScriptClassType { Class: { IsStruct: true } };
+        static bool IsScriptStruct(Type? t) => t is ScriptClassType { Class: { IsStruct: true, Value: null } }; // (a value struct's copies are moves)
 
         /// <summary>Whether e names a place (a variable, field, element) whose struct value is shared unless copied.</summary>
         static bool IsStructPlace(Expr e) => e switch
@@ -860,6 +862,8 @@ namespace SlimCs
         /// </summary>
         Expr StructValue(Expr e, Type target, string? into = null)
         {
+            // `default` (parsed as null) for a value struct: its zero value
+            if (target is ScriptClassType { Class: { Value: { } } } && e is LitExpr { Value: null }) { var z = new TypeExpr { Pos = e.Pos, T = target, Default = true }; Bind(z); return z; }
             if (!IsScriptStruct(target)) return e;
             if (e is LitExpr { Value: null } || e is TypeExpr { Default: true }) { var z = new StructCopyExpr { Pos = e.Pos, New = (ScriptClassType)target }; Bind(z); return z; }
             if (!IsScriptStruct(Bind(e)) || !IsStructPlace(e)) return e;
@@ -1522,6 +1526,7 @@ namespace SlimCs
                 case TypeExpr te:
                     if (dst < 0) return;
                     if (!te.Default) EmitConst(dst, te.T, type);
+                    else if (type is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, dst, SlimBindings.SizeOf(type)); // a value struct: zero bytes
                     else EmitConst(dst, ConvertConstDefault(type), type);
                     return;
                 case HoleExpr h:

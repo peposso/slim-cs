@@ -423,3 +423,18 @@ public class RecycleTests
     [InlineData("var a = new int[] { 1, 2, 3, 4 }; var p = new P(a, 0); var q = p; for (int i = 0; i < 3; i++) p = p + 1; System.Func<int> f = () => q.Get(); q = q + 1; return p.Get() * 100 + q.Get() * 10 + f();", 422)]
     public void Recycle(string src, int expected) => Assert.Equal(expected, SlimScript.Run(P + src));
 }
+
+/// <summary>Structs of unmanaged fields held as their bytes (BitsN): value slots, BitsN[] arrays, copies are moves.</summary>
+public class ValueStructTests
+{
+    const string Px = "struct Px { public byte R; public byte G; public bool Gray; public Px(byte r, byte g) { R = r; G = g; Gray = false; } public Px(byte v) : this(v, v) { Gray = true; } public int Sum() => R + G; public override string ToString() => $\"({R},{G})\"; }\n";
+
+    [Theory]
+    [InlineData("var a = new Px[4]; for (int i = 0; i < 4; i++) a[i] = new Px((byte)i, (byte)(i * 2)); var p = a[3]; var q = p; q = new Px(9, 9); long s = p.Sum() * 1000 + q.Sum(); foreach (var e in a) s += e.R * 100000; return s;", 609018L)]
+    [InlineData("var p = new Px(4); var q = p; q.R = 1; return (p.Gray ? 1000L : 0) + p.R * 10 + q.R;", 1041L)]
+    [InlineData("Px Mk(int i) => new Px((byte)i, 1); long t = 0; for (int i = 0; i < 5; i++) { var p = Mk(i); t = t * 10 + p.R; } return t;", 1234L)]
+    [InlineData("Px d = default; var a = new Px[2]; a[1].R = 7; return (long)(d.R + a[0].R * 10 + a[1].R * 100 + (a[0].Gray ? 1 : 0));", 700L)]
+    [InlineData("var p = new Px(3, 4); return p.ToString() == \"(3,4)\" ? 1L : 0L;", 1L)]
+    [InlineData("readonly struct V { public readonly int X, Y; public V(int x, int y) { X = x; Y = y; } public static V operator +(V a, V b) => new V(a.X + b.X, a.Y + b.Y); } var s = new V(0, 0); for (int i = 1; i <= 4; i++) s = s + new V(i, i * 10); return s.X * 1000L + s.Y;", 10100L)]
+    public void Value(string src, long expected) => Assert.Equal(expected, SlimScript.Run(Px + src));
+}
