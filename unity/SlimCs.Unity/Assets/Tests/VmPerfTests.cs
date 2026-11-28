@@ -499,6 +499,8 @@ return s + arr.Length;";
                 Assert.AreEqual(SlimCs.Workloads.StbBench.Native(1), f(1));
                 return () => _sinkL = f(1);
             },
+            // compile time of the Stb script (stb_image port, 5.4k lines: lexing, two binding passes, inlining)
+            ["StbCompile.SlimCs"] = () => () => _sinkL = SlimScript.Compile<int, long>("n", SlimCs.Workloads.StbBench.Script).GetHashCode(),
             // QoiBench.g.cs: QoiSharp (unmodified) encoding then decoding a 256x256 RGBA image
             ["Qoi.Native"] = () => () => _sinkL = SlimCs.Workloads.QoiBench.Native(256),
             ["Qoi.SlimCs"] = () =>

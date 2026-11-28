@@ -983,4 +983,4 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
      AST の型を変えたら `UPDATE_AST_WALK=1 dotnet test --filter AstWalk` で生成し直す (ずれていればテストが落ちる)。
      → 約 205 ms (最初から −68%)。
 - 生成されるバイトコードは同じ (全ワークロードで命令数の変化 0%)。
-- IL2CPP ではリフレクションが CoreCLR より遅いので、効果はさらに大きい見込み (未計測)。
+- IL2CPP Win (StbCompile の行、変更前のビルドとの ABBA、3 回): 1,478 → 255 ms (−82.7%)。リフレクションが遅い IL2CPP のほうが効果が大きい。
