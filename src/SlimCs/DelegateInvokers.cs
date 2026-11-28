@@ -26,6 +26,17 @@ namespace SlimCs
             return Unsafe.Read<T>(s + op); // bool/char slots hold int 0/1 / code unit: the low bytes are the value
         }
 
+        /// <summary>A by-ref argument: the variable's own slot (a value slot, or the reference slot reinterpreted).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T Ref<T>(byte* s, object?[] r, int op)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) return ref Unsafe.As<object?, T>(ref r[op]);
+            // bool/char live in int slots: clear the high bytes the callee does not write
+            if (Unsafe.SizeOf<T>() == 1) *(int*)(s + op) &= 0xFF;
+            else if (Unsafe.SizeOf<T>() == 2) *(int*)(s + op) &= 0xFFFF;
+            return ref Unsafe.AsRef<T>(s + op);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void W<T>(byte* s, object?[] r, int op, T value)
         {
@@ -56,7 +67,13 @@ namespace SlimCs
         {
             if (m.IsGenericMethodDefinition || m.ContainsGenericParameters || m.DeclaringType == null) return null;
             var ps = m.GetParameters();
-            foreach (var p in ps) if (p.ParameterType.IsByRef || p.ParameterType.IsPointer) return null;
+            // by ref: only the last parameter, of a static or class-instance method (LF / LA shapes)
+            bool lastRef = ps.Length > 0 && ps[ps.Length - 1].ParameterType.IsByRef && (m.IsStatic || !m.DeclaringType.IsValueType);
+            for (int i = 0; i < ps.Length; i++)
+            {
+                var pt = ps[i].ParameterType;
+                if (pt.IsPointer || (pt.IsByRef && !(lastRef && i == ps.Length - 1))) return null;
+            }
             if (m.ReturnType.IsByRef || m.ReturnType.IsPointer) return null;
             // IL2CPP: an open delegate on a method of a generic interface instantiated over value types returns garbage
             // for struct results (IEnumerator<KeyValuePair<int, int>>.Current; measured on Unity 6000.6). Reflection is correct.
@@ -70,10 +87,12 @@ namespace SlimCs
             {
                 // class instance methods: open instance delegate, self is the first argument
                 if (!m.IsStatic) types.Add(m.DeclaringType);
-                foreach (var p in ps) types.Add(p.ParameterType);
+                foreach (var p in ps) types.Add(p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType);
                 n = types.Count;
-                delegates = ret ? InvokerShapes.StaticFuncDelegates : InvokerShapes.StaticActionDelegates;
-                invokers = ret ? InvokerShapes.StaticFuncInvokers : InvokerShapes.StaticActionInvokers;
+                delegates = lastRef ? (ret ? InvokerShapes.LastRefFuncDelegates : InvokerShapes.LastRefActionDelegates)!
+                    : ret ? InvokerShapes.StaticFuncDelegates : InvokerShapes.StaticActionDelegates;
+                invokers = lastRef ? (ret ? InvokerShapes.LastRefFuncInvokers : InvokerShapes.LastRefActionInvokers)!
+                    : ret ? InvokerShapes.StaticFuncInvokers : InvokerShapes.StaticActionInvokers;
             }
             else
             {

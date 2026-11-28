@@ -24,6 +24,16 @@ namespace SlimCs
     internal delegate void RA3<TS, T1, T2, T3>(ref TS self, T1 a1, T2 a2, T3 a3);
     internal delegate TR RF4<TS, T1, T2, T3, T4, TR>(ref TS self, T1 a1, T2 a2, T3 a3, T4 a4);
     internal delegate void RA4<TS, T1, T2, T3, T4>(ref TS self, T1 a1, T2 a2, T3 a3, T4 a4);
+    internal delegate TR LF1<T1, TR>(ref T1 a1);
+    internal delegate void LA1<T1>(ref T1 a1);
+    internal delegate TR LF2<T1, T2, TR>(T1 a1, ref T2 a2);
+    internal delegate void LA2<T1, T2>(T1 a1, ref T2 a2);
+    internal delegate TR LF3<T1, T2, T3, TR>(T1 a1, T2 a2, ref T3 a3);
+    internal delegate void LA3<T1, T2, T3>(T1 a1, T2 a2, ref T3 a3);
+    internal delegate TR LF4<T1, T2, T3, T4, TR>(T1 a1, T2 a2, T3 a3, ref T4 a4);
+    internal delegate void LA4<T1, T2, T3, T4>(T1 a1, T2 a2, T3 a3, ref T4 a4);
+    internal delegate TR LF5<T1, T2, T3, T4, T5, TR>(T1 a1, T2 a2, T3 a3, T4 a4, ref T5 a5);
+    internal delegate void LA5<T1, T2, T3, T4, T5>(T1 a1, T2 a2, T3 a3, T4 a4, ref T5 a5);
 
     internal sealed unsafe class ISF0<TR> : Invoker
     {
@@ -157,6 +167,66 @@ namespace SlimCs
         public IRA4(System.Delegate f) => _f = (RA4<TS, T1, T2, T3, T4>)f;
         public override void Invoke(byte* s, object?[] r, int* o) { _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[0]), V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), V.R<T3>(s, r, o[3]), V.R<T4>(s, r, o[4])); }
     }
+    internal sealed unsafe class ILF1<T1, TR> : Invoker
+    {
+        readonly LF1<T1, TR> _f;
+        public ILF1(System.Delegate f) => _f = (LF1<T1, TR>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref V.Ref<T1>(s, r, o[1]))); }
+    }
+    internal sealed unsafe class ILA1<T1> : Invoker
+    {
+        readonly LA1<T1> _f;
+        public ILA1(System.Delegate f) => _f = (LA1<T1>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref V.Ref<T1>(s, r, o[0])); }
+    }
+    internal sealed unsafe class ILF2<T1, T2, TR> : Invoker
+    {
+        readonly LF2<T1, T2, TR> _f;
+        public ILF2(System.Delegate f) => _f = (LF2<T1, T2, TR>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(V.R<T1>(s, r, o[1]), ref V.Ref<T2>(s, r, o[2]))); }
+    }
+    internal sealed unsafe class ILA2<T1, T2> : Invoker
+    {
+        readonly LA2<T1, T2> _f;
+        public ILA2(System.Delegate f) => _f = (LA2<T1, T2>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(V.R<T1>(s, r, o[0]), ref V.Ref<T2>(s, r, o[1])); }
+    }
+    internal sealed unsafe class ILF3<T1, T2, T3, TR> : Invoker
+    {
+        readonly LF3<T1, T2, T3, TR> _f;
+        public ILF3(System.Delegate f) => _f = (LF3<T1, T2, T3, TR>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), ref V.Ref<T3>(s, r, o[3]))); }
+    }
+    internal sealed unsafe class ILA3<T1, T2, T3> : Invoker
+    {
+        readonly LA3<T1, T2, T3> _f;
+        public ILA3(System.Delegate f) => _f = (LA3<T1, T2, T3>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(V.R<T1>(s, r, o[0]), V.R<T2>(s, r, o[1]), ref V.Ref<T3>(s, r, o[2])); }
+    }
+    internal sealed unsafe class ILF4<T1, T2, T3, T4, TR> : Invoker
+    {
+        readonly LF4<T1, T2, T3, T4, TR> _f;
+        public ILF4(System.Delegate f) => _f = (LF4<T1, T2, T3, T4, TR>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), V.R<T3>(s, r, o[3]), ref V.Ref<T4>(s, r, o[4]))); }
+    }
+    internal sealed unsafe class ILA4<T1, T2, T3, T4> : Invoker
+    {
+        readonly LA4<T1, T2, T3, T4> _f;
+        public ILA4(System.Delegate f) => _f = (LA4<T1, T2, T3, T4>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(V.R<T1>(s, r, o[0]), V.R<T2>(s, r, o[1]), V.R<T3>(s, r, o[2]), ref V.Ref<T4>(s, r, o[3])); }
+    }
+    internal sealed unsafe class ILF5<T1, T2, T3, T4, T5, TR> : Invoker
+    {
+        readonly LF5<T1, T2, T3, T4, T5, TR> _f;
+        public ILF5(System.Delegate f) => _f = (LF5<T1, T2, T3, T4, T5, TR>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), V.R<T3>(s, r, o[3]), V.R<T4>(s, r, o[4]), ref V.Ref<T5>(s, r, o[5]))); }
+    }
+    internal sealed unsafe class ILA5<T1, T2, T3, T4, T5> : Invoker
+    {
+        readonly LA5<T1, T2, T3, T4, T5> _f;
+        public ILA5(System.Delegate f) => _f = (LA5<T1, T2, T3, T4, T5>)f;
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(V.R<T1>(s, r, o[0]), V.R<T2>(s, r, o[1]), V.R<T3>(s, r, o[2]), V.R<T4>(s, r, o[3]), ref V.Ref<T5>(s, r, o[4])); }
+    }
 
     internal static class InvokerShapes
     {
@@ -168,6 +238,10 @@ namespace SlimCs
         public static readonly System.Type[] RefFuncInvokers = { typeof(IRF0<,>), typeof(IRF1<,,>), typeof(IRF2<,,,>), typeof(IRF3<,,,,>), typeof(IRF4<,,,,,>) };
         public static readonly System.Type[] RefActionDelegates = { typeof(RA0<>), typeof(RA1<,>), typeof(RA2<,,>), typeof(RA3<,,,>), typeof(RA4<,,,,>) };
         public static readonly System.Type[] RefActionInvokers = { typeof(IRA0<>), typeof(IRA1<,>), typeof(IRA2<,,>), typeof(IRA3<,,,>), typeof(IRA4<,,,,>) };
+        public static readonly System.Type?[] LastRefFuncDelegates = { null, typeof(LF1<,>), typeof(LF2<,,>), typeof(LF3<,,,>), typeof(LF4<,,,,>), typeof(LF5<,,,,,>) };
+        public static readonly System.Type?[] LastRefFuncInvokers = { null, typeof(ILF1<,>), typeof(ILF2<,,>), typeof(ILF3<,,,>), typeof(ILF4<,,,,>), typeof(ILF5<,,,,,>) };
+        public static readonly System.Type?[] LastRefActionDelegates = { null, typeof(LA1<>), typeof(LA2<,>), typeof(LA3<,,>), typeof(LA4<,,,>), typeof(LA5<,,,,>) };
+        public static readonly System.Type?[] LastRefActionInvokers = { null, typeof(ILA1<>), typeof(ILA2<,>), typeof(ILA3<,,>), typeof(ILA4<,,,>), typeof(ILA5<,,,,>) };
     }
 
     /// <summary>Pre-instantiates delegate-strategy invokers for IL2CPP (call from code that is compiled into the player; never needs to run).</summary>
@@ -195,5 +269,15 @@ namespace SlimCs
         public static unsafe void RA3<TS, T1, T2, T3>() { if (Never) new IRA3<TS, T1, T2, T3>(null!).Invoke(null, null!, null); }
         public static unsafe void RF4<TS, T1, T2, T3, T4, TR>() { if (Never) new IRF4<TS, T1, T2, T3, T4, TR>(null!).Invoke(null, null!, null); }
         public static unsafe void RA4<TS, T1, T2, T3, T4>() { if (Never) new IRA4<TS, T1, T2, T3, T4>(null!).Invoke(null, null!, null); }
+        public static unsafe void LF1<T1, TR>() { if (Never) new ILF1<T1, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void LA1<T1>() { if (Never) new ILA1<T1>(null!).Invoke(null, null!, null); }
+        public static unsafe void LF2<T1, T2, TR>() { if (Never) new ILF2<T1, T2, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void LA2<T1, T2>() { if (Never) new ILA2<T1, T2>(null!).Invoke(null, null!, null); }
+        public static unsafe void LF3<T1, T2, T3, TR>() { if (Never) new ILF3<T1, T2, T3, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void LA3<T1, T2, T3>() { if (Never) new ILA3<T1, T2, T3>(null!).Invoke(null, null!, null); }
+        public static unsafe void LF4<T1, T2, T3, T4, TR>() { if (Never) new ILF4<T1, T2, T3, T4, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void LA4<T1, T2, T3, T4>() { if (Never) new ILA4<T1, T2, T3, T4>(null!).Invoke(null, null!, null); }
+        public static unsafe void LF5<T1, T2, T3, T4, T5, TR>() { if (Never) new ILF5<T1, T2, T3, T4, T5, TR>(null!).Invoke(null, null!, null); }
+        public static unsafe void LA5<T1, T2, T3, T4, T5>() { if (Never) new ILA5<T1, T2, T3, T4, T5>(null!).Invoke(null, null!, null); }
     }
 }

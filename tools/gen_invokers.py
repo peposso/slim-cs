@@ -17,13 +17,19 @@ def tps(n, ret):
 def params(n, start=1):
     return ', '.join(f'T{i} a{i}' for i in range(start, n + 1))
 
-shapes = []  # (delegate name, invoker name, n, ret, byref-self)
+shapes = []  # (delegate name, n, ret, byref-self)
 for n in range(0, MAXS + 1):
     for ret in (True, False):
         shapes.append((f'SF{n}' if ret else f'SA{n}', n, ret, False))
 for n in range(0, MAXR + 1):
     for ret in (True, False):
         shapes.append((f'RF{n}' if ret else f'RA{n}', n, ret, True))
+# the last parameter by ref (ref / out): TryGetValue(key, out value), TryParse(s, out v), ...  (static / class instance)
+LAST = set()
+for n in range(1, MAXS + 1):
+    for ret in (True, False):
+        nm = f'LF{n}' if ret else f'LA{n}'
+        shapes.append((nm, n, ret, False)); LAST.add(nm)
 
 for name, n, ret, byref in shapes:
     if byref:
@@ -32,6 +38,7 @@ for name, n, ret, byref in shapes:
     else:
         gen = tps(n, ret)
         ps = params(n)
+        if name in LAST: ps = params(n - 1) + (', ' if n > 1 else '') + f'ref T{n} a{n}'
     rt = 'TR' if ret else 'void'
     out.append(f'    internal delegate {rt} {name}{gen}({ps});')
 
@@ -47,7 +54,7 @@ for name, n, ret, byref in shapes:
         args.append(f'ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[{k}])')
         k += 1
     for i in range(1, n + 1):
-        args.append(f'V.R<T{i}>(s, r, o[{k}])')
+        args.append(f'ref V.Ref<T{i}>(s, r, o[{k}])' if name in LAST and i == n else f'V.R<T{i}>(s, r, o[{k}])')
         k += 1
     call = f'_f({", ".join(args)})'
     body = f'V.W(s, r, o[0], {call});' if ret else f'{call};'
@@ -59,9 +66,9 @@ for name, n, ret, byref in shapes:
     out.append('    }')
 
 # factory tables: generic type definitions by (byref, ret, n)
-def defs(prefix, maxn, byref, ret):
-    items = []
-    for n in range(0, maxn + 1):
+def defs(prefix, maxn, byref, ret, minn=0):
+    items = [] if minn == 0 else ['null']
+    for n in range(minn, maxn + 1):
         commas = ',' * (n + (1 if ret else 0) + (1 if byref else 0) - 1)
         items.append(f'typeof({prefix}{n}<{commas}>)' if (n + (1 if ret else 0) + (1 if byref else 0)) > 0 else f'typeof({prefix}{n})')
     return items
@@ -73,6 +80,9 @@ for label, prefix, maxn, byref, ret in [('StaticFunc', 'SF', MAXS, False, True),
                                         ('RefFunc', 'RF', MAXR, True, True), ('RefAction', 'RA', MAXR, True, False)]:
     out.append(f'        public static readonly System.Type[] {label}Delegates = {{ {", ".join(defs(prefix, maxn, byref, ret))} }};')
     out.append(f'        public static readonly System.Type[] {label}Invokers = {{ {", ".join(defs("I" + prefix, maxn, byref, ret))} }};')
+for label, prefix, ret in [('LastRefFunc', 'LF', True), ('LastRefAction', 'LA', False)]:
+    out.append(f'        public static readonly System.Type?[] {label}Delegates = {{ {", ".join(defs(prefix, MAXS, False, ret, 1))} }};')
+    out.append(f'        public static readonly System.Type?[] {label}Invokers = {{ {", ".join(defs("I" + prefix, MAXS, False, ret, 1))} }};')
 out.append('    }')
 # AOT hints: calling AotHint.SF2<Vector3, float, Vector3>() anywhere in the player build makes IL2CPP compile
 # that invoker instantiation, so the delegate strategy runs specialized code instead of fully-shared generics.

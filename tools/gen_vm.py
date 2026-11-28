@@ -9,8 +9,8 @@ ops = []  # (name, operand count, body)
 EXT = {
     'Box', 'Unbox', 'IsInst', 'AsRef', 'ToStrRef',
     'ToI8', 'ToI16',
-    'DivU32', 'RemU32', 'ShrU32', 'LtU32', 'LeU32', 'DivU64', 'RemU64', 'ShrU64', 'LtU64', 'LeU64',
-    'U32ToI64', 'U32ToF32', 'U32ToF64', 'U64ToF32', 'U64ToF64', 'F32ToU64', 'F64ToU64', 'F32ToU32', 'F64ToU32', 'ToStrU32', 'ToStrU64',
+    'DivU64', 'RemU64', 'ShrU64', 'LtU64', 'LeU64',
+    'U32ToF32', 'U32ToF64', 'U64ToF32', 'U64ToF64', 'F32ToU64', 'F64ToU64', 'F32ToU32', 'F64ToU32', 'ToStrU32', 'ToStrU64',
     'Step', 'CloneBox', 'LdElemBox', 'StElemBox', 'IsNotNull',
 }
 def r(t, i): return f'*({t}*)(s + ip[{i}])'
@@ -66,6 +66,8 @@ add('IncI32', 1, f'({r("int",1)})++;')
 for name, o in [('Lt', '<'), ('Le', '<='), ('Gt', '>'), ('Ge', '>='), ('Eq', '=='), ('Ne', '!=')]:
     add(f'J{name}I32', 3, f'if ({r("int",1)} {o} {r("int",2)}) {{ ip = code + ip[3]; continue; }}')
     add(f'J{name}I32Imm', 3, f'if ({r("int",1)} {o} ip[2]) {{ ip = code + ip[3]; continue; }}')
+for name, o in [('Lt', '<'), ('Le', '<='), ('Gt', '>'), ('Ge', '>='), ('Eq', '=='), ('Ne', '!=')]:
+    add(f'J{name}I64', 3, f'if ({r("long",1)} {o} {r("long",2)}) {{ ip = code + ip[3]; continue; }}')
 # loop back-edge: ++i; if (i < n) goto top
 for name, o in [('Lt', '<'), ('Le', '<=')]:
     add(f'IncJ{name}I32', 3, f'if (++({r("int",1)}) {o} {r("int",2)}) {{ ip = code + ip[3]; continue; }}')
@@ -229,7 +231,7 @@ assert len(ext) == len(EXT), EXT - {o[0] for o in ext}
 # HOST: may run host code, which may call the lambda again (the light path then still checks Busy).
 # Mark a new instruction here only after checking its body (and the helper it calls).
 PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|Xor|Shl|Shr|Not)(I32|I64|F32|F64|U32|U64|B)(Imm)?$'
-                           r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
+                           r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^J(Lt|Le|Gt|Ge|Eq|Ne)I64$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
 PURE = {'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',

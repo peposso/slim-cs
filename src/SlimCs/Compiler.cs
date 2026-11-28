@@ -1509,6 +1509,13 @@ namespace SlimCs
                     EmitJump((b.Op == "==") == when ? Op.JmpNull : Op.JmpNotNull, target, Any(x));
                     return;
                 }
+                case BinaryExpr b when b.OpType == TLong && IsCompare(b.Op) && b.Lifted == null && b.OpMethod == null:
+                {
+                    string op = when ? b.Op : Negate(b.Op);
+                    int l = AnyAs(b.Left, TLong), r = AnyAs(b.Right, TLong);
+                    EmitJump(op switch { "<" => Op.JLtI64, "<=" => Op.JLeI64, ">" => Op.JGtI64, ">=" => Op.JGeI64, "==" => Op.JEqI64, _ => Op.JNeI64 }, target, l, r);
+                    return;
+                }
                 case BinaryExpr b when b.OpType == TInt && IsCompare(b.Op) && b.Lifted == null && b.OpMethod == null:
                 {
                     string op = when ? b.Op : Negate(b.Op);

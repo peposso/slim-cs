@@ -396,3 +396,13 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
 | Dict (Dictionary<int,int> count) | 200000 | 24.2x | **56.9x** | `TryGetValue(k, out int c)` goes through **CallR** (reflection call site); `d[k] = ...` is CallD |
 
 - Next candidates: a generated wrapper (CallW) for methods with out parameters, ShrU32 into the hot switch, I64 compare-jumps.
+
+### Algorithms: fixes (2026-11-28)
+
+- Delegate invokers for methods whose **last** parameter is ref/out (LF/LA shapes, static and class-instance methods):
+  the variable's own slot is passed (`V.Ref<T>`: value slot, or the reference slot reinterpreted; bool/char slots get their
+  high bytes cleared first). `Dictionary.TryGetValue`, `int.TryParse` no longer go through CallR (reflection).
+  Dict: IL2CPP 241 → 26.4 ms (57x → 6.5x native), CoreCLR 24x → 8.7x.
+- DivU32 / RemU32 / ShrU32 / LtU32 / LeU32 / U32ToI64 moved from Ext into the hot switch: Crc32 IL2CPP -23%, CoreCLR 6.7x → 4.1x.
+- J{Lt,Le,Gt,Ge,Eq,Ne}I64 compare-and-jump: Sieve -11% ops, IL2CPP -21%.
+- Switch: 238 cases (Vm_Exec 0x3588 bytes), layout still top. MiniRay / NBody / QSort unchanged within noise.

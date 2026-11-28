@@ -62,3 +62,26 @@ public class UsingPriorityTests
         Assert.Equal(true, SlimScript.Run("using System.Diagnostics; Stopwatch.Frequency > 0"));
     }
 }
+
+/// <summary>Methods whose last parameter is ref / out, called through the delegate invokers (LF / LA shapes).</summary>
+public class LastRefCallTests
+{
+    [Theory]
+    [InlineData("using System.Collections.Generic; var d = new Dictionary<int, int>(); d[3] = 7; int a = d.TryGetValue(3, out int c) ? c : -1; d.TryGetValue(4, out int e); a * 10 + e", 70)]
+    [InlineData("using System.Collections.Generic; var d = new Dictionary<string, string>(); d[\"k\"] = \"vv\"; d.TryGetValue(\"k\", out var s); s.Length", 2)]
+    [InlineData("using System.Collections.Generic; var d = new Dictionary<int, bool>(); d[1] = true; bool b = false; int r = 0; if (d.TryGetValue(1, out b) && b) r = 1; r", 1)]
+    [InlineData("using System.Collections.Generic; var d = new Dictionary<int, char>(); d[1] = 'x'; d.TryGetValue(1, out char ch); (int)ch", 120)]
+    [InlineData("int.TryParse(\"123\", out int v) ? v : -1", 123)]
+    [InlineData("double.TryParse(\"oops\", out double v) ? 1 : (int)v - 5", -5)]
+    public void LastRef(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}
+
+public class LongBranchTests
+{
+    [Theory]
+    [InlineData("int c = 0; for (long j = 0; j < 10; j += 3) c++; c", 4)]
+    [InlineData("long a = 5000000000, b = 5000000001; int r = 0; if (a < b) r |= 1; if (a <= a) r |= 2; if (b > a) r |= 4; if (a >= b) r |= 8; if (a == b) r |= 16; if (a != b) r |= 32; r", 39)]
+    [InlineData("long a = -1; int n = 3; a < n ? 1 : 0", 1)]
+    [InlineData("uint x = 0xFFFFFFF0u; (int)((x >> 4) % 1000u) + (x / 3u > 1000u ? 1 : 0)", 456)]
+    public void Branches(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}
