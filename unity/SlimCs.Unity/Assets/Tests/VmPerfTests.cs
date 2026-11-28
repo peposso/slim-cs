@@ -29,7 +29,7 @@ namespace SlimCs.PerfTests
         static double _sinkD;
 
         const int CtorN = 100_000;
-        const string CtorSrc = "var p = Vector3.zero; for (int i = 0; i < n; i++) { p = p + new Vector3(i, 0, 1); } p";
+        const string CtorSrc = "using UnityEngine; var p = Vector3.zero; for (int i = 0; i < n; i++) { p = p + new Vector3(i, 0, 1); } p";
 
         static UnityEngine.Vector3 NativeCtor(int n)
         {
@@ -141,7 +141,7 @@ namespace SlimCs.PerfTests
         }
 
         const int VecN = 100_000;
-        const string VecSrc = "var p = Vector3.zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.y -= 0.01f; } p";
+        const string VecSrc = "using UnityEngine; var p = Vector3.zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.y -= 0.01f; } p";
         static UnityEngine.Vector3 _sinkV;
 
         static UnityEngine.Vector3 NativeVec(UnityEngine.Vector3 v, int n)

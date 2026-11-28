@@ -194,8 +194,12 @@ namespace SlimCs
             else Statement(lam.Block!);
             PopScope(mark);
             Mark(_end);
+            int retAt = _code.Count;
             Emit(Op.RetF);
             if (!infer) HostCopy(entry, info);
+            // Jmp to the RetF => RetJ (after HostCopy: the copy keeps its Jmp to its own Ret)
+            foreach (int p in _jmps)
+                if (p >= entry && p < retAt && _code[p] == Op.Jmp && _code[p + 1] == retAt) _code[p] = Op.RetJ;
 
             // ---- leave ----
             _lamSizes[index] = (_outerMaxVal - baseVal, _outerMaxRef - baseRef);
@@ -353,6 +357,13 @@ namespace SlimCs
             {
                 var pt = ps[i].ParameterType;
                 int mop = MoveOp(pt);
+                // two same-size argument moves in one op (Mov2 / Mov4x2 / Mov12x2)
+                if (i + 1 < ps.Length && Mov2Of(mop) >= 0 && MoveOp(ps[i + 1].ParameterType) == mop)
+                {
+                    _code.Add(Mov2Of(mop)); Fix(info, 2, i); _code.Add(srcs[i]); Fix(info, 2, i + 1); _code.Add(srcs[i + 1]);
+                    i++;
+                    continue;
+                }
                 _code.Add(mop); Fix(info, 2, i); _code.Add(srcs[i]);
                 if (mop == Op.MovBytes) _code.Add(SlimBindings.SizeOf(pt));
             }

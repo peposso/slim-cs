@@ -155,11 +155,76 @@ namespace SlimCs
             return AnyAs(value, e);
         }
 
+        /// <summary>
+        /// e cannot write memory or run user/host code (literals, locals, arithmetic without user operators or integer
+        /// division, array element reads), so it may be evaluated before the element it is combined with is read.
+        /// </summary>
+        bool NoEffects(Expr e)
+        {
+            Bind(e);
+            switch (e)
+            {
+                case LitExpr: return true;
+                case NameExpr n: return n.Local != null;
+                case UnaryExpr { OpMethod: null, Compound: null, Op: "-" } u: return NoEffects(u.Operand);
+                case BinaryExpr { OpMethod: null, Lifted: null } b:
+                    if (b.Op == "&&" || b.Op == "||" || b.Op == "??") return false;
+                    if ((b.Op == "/" || b.Op == "%") && !(b.OpType == TFloat || b.OpType == TDouble)) return false;
+                    return IsNumeric(b.OpType) && NoEffects(b.Left) && NoEffects(b.Right);
+                case IndexExpr ix: return ix.Elem != null && NoEffects(ix.Target) && NoEffects(ix.Args[0]);
+                case CastExpr c: return IsNumeric(c.To) && IsNumeric(Bind(c.Operand)) && NoEffects(c.Operand);
+                default: return false;
+            }
+        }
+
         void AssignIndex(AssignExpr a, IndexExpr ix, int dst)
         {
             var et = ix.Type!;
             int arr = -1, idx = -1;
             if (ix.Elem != null) { (arr, idx) = ArrIdx(ix); ix.CachedArr = arr; ix.CachedIdx = idx; }
+            if (a.Compound is { OpMethod: null, Lifted: null } cb && dst < 0 && ix.Elem != null && ix.Off == 0 && cb.Type == et && cb.OpType == et
+                && (cb.Op == "+" || cb.Op == "-") && (et == TInt || et == TFloat || et == TDouble) && NoEffects(cb.Right))
+            {
+                // a[i] += v / a[i] -= x*y: one checked read-modify-write of the element
+                bool add = cb.Op == "+";
+                int k = et == TInt ? 0 : et == TFloat ? 1 : 2;
+                if (k > 0 && IsPlainMul(cb.Right, et, out var m))
+                {
+                    int x = AnyAs(m.Left, et), y = AnyAs(m.Right, et);
+                    int op = k == 1 ? (add ? Op.ElemMulAddF32 : Op.ElemMulSubF32) : (add ? Op.ElemMulAddF64 : Op.ElemMulSubF64);
+                    _code.Add(op); _code.Add(arr); _code.Add(idx); _code.Add(x); _code.Add(y);
+                }
+                else
+                {
+                    int v = AnyAs(cb.Right, et);
+                    int op = k == 0 ? (add ? Op.ElemAddI32 : Op.ElemSubI32) : k == 1 ? (add ? Op.ElemAddF32 : Op.ElemSubF32) : (add ? Op.ElemAddF64 : Op.ElemSubF64);
+                    _code.Add(op); _code.Add(arr); _code.Add(idx); _code.Add(v);
+                }
+                _lastInc = _lastMov = -1;
+                ix.CachedArr = ix.CachedIdx = -1;
+                return;
+            }
+            if (a.Compound == null && dst < 0 && ix.Elem != null && ix.Off == 0 && a.Value is IndexExpr vx && vx.Elem != null && Bind(vx) == et)
+            {
+                var (ld, st) = ElemOps(et);
+                if (st == Op.StElem4 || st == Op.StElem8)
+                {
+                    var (sa, si) = ArrIdx(vx);
+                    if (vx.Off == 0)
+                    {
+                        // a[i] = b[j]: one checked element copy
+                        _code.Add(st == Op.StElem4 ? Op.CpElem4 : Op.CpElem8); _code.Add(arr); _code.Add(idx); _code.Add(sa); _code.Add(si);
+                        _lastInc = _lastMov = -1;
+                        ix.CachedArr = ix.CachedIdx = -1;
+                        return;
+                    }
+                    int v = Temp(et);
+                    EmitElem(ld, v, sa, si, et, vx.Off);
+                    StoreIndex(ix, arr, idx, v);
+                    ix.CachedArr = ix.CachedIdx = -1;
+                    return;
+                }
+            }
             int src;
             if (a.Compound == null) src = ix.Elem != null ? AnyForStore(a.Value, et) : AnyAs(a.Value, et);
             else

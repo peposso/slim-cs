@@ -105,6 +105,17 @@ for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*
                      ('Ref', 'object?[]', 'refs[ip[1]] = a[i];', 'a[i] = refs[ip[3]];')]:
     add('LdElem' + n, 3, '{ ' + chk(t, 2) + ld + ' }')
     add('StElem' + n, 3, '{ ' + chk(t, 1) + st + ' }')
+# a[i] = b[j]: dstArr dstIdx srcArr srcIdx (load checked first, as LdElem then StElem)
+for n, t_ in [('4', 'int[]'), ('8', 'long[]')]:
+    add('CpElem' + n, 4, '{ var b = ' + U + '.As<' + t_ + '>(refs[ip[3]]); uint j = (uint)*(int*)(s + ip[4]); if (b == null || j >= (uint)b.Length) VmHelpers.ThrowIndex(b, s, (int)(ip - code)); '
+        + 'var a = ' + U + '.As<' + t_ + '>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); a[i] = b[j]; }')
+# a[i] += v, a[i] -= v (arr idx v), a[i] += x*y, a[i] -= x*y (arr idx x y): compound assignment to an element
+for k, at in [('I32', 'int[]'), ('F32', 'float[]'), ('F64', 'double[]')]:
+    tt = K[k]
+    for nm, o in [('Add', '+'), ('Sub', '-')]:
+        add(f'Elem{nm}{k}', 3, '{ ' + chk(at, 1) + f'a[i] {o}= {r(tt,3)}; }}')
+        if k != 'I32':
+            add(f'ElemMul{nm}{k}', 4, '{ ' + chk(at, 1) + f'a[i] {o}= {r(tt,3)} * {r(tt,4)}; }}')
 # structs: ip[4] = element size
 add('LdElemS', 4, '{ ' + chk('byte[]', 2) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref ' + U + '.Add(ref a[0], (int)i * ip[4]), (uint)ip[4]); }')
 add('StElemS', 4, '{ ' + chk('byte[]', 1) + U + '.CopyBlockUnaligned(ref ' + U + '.Add(ref a[0], (int)i * ip[4]), ref *(s + ip[3]), (uint)ip[4]); }')
@@ -161,6 +172,8 @@ add('CallF', 4, 'ip = VmHelpers.CallFunction(ip, s, refs, pool, code); continue;
 # outside the loop; else the index + 1 of a record with more to do: a recursive call, CallL / CallF).
 add('CallGo', 2, '{ int** h = (int**)(s - 8); int* sp = *h; sp[0] = (int)(ip - code) + 3; sp[1] = -ip[2]; *h = sp + 2; *(int*)(s + ip[2]) = 1; ip = code + ip[1]; continue; }')
 add('RetF', 0, '{ int** h = (int**)(s - 8); int* sp = *h - 2; *h = sp; int tag = sp[1]; if (tag >= 0) { ip = VmHelpers.ReturnSlow(tag, sp[0], s, refs, code); if (ip == null) return; continue; } *(int*)(s - tag) = 0; ip = code + sp[0]; continue; }')
+# `Jmp x` where x holds RetF: the same return, same length as the Jmp (operand unused)
+add('RetJ', 1, '{ int** h = (int**)(s - 8); int* sp = *h - 2; *h = sp; int tag = sp[1]; if (tag >= 0) { ip = VmHelpers.ReturnSlow(tag, sp[0], s, refs, code); if (ip == null) return; continue; } *(int*)(s - tag) = 0; ip = code + sp[0]; continue; }')
 # loop back-edge with a step: v += step; if (v < limit) goto top   (step and limit: a slot or an immediate)
 for name, o in [('Lt', '<'), ('Le', '<='), ('Gt', '>'), ('Ge', '>=')]:
     add(f'AddJ{name}I32', 4, f'if ((({r("int",1)}) += {r("int",2)}) {o} {r("int",3)}) {{ ip = code + ip[4]; continue; }}')
@@ -189,6 +202,7 @@ add('LdFldS', 4, '{ ' + FLD.format(2, 3) + U + '.CopyBlockUnaligned(ref *(s + ip
 add('StFldS', 4, '{ ' + FLD.format(1, 2) + U + '.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); }')
 # 12-byte structs (Vector3): one instruction instead of a block copy
 add('Mov12', 2, '{ byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); }')
+add('Mov12x2', 4, '{ byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(int*)(d0 + 8) = *(int*)(a0 + 8); *(long*)d1 = *(long*)a1; *(int*)(d1 + 8) = *(int*)(a1 + 8); }')
 # function call result: Mov dst result; Jmp end (the fast path of EmitFuncCall)
 add('MovJmp4', 3, '*(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;')
 add('MovJmp', 3, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;')
@@ -218,14 +232,14 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
-PURE = {'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
+PURE = {'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
         'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',
         'ToStrI32', 'ToStrI64', 'ToStrF32', 'ToStrF64', 'ToStrBool', 'ToStrChar', 'ToStrU32', 'ToStrU64',
         'IsInst', 'AsRef', 'IsNotNull', 'CloneBox'}
 HOST = {'CallW', 'CallD', 'CallR', 'Box', 'Unbox', 'ToStrRef', 'LdElemBox', 'StElemBox'}
-NEVER = {'Ret', 'MkLambda', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
+NEVER = {'Ret', 'RetJ', 'MkLambda', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
 
 def tier(n):
     if n in NEVER: return 0

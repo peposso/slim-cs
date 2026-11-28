@@ -367,3 +367,20 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
   Linq +24% / TryLoop +29% use none of the new ops: code placement noise (see the Android ±10-16% note); recheck next run.
 - Not done: arguments evaluated straight into the callee's parameter slots (slots are only known by fixup after the body compiles; an argument that calls the same function would clobber them).
 - Vector3.SlimCs / Ctor rows fail on IL2CPP in both prev and cur ("Vector3 に 'zero' がありません"): pre-existing, unrelated.
+
+### More fusions (2026-11-28, second round)
+
+- `a[i] = b[j]` (int/float, long/double) → CpElem4 / CpElem8. Fannkuch -11% ops.
+- `a[i] ±= v`, `a[i] ±= x*y` (int, float, double) → ElemAdd/ElemSub/ElemMulAdd/ElemMulSub, only when the right side has no effects
+  (literals, locals, arithmetic without user operators or integer division, element reads): C# reads the old element first.
+  NBody -32% ops.
+- Mov12 pairs → Mov12x2 (also the argument moves of a fast function call, paired by size). `Jmp` to a lambda's RetF → RetJ
+  (done after HostCopy, so the light copy keeps its Jmp to its own Ret). BinTrees -6% ops.
+- Op counts vs the first profile: MiniRay 208M → 161M (-23%), NBody 11.2M → 6.3M (-44%), BinTrees 12.5M → 10.5M (-16%), Fannkuch -11%.
+- IL2CPP Win x64 (prev = the first round of fusions): NBody -31% (first run) / -11% (second run). MiniRay -2% / +5.6%, Fannkuch +7.7% / -3.9%.
+  Loop, Fib, Call, TryLoop, which use none of the new ops, moved ±10-23% between those two runs.
+  **Build-to-build code placement noise on IL2CPP is ±15-20%: it hides op-count gains under ~10%.** Count ops (SLIMCS_PROF)
+  to judge a fusion, and look at IL2CPP only for big changes.
+- The switch is now 226 cases (Vm_Exec 0x33fa bytes, was 0x2e00). Layout still top.
+- Fix: a script's `using` (and the parameter / result type namespaces) now wins over a registered simple name, so with both
+  UnityEngine.Vector3 and System.Numerics.Vector3 exported, `Vector3` follows the script. The Vector3 / Ctor rows run again on IL2CPP.

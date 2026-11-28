@@ -197,8 +197,8 @@ namespace SlimCs
             c._lamVal = lamVal; c._lamRef = lamRef;
             if (lamSizes != null) c._lamSizesIn = lamSizes;
             // types the host passes in are nameable without a `using`
-            foreach (var t in paramTypes) if (t.Namespace != null && !c._usings.Contains(t.Namespace)) c._usings.Add(t.Namespace);
-            if (result?.Namespace != null && !c._usings.Contains(result.Namespace)) c._usings.Add(result.Namespace);
+            foreach (var t in paramTypes) if (t.Namespace != null) { c._ownUsings.Add(t.Namespace); if (!c._usings.Contains(t.Namespace)) c._usings.Add(t.Namespace); }
+            if (result?.Namespace != null) { c._ownUsings.Add(result.Namespace); if (!c._usings.Contains(result.Namespace)) c._usings.Add(result.Namespace); }
             var paramSlots = new int[paramNames.Length];
             for (int i = 0; i < paramNames.Length; i++)
             {
@@ -459,15 +459,16 @@ namespace SlimCs
 
         void Emit(int op) => _code.Add(op);
         void Emit(int op, int a) { _code.Add(ExtOp(op)); _code.Add(a); }
+        readonly List<int> _jmps = new List<int>(); // positions of the plain Jmps (lambda bodies thread the ones to their RetF)
         int _lastMov = -1; // position of the last Mov (Mov; Mov => Mov2 peephole)
 
         void Emit(int op, int a, int b)
         {
-            if (op == Op.Mov || op == Op.Mov4)
+            if (op == Op.Mov || op == Op.Mov4 || op == Op.Mov12)
             {
                 if (_lastMov >= 0 && _lastMov == _code.Count - 3 && _barrier <= _lastMov && _code[_lastMov] == op)
                 {
-                    _code[_lastMov] = op == Op.Mov ? Op.Mov2 : Op.Mov4x2;
+                    _code[_lastMov] = Mov2Of(op);
                     _code.Add(a); _code.Add(b);
                     _lastMov = -1;
                     return;
@@ -476,6 +477,8 @@ namespace SlimCs
             }
             _code.Add(ExtOp(op)); _code.Add(a); _code.Add(b);
         }
+        static int Mov2Of(int op) => op == Op.Mov ? Op.Mov2 : op == Op.Mov4 ? Op.Mov4x2 : op == Op.Mov12 ? Op.Mov12x2 : -1;
+
         void Emit(int op, int a, int b, int c)
         {
             if ((op == Op.AddI32 || op == Op.AddI32Imm) && a == b) _lastAdd = _code.Count; // v += step: may fuse with the jump that follows
@@ -538,6 +541,7 @@ namespace SlimCs
                 }
             }
             _lastInc = -1;
+            if (op == Op.Jmp) _jmps.Add(_code.Count);
             _code.Add(op);
             foreach (var a in args) _code.Add(a);
             if (l.Pos >= 0) _code.Add(l.Pos);
@@ -1569,7 +1573,7 @@ namespace SlimCs
                     return;
                 case UsingStmt us:
                     // the newest first; it stays with the engine for the scripts parsed later
-                    _usings.Remove(us.Namespace); _usings.Insert(0, us.Namespace);
+                    _usings.Remove(us.Namespace); _usings.Insert(0, us.Namespace); _ownUsings.Add(us.Namespace);
                     if (_engine != null) { _engine.Namespaces.Remove(us.Namespace); _engine.Namespaces.Insert(0, us.Namespace); }
                     return;
                 case UsingDeclStmt ud: // not in a statement list (the body of an if): nothing follows it

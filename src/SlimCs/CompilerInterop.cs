@@ -19,6 +19,7 @@ namespace SlimCs
         const BindingFlags PublicAll = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
 
         readonly List<string> _usings = new List<string> { "System" };
+        readonly HashSet<string> _ownUsings = new HashSet<string>(); // written in the script, or of a parameter / result type
 
         // ---------------- type model ----------------
 
@@ -124,10 +125,15 @@ namespace SlimCs
             }
             var kw = Parser.TypeKeyword(name);
             if (kw != null) return kw;
+            // a `using` wins over a registered simple name (two exported types may share it: UnityEngine / System.Numerics Vector3)
+            // (only the script's `using`s and the parameter / result namespaces: the default ones must not hide a registered type)
+            if (name.IndexOf('.') < 0)
+                foreach (var ns in _usings)
+                    if (_ownUsings.Contains(ns) && FindType(ns + "." + name) is Type t) return t;
             if (SlimBindings.Types.TryGetValue(name, out var reg)) return reg;
             if (name.IndexOf('.') >= 0 && FindType(name) is Type full) return full;
             foreach (var ns in _usings)
-                if (FindType(ns + "." + name) is Type t) return t;
+                if (FindType(ns + "." + name) is Type u) return u;
             return null;
         }
 
