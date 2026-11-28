@@ -1386,7 +1386,7 @@ namespace SlimCs
         {
             int recycle = _recycle; _recycle = -1; // the object made here may take the reusable box, not its arguments
             if ((n.Type!.IsPrimitive || n.Type.IsEnum) && n.Ctor == null && n.ScriptCtor == null) { if (dst >= 0) EmitConst(dst, ConvertConstDefault(n.Type), n.Type); return; }
-            if (n.ScriptCtor is CallExpr sc && n.Init == null && ((ScriptClassType)n.Type!).Class.InlineCtor is { } inline)
+            if (n.ScriptCtor is CallExpr sc && n.Init == null && (sc.Func?.InlineCtor ?? ((ScriptClassType)n.Type!).Class.InlineCtor) is { } inline)
             {
                 // the constructor expanded: arguments (in order), NewObj, the field stores
                 var info = sc.Func!;

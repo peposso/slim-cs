@@ -136,6 +136,7 @@ namespace SlimCs
         public bool IsVirtual;   // virtual / override / abstract: calls go by the object's class (Compiler.VirtualCall)
         public string Name = ""; public bool IsVoid; public Type? ReturnType; public string? ReturnTypeName;
         public LambdaExpr Lambda = null!;
+        public List<(ScriptField, int, object?)>? InlineCtor; // a constructor of only `this.F = parameter / literal;` (SimpleCtor)
         public LambdaInfo? Info; public int Patch; // set when hoisted: Patch is the code index of MkLambda's cache operand
     }
     /// <summary>

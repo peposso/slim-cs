@@ -447,7 +447,7 @@ namespace SlimCs
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
             var local = Declare(fd.Name, dt, fd.Pos);
-            fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
+            fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor };
             fd.Info.SpanAt = SpanParams(lam);
             {
                 // struct parameters the function never changes in place: callers pass their box (no copy)
@@ -829,7 +829,9 @@ namespace SlimCs
                     }
                     int nCtors = 0;
                     foreach (var (mn, _) in cd.Methods) if (mn == ".ctor") nCtors++;
-                    st.InlineCtor = nCtors == 1 && st.Base == null ? SimpleCtor(cd, st) : null; // overloaded: the call picks one
+                    st.InlineCtor = nCtors == 1 && st.Base == null ? SimpleCtor(cd.Methods[0].Func.Lambda, st) : null;
+                    // each constructor's own expansion (overloads: the one the call picks, Compiler.IntoNew)
+                    if (st.Base == null) foreach (var (mn, mf) in cd.Methods) if (mn == ".ctor") mf.InlineCtor = SimpleCtor(mf.Lambda, st);
                     st.Methods = new Delegate?[cd.Methods.Count];
                     foreach (var (mn, mf) in cd.Methods) if (mf.IsVirtual) st.Virtuals.Add(mn);
                     for (int i = 0; i < cd.Methods.Count; i++)
@@ -842,9 +844,8 @@ namespace SlimCs
         }
 
         /// <summary>The constructor as field stores when its body is only `this.F = parameter / literal;` (else null).</summary>
-        static List<(ScriptField, int, object?)>? SimpleCtor(ClassDeclStmt cd, ScriptType st)
+        static List<(ScriptField, int, object?)>? SimpleCtor(LambdaExpr lam, ScriptType st)
         {
-            var lam = cd.Methods[0].Func.Lambda;
             if (lam.Block is not BlockStmt b) return null;
             var r = new List<(ScriptField, int, object?)>();
             foreach (var s in b.Body)
