@@ -106,10 +106,12 @@ namespace SlimCs
         }
 
         readonly HashSet<string> _enumNames = new HashSet<string>();
+        readonly Dictionary<string, string> _typeAliases = new Dictionary<string, string>();
 
         Type? ResolveType(string name)
         {
             if (_enumNames.Contains(name)) return typeof(int);
+            if (_typeAliases.TryGetValue(name, out var alias)) return ResolveType(alias);
             if (name.EndsWith("[]")) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
             if (name.EndsWith("?"))
             {
@@ -121,6 +123,13 @@ namespace SlimCs
             if (lt > 0 && name.EndsWith(">"))
             {
                 var args = SplitTypeArgs(name.Substring(lt + 1, name.Length - lt - 2));
+                string gn = name.StartsWith("System.") ? name.Substring(7, lt - 7) : name.Substring(0, lt);
+                if (args.Count == 1 && (gn == "ReadOnlySpan" || gn == "Span"))
+                {
+                    // spans in scripts: ReadOnlySpan<char> is string, other spans are arrays (`.AsSpan()` is dropped by the parser)
+                    var et = ResolveType(args[0]);
+                    return et == typeof(char) && gn[0] == 'R' ? typeof(string) : et?.MakeArrayType();
+                }
                 var def = ResolveType(name.Substring(0, lt) + "`" + args.Count);
                 if (def == null || !def.IsGenericTypeDefinition) return null;
                 var targs = new Type[args.Count];
@@ -561,6 +570,9 @@ namespace SlimCs
             if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup)
             {
                 // invoking a delegate value: d(args) == d.Invoke(args)
+                if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) on.Name = PickScriptOverload(ovs, c.Args, c.Pos);
+                if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
+                    for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) c.Args.Add(defs[i]!); // default arguments
                 if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)
                 {
                     var types = new Type[c.Args.Count];

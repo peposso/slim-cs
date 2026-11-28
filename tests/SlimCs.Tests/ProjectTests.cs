@@ -29,5 +29,41 @@ namespace SlimCs.Tests
             Assert.Equal("p", l[0]);
             Assert.Equal(true, ((Dictionary<string, object>)l[1])["q"]);
         }
+    
+        // an RGBA test image with gradients, flat runs and alpha changes (every QOI op), encoded then decoded
+        const string QoiDriver = @"
+var px = new byte[n * n * 4];
+for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+    {
+        int i = (y * n + x) * 4;
+        bool flat = ((x >> 4) + (y >> 4)) % 3 == 0;
+        px[i] = flat ? (byte)10 : (byte)x;
+        px[i + 1] = flat ? (byte)20 : (byte)(y + (x & 3));
+        px[i + 2] = flat ? (byte)30 : (byte)(x ^ y);
+        px[i + 3] = x < n / 2 ? (byte)255 : (byte)(200 + (y & 7));
+    }
+var enc = QoiSharp.QoiEncoder.Encode(new QoiSharp.QoiImage(px, n, n, QoiSharp.Codec.Channels.RgbWithAlpha));
+var dec = QoiSharp.QoiDecoder.Decode(enc);
+long bad = 0;
+for (int i = 0; i < px.Length; i++) if (dec.Data[i] != px[i]) bad++;
+return enc.Length * 1000L + bad + dec.Width + dec.Height;
+";
+
+        [Fact]
+        public void QoiSharp_RoundTrip()
+        {
+            var f = SlimScript.Compile<int, long>("n", Src("QoiSharp/QoiSharp.cs") + QoiDriver);
+            long r = f(64);
+            Assert.Equal(128, r % 1000); // no bad pixels, 64 + 64
+            Assert.True(r / 1000 > 100 && r / 1000 < 64 * 64 * 4);
+        }
+
+        [Fact]
+        public void QoiSharp_BadMagic()
+        {
+            var f = SlimScript.Compile<byte[], string>("d", Src("QoiSharp/QoiSharp.cs") + "\nstring m = \"\";\ntry { QoiSharp.QoiDecoder.Decode(d); } catch (QoiSharp.Exceptions.QoiDecodingException e) { m = e.Message; }\nreturn m;");
+            Assert.Equal("Invalid file magic", f(new byte[30]));
+        }
     }
 }

@@ -201,3 +201,27 @@ public class InlineTests
     [InlineData("class V { public float X, Y; public V(float x, float y) { X = x; Y = y; } public float Dot(V o) => X * o.X + Y * o.Y; } var a = new V(1, 2); (int)a.Dot(new V(3, 4))", 11)]
     public void Inlined(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>Constructs QoiSharp needed: default parameters, overloads, `T[] a = { }`, ranges, value patterns, spans, 8 parameters.</summary>
+public class OssConstructTests
+{
+    [Theory]
+    [InlineData("int F(int a, int b = 10) => a + b; F(1) * 100 + F(1, 2)", 1103)]
+    [InlineData("class P { public int V; public P(int v = 7) { V = v; } } new P().V * 10 + new P(3).V", 73)]
+    [InlineData("int G(int x) => 1; int G(string s) => 2; int G(int x, int y) => 3; G(5) * 100 + G(\"a\") * 10 + G(1, 2)", 123)]
+    [InlineData("int[] a = { 1, 2, 3 }; a[0] + a[2] * 10", 31)]
+    [InlineData("class C { public static readonly int[] T = { 4, 5 }; } C.T[1]", 5)]
+    [InlineData("var a = new int[] { 1, 2, 3, 4, 5 }; var b = a[1..3]; var c = a[..2]; var d = a[3..]; b.Length * 1000 + b[0] * 100 + c[1] * 10 + d[1]", 2225)]
+    [InlineData("var s = \"hello\"[1..4]; s.Length", 3)]
+    [InlineData("int x = 3; (x is 3 ? 1 : 0) + (x is not 3 and not 4 ? 10 : 0) + (x is > -3 and < 5 ? 100 : 0) + (x is < 0 or > 2 ? 1000 : 0)", 1101)]
+    [InlineData("int H(System.ReadOnlySpan<char> c) => c[0] + c.Length; H(\"ab\".AsSpan())", 99)]
+    [InlineData("int S(int a, int b, int c, int d, int e, int f, int g, int h) => a + b + c + d + e + f + g + h * 10; S(1, 1, 1, 1, 1, 1, 1, 2)", 27)]
+    public void Construct(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+
+    [Fact]
+    public void ExceptionSubclass_IsItsBase()
+    {
+        const string src = "class E : InvalidOperationException { public E(string m) : base(m) { } }\nstring r = \"\";\ntry { throw new E(\"boom\"); } catch (E e) { r = e.Message; }\nreturn r;";
+        Assert.Equal("boom", SlimScript.Run(src));
+    }
+}

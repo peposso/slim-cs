@@ -273,8 +273,8 @@ namespace SlimCs
             info.HostTier = tier;
         }
 
-        static readonly Type[] FuncTypes = { typeof(Func<>), typeof(Func<,>), typeof(Func<,,>), typeof(Func<,,,>), typeof(Func<,,,,>) };
-        static readonly Type[] ActionTypes = { typeof(Action), typeof(Action<>), typeof(Action<,>), typeof(Action<,,>), typeof(Action<,,,>) };
+        static readonly Type[] FuncTypes = { typeof(Func<>), typeof(Func<,>), typeof(Func<,,>), typeof(Func<,,,>), typeof(Func<,,,,>), typeof(Func<,,,,,>), typeof(Func<,,,,,,>), typeof(Func<,,,,,,,>), typeof(Func<,,,,,,,,>) };
+        static readonly Type[] ActionTypes = { typeof(Action), typeof(Action<>), typeof(Action<,>), typeof(Action<,,>), typeof(Action<,,,>), typeof(Action<,,,,>), typeof(Action<,,,,,>), typeof(Action<,,,,,,>), typeof(Action<,,,,,,,>) };
 
         /// <summary>
         /// Local functions of a statement list: declares a delegate-typed local for each and creates its delegate now, so the
@@ -284,7 +284,7 @@ namespace SlimCs
         void HoistFunctions(List<Stmt> stmts)
         {
             bool any = false;
-            foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt) { any = true; break; }
+            foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt || s is EnumDeclStmt) { any = true; break; }
             if (!any) return;
             // the types in the signatures may need the usings written above the functions
             foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
@@ -301,6 +301,30 @@ namespace SlimCs
                     }
         }
 
+        readonly Dictionary<string, List<string>> _overloads = new Dictionary<string, List<string>>();
+
+        /// <summary>The overload of a script function whose parameters take the arguments (exact types first).</summary>
+        string PickScriptOverload(List<string> names, List<Expr> args, int pos)
+        {
+            var ats = new Type[args.Count];
+            for (int i = 0; i < ats.Length; i++) ats[i] = Bind(args[i]);
+            string? best = null; int bestScore = -1;
+            foreach (var n in names)
+            {
+                var f = _locals[n].Func!;
+                var ps = f.SigParams ?? (f.DelegateType.GetMethod("Invoke")!.GetParameters() is var pi ? Array.ConvertAll(pi, p => p.ParameterType) : null)!;
+                int req = ps.Length;
+                if (f.Defaults != null) while (req > 0 && f.Defaults[req - 1] != null) req--;
+                if (ats.Length < req || ats.Length > ps.Length) continue;
+                int score = 0; bool ok = true;
+                for (int i = 0; i < ats.Length && ok; i++)
+                    if (ats[i] == ps[i]) score++;
+                    else if (!ImplicitlyConvertible(ats[i], ps[i])) ok = false;
+                if (ok && score > bestScore) { best = n; bestScore = score; }
+            }
+            return best ?? throw new SlimCsException($"関数 '{names[0]}' に合うオーバーロードがありません", pos);
+        }
+
         void Hoist(FuncDeclStmt fd)
         {
             var lam = fd.Lambda;
@@ -315,9 +339,22 @@ namespace SlimCs
             var dt = args.Count == 0 ? open : open.MakeGenericType(erased.ToArray());
             lam.DelegateType = dt;
             lam.Type = dt;
-            if (_locals.TryGetValue(fd.Name, out var same) && same.Func != null) throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
+            if (_locals.TryGetValue(fd.Name, out var same) && same.Func != null)
+            {
+                // an overload: declared as Name`k, calls pick one by their argument types (Compiler.PickScriptOverload)
+                if (!_overloads.TryGetValue(fd.Name, out var ovs)) _overloads[fd.Name] = ovs = new List<string> { fd.Name };
+                foreach (var o in ovs)
+                    if (_locals[o].Func!.DelegateType == dt)
+                        throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
+                ovs.Add(fd.Name += "`" + ovs.Count);
+            }
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
+            if (lam.Defaults != null)
+            {
+                fd.Info.Defaults = new Expr?[n];
+                for (int i = 0; i < n; i++) fd.Info.Defaults[i] = lam.Defaults.TryGetValue(lam.Params[i].Name, out var dv) ? dv : null;
+            }
             for (int i = 0; i < args.Count; i++)
                 if (!ReferenceEquals(args[i], erased[i]))
                 {
@@ -446,7 +483,7 @@ namespace SlimCs
 
         void DeclareClasses(List<Stmt> stmts)
         {
-            foreach (var s in stmts) if (s is EnumDeclStmt ed) _enumNames.Add(ed.Name);
+            foreach (var s in stmts) if (s is EnumDeclStmt ed) { if (ed.AliasOf != null) _typeAliases[ed.Name] = ed.AliasOf; else _enumNames.Add(ed.Name); }
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
                 {

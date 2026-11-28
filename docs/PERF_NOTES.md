@@ -642,3 +642,31 @@ handler itself, back to the loop every 256 steps).
 - Tail calls are only cheap on the CoreCLR JIT; IL2CPP's C++ keeps them as real calls (and the extra MethodInfo* argument).
 - il2cpp.exe crashes (NullReferenceException in GenericsCollection.Inflater) on an array of `delegate*<...>`: use void*.
 Conclusion: keep the switch VM; per-instruction work (fusions, fewer copies) is where time goes.
+
+## QoiSharp (image codec, unmodified OSS) as a script (2026-11-28)
+
+QoiSharp (MIT, tests/SlimCs.Tests/Projects/QoiSharp) encodes then decodes a 256x256 RGBA image: tools/gen_qoi_bench.py
+generates QoiBench.g.cs, and the result equals the native one on every platform.
+
+| | native ms | SlimCs ms | ratio |
+|---|---|---|---|
+| CoreCLR | 0.65 | 12.6 | 19.5x |
+| IL2CPP Win x64 | 0.72 | 12.5 | 17.4x |
+| IL2CPP Android | 2.65 | 49.8 | 18.8x |
+
+- 11.8M ops (about 180 ops per pixel for encode, decode and the compare loop) at about 1.07 ns/op on CoreCLR. No op is
+  slow; the mix is Mov4/Mov4x2 19%, AndI32Imm 8%, LdElemU8/StElemU8 17%. This is the interpreter's floor for byte-pixel
+  loops (compare: MiniJson at 3.3-3.5x spends its time in host calls).
+- `CalculateHashTableIndex(...) => ... % HashTableSize * 4` is not inlined: it reads the const `QoiCodec.HashTableSize`,
+  a top-level name, so Inlinable rejects it. Folding consts would let it inline (about one call per pixel).
+- Language support added so the source runs unmodified:
+  - default parameters
+  - overloaded script functions
+  - `T[] a = { }`
+  - `a[x..y]` (ScriptRanges.Slice)
+  - value patterns (`is > -3 and < 2`)
+  - Span/ReadOnlySpan<char> mapped to array/string, `.AsSpan()` dropped
+  - `class E : XxxException` with forwarding constructors aliased to the base type
+  - qualified `N.Type` names
+  - `enum E : byte`
+  - functions with 5-8 parameters

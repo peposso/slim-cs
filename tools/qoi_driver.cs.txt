@@ -1,0 +1,16 @@
+var px = new byte[n * n * 4];
+for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+    {
+        int i = (y * n + x) * 4;
+        bool flat = ((x >> 4) + (y >> 4)) % 3 == 0;
+        px[i] = flat ? (byte)10 : (byte)x;
+        px[i + 1] = flat ? (byte)20 : (byte)(y + (x & 3));
+        px[i + 2] = flat ? (byte)30 : (byte)(x ^ y);
+        px[i + 3] = x < n / 2 ? (byte)255 : (byte)(200 + (y & 7));
+    }
+var enc = QoiSharp.QoiEncoder.Encode(new QoiSharp.QoiImage(px, n, n, QoiSharp.Codec.Channels.RgbWithAlpha));
+var dec = QoiSharp.QoiDecoder.Decode(enc);
+long bad = 0;
+for (int i = 0; i < px.Length; i++) if (dec.Data[i] != px[i]) bad++;
+return enc.Length * 1000L + bad + dec.Width + dec.Height;

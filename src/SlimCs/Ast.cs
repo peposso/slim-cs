@@ -50,6 +50,7 @@ namespace SlimCs
         public Type? DelegateType;
         public List<Token>? Tokens; public int TokenStart; // for re-parsing (return type inference)
         public (HashSet<string> Members, HashSet<string> Declared, Dictionary<string, string>? Statics)? ClassCtx; // inside a script class method (re-parsing keeps the this.X rewrite)
+        public Dictionary<string, Expr>? Defaults; // parameter default values by name
         public int BodyStart = -1; // `=> expr` body: its first token (a fresh copy of the expression for inlining: Parser.ReparseBody)
     }
     internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; }
@@ -69,7 +70,7 @@ namespace SlimCs
     internal sealed class BlockStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     /// <summary>Statements that belong to the enclosing list (a namespace's body): the parser splices them in.</summary>
     /// <summary>`enum E { ... }`: E is int (the parser turned E.A into constants).</summary>
-    internal sealed class EnumDeclStmt : Stmt { public string Name = ""; }
+    internal sealed class EnumDeclStmt : Stmt { public string Name = ""; public string? AliasOf; /* `class E : SomeException { E(m) : base(m) { } }`: E is that host type */ }
     internal sealed class SpliceStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     internal sealed class ExprStmt : Stmt { public Expr E = null!; public bool IsResult; /* may be the last one a run evaluates: its value is the script's result */ }
     internal sealed class UsingStmt : Stmt { public string Namespace = ""; }

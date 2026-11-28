@@ -16,6 +16,7 @@ namespace SlimCs
         public Type DelegateType = null!;
         // the static signature when it has script classes (the delegate type has them erased to ScriptObject)
         public Type[]? SigParams; public Type? SigRet;
+        public Expr?[]? Defaults; // per parameter: the default value (null: required)
         public LambdaExpr? InlineLam; // `=> expr` that only reads its parameters: calls compile a copy of it in place
         public int Entry;
         public int[] ParamSlots = Array.Empty<int>(); // value offset or refs index, by parameter type
@@ -310,10 +311,115 @@ namespace SlimCs
             try { Run(); return Rd<TR>(); } finally { Restore(sv); }
         }
     }
+    // 5 to 8 parameters: script functions only (no AotHint shapes)
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamA5<T1, T2, T3, T4, T5> : Lam
+    {
+        public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return; }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamF5<T1, T2, T3, T4, T5, TR> : Lam
+    {
+        public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return Rd<TR>(); }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamA6<T1, T2, T3, T4, T5, T6> : Lam
+    {
+        public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return; }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamF6<T1, T2, T3, T4, T5, T6, TR> : Lam
+    {
+        public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return Rd<TR>(); }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamA7<T1, T2, T3, T4, T5, T6, T7> : Lam
+    {
+        public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return; }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamF7<T1, T2, T3, T4, T5, T6, T7, TR> : Lam
+    {
+        public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return Rd<TR>(); }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamA8<T1, T2, T3, T4, T5, T6, T7, T8> : Lam
+    {
+        public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return; }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); if (sv == null) { Run(); Busy = false; return; }
+            try { Run(); } finally { Restore(sv); }
+        }
+    }
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    internal sealed unsafe class LamF8<T1, T2, T3, T4, T5, T6, T7, T8, TR> : Lam
+    {
+        public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8)
+        {
+            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return Rd<TR>(); }
+            var sv = Busy ? Save() : null;
+            Busy = true;
+            W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
+            try { Run(); return Rd<TR>(); } finally { Restore(sv); }
+        }
+    }
     internal static class LamShapes
     {
-        public static readonly Type[] A = { typeof(LamA0), typeof(LamA1<>), typeof(LamA2<,>), typeof(LamA3<,,>), typeof(LamA4<,,,>) };
-        public static readonly Type[] F = { typeof(LamF0<>), typeof(LamF1<,>), typeof(LamF2<,,>), typeof(LamF3<,,,>), typeof(LamF4<,,,,>) };
+        public static readonly Type[] A = { typeof(LamA0), typeof(LamA1<>), typeof(LamA2<,>), typeof(LamA3<,,>), typeof(LamA4<,,,>), typeof(LamA5<,,,,>), typeof(LamA6<,,,,,>), typeof(LamA7<,,,,,,>), typeof(LamA8<,,,,,,,>) };
+        public static readonly Type[] F = { typeof(LamF0<>), typeof(LamF1<,>), typeof(LamF2<,,>), typeof(LamF3<,,,>), typeof(LamF4<,,,,>), typeof(LamF5<,,,,,>), typeof(LamF6<,,,,,,>), typeof(LamF7<,,,,,,,>), typeof(LamF8<,,,,,,,,>) };
     }
 
     public static partial class AotHint

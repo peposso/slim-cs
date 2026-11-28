@@ -449,6 +449,14 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.MiniJsonBench.Native(2000), f(2000));
                 return () => _sinkL = f(2000);
             }),
+            // QoiBench.g.cs: QoiSharp (unmodified) encoding then decoding a 256x256 RGBA image
+            ["Qoi.Native"] = () => () => _sinkL = SlimCs.Workloads.QoiBench.Native(256),
+            ["Qoi.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.QoiBench.Script);
+                Assert.AreEqual(SlimCs.Workloads.QoiBench.Native(256), f(256));
+                return () => _sinkL = f(256);
+            },
             ["QSort.Native"] = () => () => _sinkL = SlimCs.Workloads.QuickSort.Native(200000),
             ["QSort.SlimCs"] = () =>
             {

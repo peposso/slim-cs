@@ -55,11 +55,11 @@ namespace SlimCs
                         s.Namespaces.Add(t[k].Text);
                         if (t[k + 1].Text != ".") break;
                     }
-                else if (t[i].Text == "enum" && i + 2 < t.Count && t[i + 2].Text == "{")
+                else if (t[i].Text == "enum" && i + 2 < t.Count && (t[i + 2].Text == "{" || t[i + 2].Text == ":" && i + 4 < t.Count && t[i + 4].Text == "{"))
                 {
                     var m = new Dictionary<string, int>();
                     int v = 0;
-                    for (int k = i + 3; k < t.Count && t[k].Text != "}"; k++)
+                    for (int k = i + (t[i + 2].Text == "{" ? 3 : 5); k < t.Count && t[k].Text != "}"; k++)
                     {
                         if (t[k].Kind != Tk.Ident) continue;
                         string name = t[k].Text;
@@ -442,6 +442,12 @@ namespace SlimCs
             return IsPunct(k + 1, "{") || IsPunct(k + 1, "=>");
         }
 
+        /// <summary>`T name = value`: calls that leave the parameter out pass value (see Compiler.FillDefaults).</summary>
+        void ParamDefault(LambdaExpr lam, string name)
+        {
+            if (Accept("=")) (lam.Defaults ??= new Dictionary<string, Expr>())[name] = Conditional();
+        }
+
         Stmt FuncDecl()
         {
             var saved = _declared != null ? new HashSet<string>(_declared) : null;
@@ -471,6 +477,7 @@ namespace SlimCs
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                     lam.Params.Add((id.Text, ptn, pt, id.Pos));
                     Declared(id.Text);
+                    ParamDefault(lam, id.Text);
                 } while (Accept(","));
             Expect(")");
             lam.ClassCtx = Ctx();
@@ -481,6 +488,32 @@ namespace SlimCs
 
         // ---- script classes ----
 
+        /// <summary>`class E : HostException { E(params) : base(params) { } ... }`: E becomes that host exception type
+        /// (scripts cannot derive from host classes; catch (E) then catches every exception of the base type).</summary>
+        Stmt ExceptionAlias(ClassDeclStmt cd)
+        {
+            Expect("{");
+            while (!Accept("}"))
+            {
+                while (Cur.Kind == Tk.Ident && Modifiers.Contains(Cur.Text)) Next();
+                var at = Cur;
+                if (!(Cur.Text == cd.Name && IsPunct(1, "("))) throw new SlimCsException("例外クラスには base に渡すだけのコンストラクタしか書けません", at.Pos);
+                Next(); Next();
+                var ps = new List<string>();
+                while (!Accept(")")) { TypeRef(out _, out _); ps.Add(Next().Text); if (Accept("=")) Conditional(); Accept(","); }
+                var args = new List<string>();
+                if (Accept(":"))
+                {
+                    if (Next().Text != "base") throw new SlimCsException("例外クラスのコンストラクタは base(...) だけ呼べます", at.Pos);
+                    Expect("(");
+                    while (!Accept(")")) { args.Add(Next().Text); Accept(","); }
+                }
+                Expect("{");
+                if (!Accept("}") || !System.Linq.Enumerable.SequenceEqual(ps, args)) throw new SlimCsException("例外クラスのコンストラクタは引数をそのまま base に渡すだけにしてください", at.Pos);
+            }
+            return new EnumDeclStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
+        }
+
         static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed" };
 
         /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
@@ -490,7 +523,8 @@ namespace SlimCs
             var nameTok = Next();
             var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text };
             if (Accept(":"))
-                do { TypeRef(out _, out var bn); cd.Bases.Add(bn ?? ""); } while (Accept(","));
+                do { TypeRef(out var bt, out var bn); cd.Bases.Add(bn ?? bt?.FullName ?? ""); } while (Accept(","));
+            if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception") && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd);
             Expect("{");
             int start = _p;
             var outerStatics = _statics;
@@ -629,6 +663,7 @@ namespace SlimCs
                                 if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                                 lam.Params.Add((id.Text, ptn, pt, id.Pos));
                                 Declared(id.Text);
+                                ParamDefault(lam, id.Text);
                             } while (Accept(","));
                         Expect(")");
                         lam.ClassCtx = Ctx();
@@ -791,6 +826,8 @@ namespace SlimCs
         string GenericName()
         {
             var name = QualifiedName();
+            // N.X of a script namespace: X (namespaces are flattened)
+            for (int dot; (dot = name.IndexOf('.')) > 0 && ScanOf.Namespaces.Contains(name.Substring(0, dot));) name = name.Substring(dot + 1);
             if (!Is("<")) return name;
             Next();
             var args = new List<string>();
@@ -850,7 +887,7 @@ namespace SlimCs
                 if (id.Kind != Tk.Ident) throw new SlimCsException("フィールドの名前が必要です", id.Pos);
                 _statics![id.Text] = cd.Name + "." + id.Text;
                 Expr? init = null;
-                if (Accept("=")) init = Expression();
+                if (Accept("=")) init = VarInit(ft, ftn);
                 decl.Vars.Add((cd.Name + "." + id.Text, init, id.Pos));
             } while (Accept(","));
             Expect(";");
@@ -872,6 +909,21 @@ namespace SlimCs
             return name;
         }
 
+        /// <summary>A variable's initial value: `T[] a = { ... }` is `new T[] { ... }`.</summary>
+        Expr VarInit(Type? t, string? tn)
+        {
+            if (!Is("{") || !(t != null ? t.IsArray : tn != null && tn.EndsWith("[]"))) return Expression();
+            var na = new NewArrayExpr { Pos = Next().Pos, Init = new List<Expr>() };
+            if (t != null) na.Elem = t.GetElementType(); else na.ElemTypeName = tn!.Substring(0, tn.Length - 2);
+            while (!Is("}"))
+            {
+                na.Init.Add(VarInit(na.Elem, na.Elem == null ? na.ElemTypeName : null));
+                if (!Accept(",")) break;
+            }
+            Expect("}");
+            return na;
+        }
+
         DeclStmt Declaration()
         {
             int pos = Cur.Pos;
@@ -886,7 +938,7 @@ namespace SlimCs
             {
                 var name = Next();
                 if (name.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", name.Pos);
-                Expr? init = Accept("=") ? Expression() : null;
+                Expr? init = Accept("=") ? VarInit(d.DeclType, d.DeclTypeName) : null;
                 d.Vars.Add((name.Text, init, name.Pos));
                 Declared(name.Text);
             } while (Accept(","));
@@ -1044,6 +1096,13 @@ namespace SlimCs
                 {
                     if (7 <= minPrec) break; // relational precedence
                     var kw = Next();
+                    if (kw.Text == "is" && IsValuePattern())
+                    {
+                        if (!(left is NameExpr || left is LitExpr || (left is MemberExpr lm && lm.Target is NameExpr)))
+                            throw new SlimCsException("値のパターンの左辺は変数にしてください", kw.Pos);
+                        left = PatOr(left);
+                        continue;
+                    }
                     bool not = kw.Text == "is" && Cur.Kind == Tk.Ident && Cur.Text == "not";
                     if (not) Next();
                     if (kw.Text == "is" && Cur.Kind == Tk.Literal && Cur.Text == "null")
@@ -1066,6 +1125,43 @@ namespace SlimCs
                 left = new BinaryExpr { Pos = rpos, Op = op.Text, Left = left, Right = right };
             }
             return left;
+        }
+
+        // ---- value patterns: `x is 3`, `x is > -3 and < 2`, `x is not 3 and not 4` (x: re-read for each test) ----
+
+        bool IsValuePattern()
+        {
+            int k = 0;
+            while (Peek(k).Kind == Tk.Ident && Peek(k).Text == "not" || Peek(k).Kind == Tk.Punct && Peek(k).Text == "(") k++;
+            var t = Peek(k);
+            if (t.Kind == Tk.Literal) return t.Text != "null" || k > 0 && IsPatWord(k + 1) || IsPatWord(k + 1);
+            return t.Kind == Tk.Punct && (t.Text == "<" || t.Text == ">" || t.Text == "<=" || t.Text == ">=" || t.Text == "-");
+        }
+        bool IsPatWord(int k) => Peek(k).Kind == Tk.Ident && (Peek(k).Text == "and" || Peek(k).Text == "or");
+
+        Expr PatOr(Expr x)
+        {
+            var a = PatAnd(x);
+            while (Cur.Kind == Tk.Ident && Cur.Text == "or") { var o = Next(); a = new BinaryExpr { Pos = o.Pos, Op = "||", Left = a, Right = PatAnd(x) }; }
+            return a;
+        }
+
+        Expr PatAnd(Expr x)
+        {
+            var a = PatNot(x);
+            while (Cur.Kind == Tk.Ident && Cur.Text == "and") { var o = Next(); a = new BinaryExpr { Pos = o.Pos, Op = "&&", Left = a, Right = PatNot(x) }; }
+            return a;
+        }
+
+        Expr PatNot(Expr x)
+        {
+            int pos = Cur.Pos;
+            if (Cur.Kind == Tk.Ident && Cur.Text == "not") { Next(); return new UnaryExpr { Pos = pos, Op = "!", Operand = PatNot(x) }; }
+            if (Accept("(")) { var e = PatOr(x); Expect(")"); return e; }
+            string op = "==";
+            if (Cur.Kind == Tk.Punct && (Cur.Text == "<" || Cur.Text == ">" || Cur.Text == "<=" || Cur.Text == ">=")) op = Next().Text;
+            int rpos = Cur.Pos;
+            return new BinaryExpr { Pos = rpos, Op = op, Left = x, Right = Binary(7) };
         }
 
         Expr Unary()
@@ -1211,7 +1307,7 @@ namespace SlimCs
                     var h = (InterpHole)part;
                     var toks = Lexer.Lex(h.Src);
                     for (int k = 0; k < toks.Count; k++) toks[k] = new Token(toks[k].Kind, toks[k].Text, toks[k].Value, toks[k].Pos + h.Pos);
-                    var sub = new Parser(toks);
+                    var sub = new Parser(toks) { _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
                     pe = sub.Expression();
                     if (sub.Cur.Kind != Tk.Eof) throw new SlimCsException($"補間文字列の中に '{sub.Cur.Text}' は書けません", sub.Cur.Pos);
                     if (h.Format != null) pe = Call(pe, "ToString", h.Format, h.Pos);
@@ -1226,6 +1322,22 @@ namespace SlimCs
                 first = false;
             }
             return acc;
+        }
+
+        /// <summary>At `[`'s contents: is there a `..` before the matching `]` (at depth 0)?</summary>
+        bool IsRangeAhead()
+        {
+            int depth = 0;
+            for (int k = 0; _p + k < _t.Count; k++)
+            {
+                var t = _t[_p + k];
+                if (t.Kind != Tk.Punct) continue;
+                if (t.Text == "(" || t.Text == "[" || t.Text == "{") depth++;
+                else if (t.Text == ")" || t.Text == "}") depth--;
+                else if (t.Text == "]") { if (depth-- == 0) return false; }
+                else if (t.Text == ".." && depth == 0) return true;
+            }
+            return false;
         }
 
         Expr Postfix(Expr e)
@@ -1252,12 +1364,25 @@ namespace SlimCs
                 else if (Cur.Text == "[")
                 {
                     var ix = new IndexExpr { Pos = Next().Pos, Target = e };
+                    if (IsRangeAhead())
+                    {
+                        // x[a..b]: ScriptRanges.Slice(x, a, b)
+                        Expr from = Is("..") ? new LitExpr { Pos = ix.Pos, Value = 0, Type = typeof(int) } : Expression();
+                        Expect("..");
+                        Expr to = Is("]") ? new LitExpr { Pos = ix.Pos, Value = int.MaxValue, Type = typeof(int) } : Expression();
+                        Expect("]");
+                        var sl = new CallExpr { Pos = ix.Pos, Callee = new MemberExpr { Pos = ix.Pos, Target = new NameExpr { Pos = ix.Pos, Name = "SlimCs.ScriptRanges" }, Name = "Slice" } };
+                        sl.Args.Add(e); sl.Args.Add(from); sl.Args.Add(to);
+                        e = sl;
+                        continue;
+                    }
                     do ix.Args.Add(Expression()); while (Accept(","));
                     Expect("]");
                     e = ix;
                 }
                 else if (Cur.Text == "(")
                 {
+                    if (e is MemberExpr sp && sp.Name == "AsSpan" && IsPunct(1, ")")) { Next(); Next(); e = sp.Target; continue; } // spans are arrays / strings
                     var call = new CallExpr { Pos = Cur.Pos, Callee = e };
                     Arguments(call.Args);
                     call.Pos = _t[_p - 1].Pos; // errors of a call are reported at its `)` (as CsLite did)
