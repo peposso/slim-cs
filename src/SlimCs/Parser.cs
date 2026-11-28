@@ -894,7 +894,7 @@ namespace SlimCs
                     else { var b = new BlockStmt { Pos = Cur.Pos }; var e = Expression(); b.Body.Add(new ExprStmt { Pos = e.Pos, E = e }); lam.Block = b; }
                     Expect(";");
                 }
-                else { int bs = _p; lam.Block = Block(); if (isGet) SingleReturn(lam, bs); }
+                else { int bs = _p; lam.Block = Block(); if (isGet) SingleReturn(lam, bs); if (lam.Block != null) { lam.BlockStart = bs; lam.BlockEnd = _p; } } // (the tokens: inlining re-parses them)
                 if (saved != null) _declared = saved;
                 cd.Methods.Add((fd.Name, fd));
                 return fd;
@@ -957,7 +957,7 @@ namespace SlimCs
                     else { var b = new BlockStmt { Pos = Cur.Pos }; var e = Expression(); b.Body.Add(new ExprStmt { Pos = e.Pos, E = e }); f.Lambda.Block = b; }
                     Expect(";");
                 }
-                else { int bs = _p; f.Lambda.Block = Block(); if (isGet) SingleReturn(f.Lambda, bs); }
+                else { int bs = _p; f.Lambda.Block = Block(); if (isGet) SingleReturn(f.Lambda, bs); if (f.Lambda.Block != null) { f.Lambda.BlockStart = bs; f.Lambda.BlockEnd = _p; } }
                 if (saved != null) _declared = saved;
                 if (isGet) hasGet = true; else hasSet = true;
                 cd.Methods.Add((f.Name, f));
@@ -1060,7 +1060,12 @@ namespace SlimCs
                             Expect(";");
                             lam.Block = body;
                         }
-                        else lam.Block = Block();
+                        else
+                        {
+                            int bs = _p;
+                            lam.Block = Block();
+                            if (chain == null && prologue.Count == 0) { lam.BlockStart = bs; lam.BlockEnd = _p; } // inlinable (unset below when statements go in)
+                        }
                         if (chain != null) { ((BlockStmt)lam.Block).Body.Insert(0, new ExprStmt { Pos = chain.Pos, E = chain }); if (!baseChained.Contains(ctor)) chained.Add(ctor); }
                         AddPrologue(lam, prologue, true);
                         _spans = outerSpans; _cells = outerCells;
@@ -1129,6 +1134,7 @@ namespace SlimCs
                         bc.Args.Add(Nm("this", c.Pos));
                         ((BlockStmt)c.Lambda.Block!).Body.Insert(0, new ExprStmt { Pos = c.Pos, E = bc });
                     }
+            foreach (var c in ctors) if (inits.Count > 0 || cd.BaseClass != null) c.Lambda.BlockStart = c.Lambda.BlockEnd = -1; // (a re-parse would lose them)
             if (ctors.Count == 1) ((BlockStmt)ctors[0].Lambda.Block!).Body.InsertRange(0, inits);
             else if (inits.Count > 0)
             {

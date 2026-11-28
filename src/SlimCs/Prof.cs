@@ -25,12 +25,15 @@ namespace SlimCs
 
         /// <summary>Per code offset: how often a NewObj there ran (where the allocations come from).</summary>
         public static readonly System.Collections.Generic.Dictionary<int, long> Sites = new System.Collections.Generic.Dictionary<int, long>();
+        /// <summary>Per function entry: how often CallGo called it (functions that are not inlined).</summary>
+        public static readonly System.Collections.Generic.Dictionary<int, long> Calls = new System.Collections.Generic.Dictionary<int, long>();
+        public static void Call(int entry) { Calls.TryGetValue(entry, out var c); Calls[entry] = c + 1; }
         public static long RenewMiss; // RenewS that found no box to reuse (allocated)
         public static void Site(int at) { Sites.TryGetValue(at, out var c); Sites[at] = c + 1; }
 
         public static void Reset()
         {
-            Sites.Clear(); RenewMiss = 0;
+            Sites.Clear(); Calls.Clear(); RenewMiss = 0;
             System.Array.Clear(Ops, 0, Ops.Length); System.Array.Clear(Pairs, 0, Pairs.Length); System.Array.Clear(Ticks, 0, Ticks.Length);
             _prev = 0; _last = System.Diagnostics.Stopwatch.GetTimestamp();
         }

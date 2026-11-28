@@ -97,6 +97,10 @@ function Invoke-Player([string] $dir, [string] $log) {
     }
     # a call without a pre-compiled invoker falls back to a slow path: the numbers are not what users get, say so loudly
     $hints = @(Get-Content $log | Select-String 'missing AotHint: (.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+    # DlcVec is the Dlc workload's type a downloaded script brings: no pre-compiled invoker on purpose (the fallback is what it measures)
+    $expected = @($hints | Where-Object { $_ -match 'DlcVec' })
+    $hints = @($hints | Where-Object { $_ -notmatch 'DlcVec' })
+    if ($expected.Count -gt 0 -and -not $script:DlcNoted) { Write-Host "(Dlc: $($expected.Count) calls without AotHint, as intended)"; $script:DlcNoted = $true }
     foreach ($h in $hints) { Write-Warning "[NG] missing AotHint (slow fallback measured): $h" }
     if ($hints.Count -gt 0) { $script:MissingHints += $hints }
     if ($p.ExitCode -ne 0) {

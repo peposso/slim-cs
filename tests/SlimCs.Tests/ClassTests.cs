@@ -426,6 +426,8 @@ public class RecycleTests
     [InlineData("struct Q { public int[] A; public int O; public static Q operator ++(Q q) { var r = new Q(); r.A = q.A; r.O = q.O + 1; return r; } } int F() { var a = new int[] { 5, 6, 7 }; var q = new Q(); q.A = a; var keep = q; int s = 0; for (int i = 0; i < 3; i++) { s = s * 10 + q.A[q.O]; q++; } return s * 10 + keep.O; } return F();", 5670)]
     // o.A[o.O + x] of a byte[] field: one op (LdOFElemU8); its range / null checks
     [InlineData("class B { public byte[] A; public int O; public int At(int i) => A[O + i]; } int F() { var b = new B(); b.A = new byte[] { 1, 2, 3, 250 }; b.O = 1; int s = b.At(2) + b.At(0) * 1000; try { b.At(3); } catch (System.IndexOutOfRangeException) { s += 7; } b.A = null; try { b.At(0); } catch (System.NullReferenceException) { s += 70; } return s; } return F();", 2327)]
+    // a constructor that only chains (new C(null) keeps the overload C# picks), indexer / constructor block bodies inlined
+    [InlineData("struct Q { public int[] A; public int O; public Q(Q q, int o) { A = q.A; O = q.O + o + 100; } public Q(int[] a, int o) { A = a; O = o; } public Q(int[] a) : this(a, 0) { } public int this[int i] { get { return A == null ? -1 : A[O + i]; } set { A[O + i] = value; } } } int F() { var a = new int[] { 1, 2, 3 }; var q = new Q(a); q[1] = 9; var z = new Q(null); var r = new Q(q, 1); return q[1] * 1000 + (z[0] == -1 ? 100 : 0) + r.O; } return F();", 9201)]
     public void Recycle(string src, int expected) => Assert.Equal(expected, SlimScript.Run(P + src));
 }
 

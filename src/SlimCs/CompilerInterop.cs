@@ -872,6 +872,30 @@ namespace SlimCs
                 call.Args.AddRange(n.Args);
                 n.ScriptCtor = call;
                 Bind(call);
+                // C(T[] d) : this(d, 0) { }: the call goes to that constructor (its arguments in order, the others without effects)
+                for (int guard = 0; guard < 4 && call.Func?.ChainOnly is CallExpr ch && call.Func.ChainParams is string[] cps; guard++)
+                {
+                    var next = new CallExpr { Pos = call.Pos, HasThis = true, Callee = new NameExpr { Pos = call.Pos, Name = ((NameExpr)ch.Callee).Name } };
+                    next.Args.Add(call.Args[0]);
+                    var used = new bool[call.Args.Count];
+                    int last = 0; bool ok = true;
+                    for (int i = 1; i < ch.Args.Count && ok; i++)
+                    {
+                        if (ch.Args[i] is LitExpr lit) { next.Args.Add(new LitExpr { Pos = lit.Pos, Value = lit.Value, Type = lit.Type }); continue; }
+                        int k = Array.IndexOf(cps, ((NameExpr)ch.Args[i]).Name);
+                        if (k <= last || k >= call.Args.Count) { ok = false; break; }
+                        last = k; used[k] = true;
+                        // typed as the parameter it fills (new C(null): T[] d picks this(d, 0) as C# does, not this(C other, int))
+                        var cf = call.Func!;
+                        var cpt = cf.SigParams?[k] ?? cf.DelegateType.GetMethod("Invoke")!.GetParameters()[k].ParameterType;
+                        var av = call.Args[k];
+                        next.Args.Add(av.Type == cpt ? av : new CastExpr { Pos = av.Pos, To = cpt, Operand = av });
+                    }
+                    for (int i = 1; i < call.Args.Count && ok; i++) if (!used[i] && !NoEffects(call.Args[i])) ok = false;
+                    if (!ok) break;
+                    Bind(next);
+                    n.ScriptCtor = call = next;
+                }
                 n.Type = t;
                 BindInitializer(n); // `{ A = 1 }`: stores into the new object after the constructor
                 return t;

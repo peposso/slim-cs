@@ -462,6 +462,10 @@ namespace SlimCs
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor };
             fd.Info.SpanAt = SpanParams(lam);
             fd.Info.HasLambdas = Info(((object?)lam.Block ?? lam.Body)!).Captured.Count > 0;
+            if (fd.Name.EndsWith("..ctor") || fd.Name.Contains("..ctor`"))
+                if (lam.Block is BlockStmt { Body: { Count: 1 } cb } && cb[0] is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr ccn } chainCall } && ccn.Name.EndsWith("..ctor")
+                    && chainCall.Args.TrueForAll(a => a is LitExpr || a is NameExpr na && lam.Params.Exists(p => p.Name == na.Name)))
+                { fd.Info.ChainOnly = chainCall; fd.Info.ChainParams = lam.Params.ConvertAll(p => p.Name).ToArray(); }
             {
                 // struct parameters the function never changes in place: callers pass their box (no copy)
                 var inPlace = InPlaceNames((object?)lam.Block ?? lam.Body, _mutating);
