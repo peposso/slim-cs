@@ -463,6 +463,26 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(VmPerfTests.SpanNative(100000), f(100000));
                 return () => _sinkL = f(100000);
             },
+            // value structs in host generics: a 6-byte struct (a long) and a 12-byte one (Bits128) in List<T>, arrays and object
+            ["ValueList.SlimCs"] = () =>
+            {
+                const string src = @"
+struct P { public int X; public short Y; public P(int x, short y) { X = x; Y = y; } }
+struct Q { public int A, B, C; }
+var l = new System.Collections.Generic.List<P>();
+var lq = new System.Collections.Generic.List<Q>();
+for (int i = 0; i < n; i++) { l.Add(new P(i, (short)(i & 7))); var q = new Q(); q.A = i; q.C = 2; lq.Add(q); }
+var arr = l.ToArray();
+object o = arr[n / 2];
+long s = ((P)o).X;
+foreach (var p in l) s += p.X * 3 + p.Y;
+for (int i = 0; i < lq.Count; i++) s += lq[i].A + lq[i].C;
+return s + arr.Length;";
+                var f = SlimScript.Compile<int, long>("n", src);
+                long expect = 0; { int n = 1000; expect = n / 2; for (int i = 0; i < n; i++) expect += i * 3 + (i & 7) + i + 2; expect += n; }
+                Assert.AreEqual(expect, f(1000));
+                return () => _sinkL = f(1000);
+            },
             // PngBench.g.cs: BigGustave (unmodified decoder) decoding a 128x128 RGBA PNG built with all five row filters
             ["Png.Native"] = () => () => _sinkL = SlimCs.Workloads.PngBench.Native(128),
             ["Png.SlimCs"] = () =>

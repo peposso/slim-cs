@@ -443,4 +443,21 @@ public class ValueStructTests
     [InlineData("struct L { public int X; public float Y; } L p = default; p.X = 7; p.Y = 1.5f; var a = new L[] { p, p }; a[1].Y *= 2; return (long)(a[0].X + a[0].Y * 10 + a[1].Y * 100);", 322L)]
     [InlineData("struct L { public int X; public int Y; } object o = new L { X = 3, Y = 4 }; var q = (L)o; return (long)(q.X * 10 + q.Y);", 34L)]
     public void Value(string src, long expected) => Assert.Equal(expected, SlimScript.Run(Px + src));
+
+    // host generics of script classes / structs keep the script type (members declared with T)
+    [Theory]
+    [InlineData("class E { public int Hp; } var l = new System.Collections.Generic.List<E>(); l.Add(new E { Hp = 3 }); l.Add(new E { Hp = 4 }); long s = l[1].Hp; foreach (var e in l) s += e.Hp * 10; return s;", 74L)]
+    [InlineData("struct P { public int X; } var d = new System.Collections.Generic.Dictionary<int, P>(); var p = new P(); p.X = 5; d[1] = p; d.TryGetValue(1, out var q); return (long)(d[1].X * 10 + q.X);", 55L)]
+    [InlineData("struct P { public int X; } var l = new System.Collections.Generic.List<P>(); for (int i = 0; i < 4; i++) { var p = new P(); p.X = i; l.Add(p); } return (long)l.ToArray()[3].X + l[2].X * 10;", 23L)]
+    [InlineData("using System.Linq; class E { public int Hp; } var l = new System.Collections.Generic.List<E>(); for (int i = 0; i < 5; i++) l.Add(new E { Hp = i }); return (long)l.Where(e => e.Hp > 2).Sum(e => e.Hp) * 10 + l.First(e => e.Hp == 1).Hp;", 71L)]
+    [InlineData("struct P { public int X; } var l = new System.Collections.Generic.List<P>(); for (int i = 0; i < 5; i++) { var p = new P(); p.X = i; l.Add(p); } l.Sort((a, b) => b.X - a.X); return (long)l[0].X * 10 + l.FindIndex(p => p.X == 1);", 43L)]
+    public void Generic(string src, long expected) => Assert.Equal(expected, SlimScript.Run(src));
+
+    [Fact]
+    public void InHostGenerics()
+    {
+        var f = SlimScript.Compile<int, long>("n", System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppContext.BaseDirectory, "Projects", "value_list.cs.txt")));
+        long expect = 0; { int n = 1000; expect = n / 2; for (int i = 0; i < n; i++) expect += i * 3 + (i & 7) + i + 2; expect += n; }
+        Assert.Equal(expect, f(1000));
+    }
 }

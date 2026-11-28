@@ -124,7 +124,9 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
   - 配列 `T[]` の実体は、その型の配列（例: 5 バイトの `Pixel[]` は `long[]`）。スクリプト内の `.Length`・添字・コピーは要素単位で、C# と同じ。
   - バイト数が見える操作だけは C# と異なる: `sizeof(T)` / `Unsafe.SizeOf<T>()`、`Buffer.BlockCopy` や `MemoryMarshal.Cast` などのバイト単位の操作、ホストから見た配列の型。
   - `object` に入れると実体の型の box になる。同じ実体の型の別の struct（や `long` そのもの）とは、`object` を経由した `is` では区別できない。
-    `List<T>` などのホストの総称型は、実体の型で作られる（`List<Pixel>` は `List<long>`）。
+    `List<T>` などのホストの総称型は、実体の型で作られる（`List<Pixel>` は実行時には `List<long>`）。コンパイル時には型引数を覚えていて、
+    `T` で宣言されたメンバー（インデクサ、`foreach`、`out T`、`Func<T, ..>` のラムダの引数、`ToArray()` の `T[]` など）はスクリプトの型に戻る。
+    スクリプトのクラスも同じ（`List<Enemy>` の要素は `Enemy`）。
 - **それ以外の struct**（参照型のフィールドを持つ、など）: 変数ごとに ScriptObject の box を持ち、C# でコピーが起きる場所でコピーする（変更されない値のコピーは省く）。
 
 ### 次に対応

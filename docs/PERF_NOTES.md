@@ -909,3 +909,13 @@ IL2CPP Win (ABBA 3 回の中央値): Sieve −28.6%、QSort −12.6%、AStar −
   - Png の命令数は BitsN 版から −0.6%。
   - 切り上げで変わるのは、バイト数が外から見える場面だけ (Buffer.BlockCopy や Span の読み替え、ホストから見た配列の型、sizeof)。スクリプト内の配列の動作 (Length・添字・コピー) は変わらない。
   - 罠: `(L)o` (object からの値 struct の取り出し) が、スクリプトのクラスへの参照キャストとして扱われていた。値 struct はその分岐から外した。
+
+## ホストの総称型にスクリプトの型を入れる (ScriptGenericType)
+
+`List<Enemy>` / `List<Pixel>` は、実行時には変換後の型 (`List<ScriptObject>` / `List<long>`) で作る。
+コンパイル時は TypeDelegator の ScriptGenericType で型引数を覚えておき、次のものを元のスクリプトの型に戻す (Compiler.Unerase)。
+- 対象: メンバーの型、メソッドの戻り値、インデクサ、`foreach` の要素、`out` 引数、ラムダの引数と戻り値。
+- 戻すのは、宣言で型引数 (またはそれを含む型) になっているものだけ。そうしないと、`List<Pixel>.LongCount()` が返す本物の long まで Pixel になる。
+- 総称メソッド (`Enumerable.Where<TSource>`) の型引数の推論は実体の型で行い、ラムダの本体を型付けするときだけスクリプトの型を見せる。
+- IL2CPP Win: ValueList (`List<P>` = `List<long>`、`List<Q>` = `List<Bits128>`、ToArray、object 経由、foreach) が動いた (0.27 ms)。
+- 実行時の型と命令は変わらないので、命令数は全ワークロードで 0%。

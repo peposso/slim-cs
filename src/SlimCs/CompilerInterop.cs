@@ -112,6 +112,48 @@ namespace SlimCs
         readonly HashSet<string> _enumNames = new HashSet<string>();
         readonly Dictionary<string, string> _typeAliases = new Dictionary<string, string>();
 
+        /// <summary>
+        /// The type of a host member read on owner (List&lt;Enemy&gt;: a ScriptGenericType) when the member is declared with the
+        /// type's parameter T (or T[], IEnumerable&lt;T&gt;, ...): the script's type again (Enemy, not ScriptObject). A generic
+        /// method's own parameter (Enumerable.First&lt;TSource&gt;) is mapped when its value is one of owner's erased arguments.
+        /// </summary>
+        static Type Unerase(Type actual, Type? owner, MethodInfo? m, int param = -1)
+        {
+            if (!(owner is ScriptGenericType sg) || m == null) return actual;
+            Type open;
+            try
+            {
+                var om = m.IsGenericMethod ? m.GetGenericMethodDefinition() : m;
+                if (om.DeclaringType is { IsConstructedGenericType: true } dt && !m.IsGenericMethod)
+                    om = (MethodInfo)MethodBase.GetMethodFromHandle(m.MethodHandle, dt.GetGenericTypeDefinition().TypeHandle)!;
+                open = param < 0 ? om.ReturnType : om.GetParameters()[param].ParameterType;
+                if (open.IsByRef) open = open.GetElementType()!; // (out TValue: the parameter's element type)
+            }
+            catch (Exception) { return actual; }
+            var margs = m.IsGenericMethod ? m.GetGenericArguments() : Type.EmptyTypes;
+            var ownerArgs = sg.UnderlyingSystemType.GetGenericArguments();
+            Type Map(Type o, Type a)
+            {
+                if (o.IsGenericParameter)
+                {
+                    if (o.DeclaringMethod == null) return o.GenericParameterPosition < sg.Args.Length && ScriptTypes.Erase(sg.Args[o.GenericParameterPosition]) == a ? sg.Args[o.GenericParameterPosition] : a;
+                    var v = margs[o.GenericParameterPosition];
+                    for (int j = 0; j < ownerArgs.Length; j++) if (ownerArgs[j] == v && j < sg.Args.Length) return sg.Args[j];
+                    return a;
+                }
+                if (o.IsArray && a.IsArray) { var e = Map(o.GetElementType()!, a.GetElementType()!); return ReferenceEquals(e, a.GetElementType()) ? a : e.MakeArrayType(); }
+                if (o.IsGenericType && a.IsConstructedGenericType && o.ContainsGenericParameters)
+                {
+                    var oa = o.GetGenericArguments(); var aa = a.GetGenericArguments();
+                    var mapped = new Type[aa.Length];
+                    for (int i = 0; i < aa.Length; i++) mapped[i] = i < oa.Length ? Map(oa[i], aa[i]) : aa[i];
+                    return ScriptGenericType.Of(a, mapped);
+                }
+                return a;
+            }
+            return Map(open, actual);
+        }
+
         Type? ResolveType(string name)
         {
             if (_enumNames.Contains(name)) return typeof(int);
@@ -138,8 +180,9 @@ namespace SlimCs
                 var def = ResolveType(name.Substring(0, lt) + "`" + args.Count);
                 if (def == null || !def.IsGenericTypeDefinition) return null;
                 var targs = new Type[args.Count];
-                for (int i = 0; i < args.Count; i++) if ((targs[i] = ResolveType(args[i])!) == null) return null; else targs[i] = ScriptTypes.Erase(targs[i]); // List<Enemy>: of ScriptObject
-                try { return def.MakeGenericType(targs); }
+                var sargs = new Type[args.Count];
+                for (int i = 0; i < args.Count; i++) if ((sargs[i] = ResolveType(args[i])!) == null) return null; else targs[i] = ScriptTypes.Erase(sargs[i]); // List<Enemy>: of ScriptObject
+                try { return ScriptGenericType.Of(def.MakeGenericType(targs), sargs); } // (remembers Enemy: Unerase)
                 catch (ArgumentException) { return null; } // constraint violation
             }
             var kw = Parser.TypeKeyword(name);
@@ -266,7 +309,7 @@ namespace SlimCs
             {
                 if (!IsSupported(prop.PropertyType)) throw new SlimCsException($"プロパティの型 '{prop.PropertyType}' は使えません", m.Pos);
                 m.M = new Member { Kind = MemberKind.Property, Property = prop, IsStatic = isStatic };
-                return m.Type = prop.PropertyType;
+                return m.Type = Unerase(prop.PropertyType, isStatic ? null : tt, prop.GetGetMethod(true));
             }
             if (AllMethods(owner, flags).Any(x => x.Name == m.Name))
             {
@@ -679,16 +722,25 @@ namespace SlimCs
             if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? AllMethods(g.DeclaringType!, flags).Where(x => x.Name == callee.Name) : g.Extensions), c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
                 throw new SlimCsException($"戻り値の型 '{method.ReturnType}' は使えません", c.Pos);
-            FinalizeRefArgs(method, c.Args);
+            FinalizeRefArgs(method, c.Args, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type);
             c.Method = method;
             c.Receiver = g.IsStatic || viaExtension ? null : callee.Target;
-            return c.Type = method.ReturnType;
+            return c.Type = Unerase(method.ReturnType, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type, method);
         }
 
         /// <summary>
         /// Type arguments of a generic method from its (non-lambda) arguments: T, T[], and constructed types
         /// (List&lt;T&gt;, IEnumerable&lt;T&gt; matched against the argument's type, base types and interfaces).
         /// </summary>
+        /// <summary>v when it is the erased form of a script type argument of an argument's type (List&lt;Enemy&gt;: ScriptObject -> Enemy).</summary>
+        Type ScriptArgFor(Type v, List<Expr> args)
+        {
+            foreach (var a in args)
+                if (!(a is LambdaExpr) && a.Type is ScriptGenericType sg)
+                    foreach (var x in sg.Args) if (!ReferenceEquals(x, v) && ScriptTypes.Erase(x) == v) return x;
+            return v;
+        }
+
         Type[]? InferTypeArgs(MethodInfo m, List<Expr> args)
         {
             var ps = m.GetParameters();
@@ -732,8 +784,11 @@ namespace SlimCs
                     if (!ok) continue;
                     var retT = Subst(inv.ReturnType, dmap)!;
                     if (!retT.ContainsGenericParameters || Subst(retT, map) is Type done && !done.ContainsGenericParameters) continue;
+                    // the body sees the script's types (List<Enemy>: x is an Enemy, not a ScriptObject)
+                    for (int k = 0; k < known.Length; k++) known[k] = ScriptArgFor(known[k], args);
                     var bt = BindLambdaBodyCopy(lam, known);
                     if (bt == null || bt == TVoid) continue;
+                    bt = ScriptTypes.Erase(bt);
                     if (!Unify(retT, bt, map)) return null;
                     progress = true;
                 }
@@ -847,15 +902,16 @@ namespace SlimCs
         }
 
         /// <summary>Declares `out var` locals and checks that ref/out/in operands are variables.</summary>
-        void FinalizeRefArgs(MethodBase m, List<Expr> args)
+        void FinalizeRefArgs(MethodBase m, List<Expr> args, Type? owner = null)
         {
             var ps = m.GetParameters();
             for (int i = 0; i < args.Count; i++)
             {
-                if (args[i] is LambdaExpr lam) { lam.DelegateType = ps[i].ParameterType; continue; }
+                if (args[i] is LambdaExpr lam) { lam.DelegateType = m is MethodInfo lmi ? Unerase(ps[i].ParameterType, owner, lmi, i) : ps[i].ParameterType; continue; }
                 if (!(args[i] is RefArgExpr ra) || ra.Finalized) continue;
                 ra.Finalized = true;
                 var et = ps[i].ParameterType.GetElementType()!;
+                if (m is MethodInfo mi) et = Unerase(et, owner, mi, i); // Dictionary<int, P>.TryGetValue(k, out var v): v is a P
                 if (ra.Operand == null)
                 {
                     // locals live below the temps: a declaration after temps were taken would overlap them

@@ -103,11 +103,20 @@ namespace SlimCs
             var inv = dt.GetMethod("Invoke")!;
             var ps = inv.GetParameters();
             var ret = inv.ReturnType;
+            // Func<ScriptObject, bool> standing for Func<Enemy, bool>: the parameters / result as the script's types
+            Type[]? sig = null; Type? sigRet = null;
+            if (dt is ScriptGenericType)
+            {
+                sig = new Type[ps.Length];
+                for (int i = 0; i < ps.Length; i++) sig[i] = Unerase(ps[i].ParameterType, dt, inv, i);
+                sigRet = Unerase(ret, dt, inv);
+                dt = ScriptTypes.Erase(dt);
+            }
             for (int i = 0; i < ps.Length; i++)
-                if (lam.Params[i].TypeName != null && ResolveTypeOrThrow(lam.Params[i].TypeName!, lam.Params[i].Pos) != ps[i].ParameterType)
+                if (lam.Params[i].TypeName != null && ResolveTypeOrThrow(lam.Params[i].TypeName!, lam.Params[i].Pos) is var wt && wt != ps[i].ParameterType && !(sig != null && ReferenceEquals(wt, sig[i])))
                     throw new SlimCsException($"ラムダの引数 '{lam.Params[i].Name}' は {Name(ps[i].ParameterType)} でなければなりません", lam.Params[i].Pos);
             if (dst < 0) dst = Temp(dt);
-            var info = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
+            var info = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, SigParams = sig, SigRet = sigRet };
             int cacheSlot = CompileLambda(lam, info);
             Emit(Op.MkLambda, dst, PoolIndex(info), cacheSlot);
         }

@@ -319,7 +319,7 @@ namespace SlimCs
     internal static class ScriptTypes
     {
         /// <summary>The runtime type of t (script classes and their arrays → ScriptObject / ScriptObject[]).</summary>
-        public static Type Erase(Type t) => t is ScriptClassType sc ? sc.Class.Value ?? typeof(ScriptObject) : t is ScriptArrayType sa ? sa.UnderlyingSystemType : t;
+        public static Type Erase(Type t) => t is ScriptClassType sc ? sc.Class.Value ?? typeof(ScriptObject) : t is ScriptArrayType sa ? sa.UnderlyingSystemType : t is ScriptGenericType sg ? sg.UnderlyingSystemType : t;
     }
 
     /// <summary>A field of a value-held script struct, for the struct field paths (MemberKind.StructField): its type and name.</summary>
@@ -338,5 +338,41 @@ namespace SlimCs
         public override object[] GetCustomAttributes(bool inherit) => Array.Empty<object>();
         public override object[] GetCustomAttributes(Type attributeType, bool inherit) => Array.Empty<object>();
         public override bool IsDefined(Type attributeType, bool inherit) => false;
+    }
+
+    /// <summary>
+    /// A host generic type with script types among its arguments (List&lt;Enemy&gt;, List&lt;Pixel&gt;): at run time the type of the
+    /// erased arguments (List&lt;ScriptObject&gt;, List&lt;long&gt;); the compiler maps a member declared with T back to the script type.
+    /// </summary>
+    internal sealed class ScriptGenericType : TypeDelegator
+    {
+        public readonly Type[] Args; // the script's arguments (host types as they are)
+        static readonly Dictionary<string, ScriptGenericType> Cache = new Dictionary<string, ScriptGenericType>();
+        ScriptGenericType(Type real, Type[] args) : base(real) { Args = args; }
+
+        /// <summary>One instance per (runtime type, arguments) (types compare by reference).</summary>
+        public static Type Of(Type real, Type[] args)
+        {
+            bool any = false;
+            foreach (var a in args) if (a is ScriptClassType || a is ScriptArrayType || a is ScriptGenericType) any = true;
+            if (!any) return real;
+            var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => a is ScriptClassType sc ? "S" + RuntimeHelpers.GetHashCode(sc) : a is ScriptGenericType || a is ScriptArrayType ? "G" + RuntimeHelpers.GetHashCode(a) : a.FullName));
+            lock (Cache)
+            {
+                if (!Cache.TryGetValue(key, out var t)) Cache[key] = t = new ScriptGenericType(real, args);
+                return t;
+            }
+        }
+        public override string Name => typeImpl.Name.Split('`')[0] + "<" + string.Join(", ", Array.ConvertAll(Args, a => a.Name)) + ">";
+        public override string? FullName => Name;
+        public override bool Equals(object? o) => ReferenceEquals(this, o);
+        public override bool Equals(Type? o) => ReferenceEquals(this, o);
+        public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
+        public override bool IsAssignableFrom(Type? c) => ReferenceEquals(c, this) || c != null && typeImpl.IsAssignableFrom(ScriptTypes.Erase(c));
+        public override Type[] GetGenericArguments() => typeImpl.GetGenericArguments();
+        public override bool IsGenericType => typeImpl.IsGenericType;
+        public override bool IsConstructedGenericType => typeImpl.IsConstructedGenericType;
+        public override Type GetGenericTypeDefinition() => typeImpl.GetGenericTypeDefinition();
+        public override string ToString() => Name;
     }
 }

@@ -43,7 +43,7 @@ namespace SlimCs
                 ?? throw new SlimCsException($"'{tt.Name}' に、この引数に合う添字がありません", ix.Pos);
             if (!IsSupported(getter.ReturnType)) throw new SlimCsException($"添字の型 '{getter.ReturnType}' は使えません", ix.Pos);
             ix.Indexer = props.First(p => p.GetGetMethod(true) == getter);
-            return ix.Type = getter.ReturnType;
+            return ix.Type = Unerase(getter.ReturnType, tt, getter);
         }
 
         Type BindNewArray(NewArrayExpr na)
@@ -407,7 +407,7 @@ namespace SlimCs
         /// </summary>
         void ForeachEnumerator(ForeachStmt fe, Local coll, int mark)
         {
-            var ct = coll.Type;
+            var ct = ScriptTypes.Erase(coll.Type); // (List<Enemy>: its runtime List<ScriptObject>; the element type is mapped back in ForeachFast)
             if (!ct.IsValueType && FastEnumerable(ct) is Type elemT) { ForeachFast(fe, coll, mark, elemT); return; }
             var getEnum = ct.GetMethod("GetEnumerator", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
             Type? et = getEnum?.ReturnType;
@@ -480,7 +480,9 @@ namespace SlimCs
         void ForeachFast(ForeachStmt fe, Local coll, int mark, Type t)
         {
             // the collection's public GetEnumerator() when it returns a struct IEnumerator<T> (as C# does), else the interface
-            var ct = coll.Type;
+            var ct = ScriptTypes.Erase(coll.Type);
+            // List<Enemy>: the variable is an Enemy (the same value as the erased element)
+            var st = coll.Type is ScriptGenericType sgt && sgt.Args.Length == 1 && ScriptTypes.Erase(sgt.Args[0]) == t ? sgt.Args[0] : t;
             var ge = ct.GetMethod("GetEnumerator", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
             object adapter;
             if (ge != null && ge.ReturnType.IsValueType && typeof(IEnumerator<>).MakeGenericType(t).IsAssignableFrom(ge.ReturnType)
@@ -503,9 +505,10 @@ namespace SlimCs
             e.EnumAdapter = reader;
             Emit(Op.EnumBegin, e.Slot, coll.Slot, reader);
             EndStatement();
-            Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : t);
-            bool castRef = IsRef(t) && IsRef(vt) && !vt.IsAssignableFrom(t);
-            if (!castRef && !ExplicitlyConvertible(t, vt)) throw new SlimCsException($"{Name(t)} を {Name(vt)} の変数に入れられません (暗黙の変換がありません)", fe.Pos);
+            Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : st);
+            bool same = ReferenceEquals(vt, st) || vt == t;
+            bool castRef = !same && IsRef(t) && IsRef(vt) && !vt.IsAssignableFrom(t);
+            if (!same && !castRef && !ExplicitlyConvertible(t, vt)) throw new SlimCsException($"{Name(t)} を {Name(vt)} の変数に入れられません (暗黙の変換がありません)", fe.Pos);
 
             var top = new Label();
             var cont = new Label();
@@ -515,7 +518,7 @@ namespace SlimCs
             Step(fe.Pos);
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
-            if (vt == t) Emit(Op.EnumCur, v.Slot, e.Slot, reader);
+            if (same) Emit(Op.EnumCur, v.Slot, e.Slot, reader);
             else
             {
                 int tmp = Temp(t);
