@@ -563,7 +563,7 @@ namespace SlimCs
                 if (x is AssignExpr { Target: NameExpr an }) written.Add(an.Name);
                 if (x is UnaryExpr { Op: "++" or "--", Operand: NameExpr un }) written.Add(un.Name);
             });
-            written.UnionWith(InPlaceNames(body, _mutating)); // p.X = v on a value struct parameter changes the parameter's own copy
+            var inPlace = InPlaceNames(body, _mutating); // p.X = v on a value struct parameter changes the parameter's own copy
             bool clash = false;
             Walk(body, x =>
             {
@@ -579,7 +579,7 @@ namespace SlimCs
             for (int i = 0; i < ps.Length; i++)
             {
                 var pt = info.SigParams?[i] ?? ps[i].ParameterType;
-                if (!written.Contains(lam.Params[i].Name)) { Alias(lam.Params[i].Name, pt, srcs[i]); continue; }
+                if (!written.Contains(lam.Params[i].Name) && !(inPlace.Contains(lam.Params[i].Name) && pt is ScriptClassType { Class: { Value: { } } })) { Alias(lam.Params[i].Name, pt, srcs[i]); continue; }
                 var l = Declare(lam.Params[i].Name, pt, call.Pos);
                 EmitMove(l.Slot, srcs[i], pt);
             }
