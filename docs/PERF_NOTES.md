@@ -622,7 +622,7 @@ nested objects / arrays, numbers). Findings:
 
 ## Dispatch experiment: switch vs call threading (ThreadingProbe.cs)
 
-A 9-op register VM, one 7-instruction loop body, n = 1M (7M instructions), the same code for every dispatcher:
+(The probe code was removed after the experiment; see commit 6ab934c.) A 9-op register VM, one 7-instruction loop body, n = 1M (7M instructions), the same code for every dispatcher:
 Switch (one switch loop), FnPtr (handler per instruction through C# `delegate*`, loop `ip = fn[ip](ip, r)`),
 NativePtr (IL2CPP: the handlers' native methodPointer through `delegate* unmanaged`), Tail (each handler calls the next
 handler itself, back to the loop every 256 steps).

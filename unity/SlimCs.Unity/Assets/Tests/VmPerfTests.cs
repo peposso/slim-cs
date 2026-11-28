@@ -435,12 +435,6 @@ namespace SlimCs.PerfTests
                 return () => _sinkL = f(40);
             },
             // Algorithms.cs: everyday algorithms (quicksort, CRC-32, FNV-1a, sieve, Dictionary counting)
-            // ThreadingProbe.cs: dispatch experiment, switch vs call threading (managed / IL2CPP native function pointers)
-            ["Thread.Native"] = () => () => _sinkL = SlimCs.Workloads.ThreadingProbe.Native(1000000),
-            ["Thread.Switch"] = () => { Assert.AreEqual(SlimCs.Workloads.ThreadingProbe.Native(1000000), SlimCs.Workloads.ThreadingProbe.Switch(1000000)); return () => _sinkL = SlimCs.Workloads.ThreadingProbe.Switch(1000000); },
-            ["Thread.FnPtr"] = () => { Assert.AreEqual(SlimCs.Workloads.ThreadingProbe.Native(1000000), SlimCs.Workloads.ThreadingProbe.FnPtr(1000000)); return () => _sinkL = SlimCs.Workloads.ThreadingProbe.FnPtr(1000000); },
-            ["Thread.Tail"] = () => { Assert.AreEqual(SlimCs.Workloads.ThreadingProbe.Native(1000000), SlimCs.Workloads.ThreadingProbe.Tail(1000000)); return () => _sinkL = SlimCs.Workloads.ThreadingProbe.Tail(1000000); },
-            ["Thread.NativePtr"] = () => { Assert.AreEqual(SlimCs.Workloads.ThreadingProbe.Native(1000000), SlimCs.Workloads.ThreadingProbe.NativePtr(1000000)); return () => _sinkL = SlimCs.Workloads.ThreadingProbe.NativePtr(1000000); },
             // MiniJsonBench.g.cs: the unmodified MiniJSON source parsing + serializing 2000 records
             ["MiniJson.Native"] = () => () => _sinkL = SlimCs.Workloads.MiniJsonBench.Native(2000),
             ["MiniJson.SlimCs"] = () =>
