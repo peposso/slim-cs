@@ -18,6 +18,7 @@ namespace SlimCs
         public Type[]? SigParams; public Type? SigRet;
         public bool[]? SpanAt;
         public bool[]? CopyParam;
+        public bool HasLambdas; // a nested lambda / function uses its names (an argument's box could outlive the call)
         public System.Collections.Generic.List<(ScriptField Field, int Param, object? Lit)>? InlineCtor; // a constructor that is only field stores (Compiler.IntoNew expands it) // per parameter: changed in place by the function (a struct argument is then copied)
         public Type?[]? RefAt; // per parameter: the element type of an out / ref parameter's cell (its declared type, not erased) // per parameter: the first of a span's three (Compiler.ExpandSpanArgs)
         public Expr?[]? Defaults; // per parameter: the default value (null: required)

@@ -90,6 +90,7 @@ namespace SlimCs
                 for (int i = fixes; i < _fixInfos.Count; i++) _fixInfos[i].Fixups = null;
                 _fixInfos.RemoveRange(fixes, _fixInfos.Count - fixes);
                 foreach (var info in _fixInfos) info.Fixups!.RemoveAll(f => f.Pos >= code);
+                _sitePatches.RemoveAll(f => f.Pos >= code);
                 _hidden = hidden;
                 (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps) = saved;
             }
@@ -291,7 +292,9 @@ namespace SlimCs
                 ip += len;
             }
             _code.Add(Op.Ret); // in place of RetF: leaves the VM loop the host started
-            // code words filled in later (Fix) inside the body: the copy's too
+            // code words filled in later (Fix, call sites' spare boxes) inside the body: the copy's too
+            for (int i = 0, cnt = _sitePatches.Count; i < cnt; i++)
+                if (_sitePatches[i].Pos >= entry && _sitePatches[i].Pos < end) _sitePatches.Add((_sitePatches[i].Pos + delta, _sitePatches[i].Site));
             foreach (var fi in _fixInfos)
             {
                 var fl = fi.Fixups!;
@@ -458,6 +461,7 @@ namespace SlimCs
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor };
             fd.Info.SpanAt = SpanParams(lam);
+            fd.Info.HasLambdas = Info(((object?)lam.Block ?? lam.Body)!).Captured.Count > 0;
             {
                 // struct parameters the function never changes in place: callers pass their box (no copy)
                 var inPlace = InPlaceNames((object?)lam.Block ?? lam.Body, _mutating);
@@ -512,6 +516,9 @@ namespace SlimCs
         {
             // a function's return box slot (what 4): a refs slot after every region, so CallF's save / restore of a region never touches it
             var rb = new Dictionary<LambdaInfo, int>();
+            var sites = new int[_sites];
+            for (int i = 0; i < sites.Length; i++) sites[i] = _maxRef++; // call sites' spare boxes (EmitFuncCall): outside every region too
+            foreach (var (pos, site) in _sitePatches) _code[pos] = sites[site];
             foreach (var info in _fixInfos)
                 foreach (var (pos, what, index) in info.Fixups!)
                 {
@@ -608,7 +615,44 @@ namespace SlimCs
             return true;
         }
 
+        readonly List<(int Pos, int Site)> _sitePatches = new List<(int, int)>(); // code words that get a call site's spare box slot (ApplyFixups)
+        int _sites;
+
+        /// <summary>
+        /// F(new T(..), ..) with T a boxed script struct and F a script function without lambdas: the argument is made in a
+        /// box kept for this call site (RenewS takes it, the slot is empty while the call runs: a recursive run of this site
+        /// makes its own), and the box goes back after the call (F keeps no reference: it copies what it stores or returns).
+        /// </summary>
         void EmitFuncCall(CallExpr call, int dst)
+        {
+            var info0 = call.Func!;
+            List<(int Site, int Tmp)>? back = null;
+            if (!info0.HasLambdas && info0.SpanAt == null && info0.RefAt == null)
+                for (int i = 0; i < call.Args.Count; i++)
+                {
+                    var a = call.Args[i];
+                    if (a is NewExpr { ScriptCtor: { } } && IsScriptStruct(a.Type))
+                    {
+                        bool earlierPure = true;
+                        for (int j = 0; j < i; j++) if (!NoEffects(call.Args[j]) && !(call.Args[j] is HoleExpr)) earlierPure = false;
+                        if (!earlierPure) break; // (made first: the arguments before it must not care)
+                        int site = _sites++, tmp = Temp(a.Type!);
+                        int saved = _recycle; _recycle = -10 - site;
+                        try { IntoAs(a, tmp, a.Type!); } finally { _recycle = saved; }
+                        (back ??= new List<(int, int)>()).Add((site, tmp));
+                        call.Args[i] = new HoleExpr { Pos = a.Pos, Type = a.Type, Slot = tmp };
+                    }
+                }
+            EmitFuncCallCore(call, dst);
+            if (back != null)
+                foreach (var (site, tmp) in back)
+                {
+                    _code.Add(Op.MovRef); _sitePatches.Add((_code.Count, site)); _code.Add(0); _code.Add(tmp);
+                    _lastInc = _lastMov = -1;
+                }
+        }
+
+        void EmitFuncCallCore(CallExpr call, int dst)
         {
             var info = call.Func!;
             var inv = (System.Reflection.MethodInfo)call.Method!;
@@ -634,7 +678,7 @@ namespace SlimCs
             var slow = new Label();
             var end = new Label();
             _lastInc = _lastMov = -1;
-            if (_recycle != -1 && hasRet && IsScriptStruct(ret))
+            if ((_recycle >= 0 || _recycle == -2) && hasRet && IsScriptStruct(ret))
             {
                 // the callee's `return new T(..)` may make its value in this box (its return box slot; RenewS there clears it)
                 _code.Add(Op.MovRef); Fix(info, 4);

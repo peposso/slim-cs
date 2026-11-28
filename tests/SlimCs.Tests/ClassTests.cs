@@ -421,6 +421,9 @@ public class RecycleTests
     [InlineData("P G(P p, int d) { if (d == 0) return p - 1; var r = G(p + 2, d - 1); return new P(r.A, r.O + 1); } int F() { var a = new int[20]; for (int i = 0; i < 20; i++) a[i] = i; var x = new P(a, 0); var y = x; x = G(x, 3); y = y + 1; return x.Get() * 100 + y.Get(); } return F();", 801)]
     // top level, and a variable a lambda reads (not recycled)
     [InlineData("var a = new int[] { 1, 2, 3, 4 }; var p = new P(a, 0); var q = p; for (int i = 0; i < 3; i++) p = p + 1; System.Func<int> f = () => q.Get(); q = q + 1; return p.Get() * 100 + q.Get() * 10 + f();", 422)]
+    // an argument new T(..) in a call site's box; a recursive run of the site makes its own; x++ through operator ++
+    [InlineData("int Depth(P p, int d) => d == 0 ? p.Get() : Depth(new P(p.A, p.O + 1), d - 1) * 10 + p.Get(); int F() { var a = new int[] { 1, 2, 3, 4, 5 }; int s = 0; for (int k = 0; k < 2; k++) s += Depth(new P(a, k), 2); return s; } return F();", 753)]
+    [InlineData("struct Q { public int[] A; public int O; public static Q operator ++(Q q) { var r = new Q(); r.A = q.A; r.O = q.O + 1; return r; } } int F() { var a = new int[] { 5, 6, 7 }; var q = new Q(); q.A = a; var keep = q; int s = 0; for (int i = 0; i < 3; i++) { s = s * 10 + q.A[q.O]; q++; } return s * 10 + keep.O; } return F();", 5670)]
     public void Recycle(string src, int expected) => Assert.Equal(expected, SlimScript.Run(P + src));
 }
 

@@ -106,6 +106,8 @@ namespace SlimCs
                     case RefArgExpr { DeclName: string d }: i.Sure.Add(d); i.ByRef.Add(d); break;
                     // x = new T(..) / F(..) / a + b, x op= v, T x = new ..: x's box is overwritten in place (a recycled box), so it is x's own
                     case AssignExpr { Target: NameExpr rn } ra when ra.Op != "=" || MakesBox(ra.Value): i.Sure.Add(rn.Name); i.Recyclable.Add(rn.Name); break;
+                    // x++ / --x: x = op_Increment(x) for a script struct (Bind makes the assignment later)
+                    case UnaryExpr { Op: "++" or "--", Operand: NameExpr un }: i.Sure.Add(un.Name); i.Recyclable.Add(un.Name); break;
                     case DeclStmt ds: foreach (var v in ds.Vars) if (MakesBox(v.Init)) { i.Sure.Add(v.Name); i.Recyclable.Add(v.Name); } break;
                     case LambdaExpr: case FuncDeclStmt: Names(x, i.Captured); break;
                     default:
@@ -272,6 +274,7 @@ namespace SlimCs
         {
             if (_recycle == -2 && cls.IsStruct) { _code.Add(Op.RenewS); _code.Add(dst); Fix(_curFn!, 4); _code.Add(PoolIndex(cls)); _lastInc = _lastMov = -1; _recycle = -1; }
             else if (_recycle >= 0 && cls.IsStruct) { Emit(Op.RenewS, dst, _recycle, PoolIndex(cls)); _recycle = -1; }
+            else if (_recycle <= -10 && cls.IsStruct) { _code.Add(Op.RenewS); _code.Add(dst); _sitePatches.Add((_code.Count, -10 - _recycle)); _code.Add(0); _code.Add(PoolIndex(cls)); _lastInc = _lastMov = -1; _recycle = -1; }
             else Emit(Op.NewObj, dst, PoolIndex(cls));
         }
     }
