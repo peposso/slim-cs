@@ -580,13 +580,23 @@ namespace SlimCs
                 c.Args.Insert(0, hf.Target);
                 c.Callee = new MemberExpr { Pos = hf.Pos, Target = new NameExpr { Pos = hf.Pos, Name = "SlimCs.ScriptRanges" }, Name = "HasFlag" };
             }
+            // base.M(args): this, the nearest declaration above this class (no virtual dispatch)
+            if (c.Callee is MemberExpr { Target: NameExpr { Name: "base" } bn } bm)
+            {
+                var self = new NameExpr { Pos = bn.Pos, Name = "this" };
+                if (!(Bind(self) is ScriptClassType bt) || bt.Class.Base?.MethodOwner(bm.Name) is not ScriptType bo)
+                    throw new SlimCsException($"base.{bm.Name} が見つかりません", bm.Pos);
+                c.Args.Insert(0, self);
+                c.HasThis = true;
+                c.Callee = new NameExpr { Pos = bm.Pos, Name = bo.Name + "." + bm.Name };
+            }
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodOwner(sm.Name) is ScriptType owner)
             {
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
                 c.Callee = new NameExpr { Pos = sm.Pos, Name = owner.Name + "." + sm.Name };
-                if (!(sm.Target is NameExpr { Name: "base" })) VirtualCall(c, smt.Class, owner, sm.Name);
+                VirtualCall(c, smt.Class, owner, sm.Name);
             }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
                 && !IsMarker(Bind(pm.Target)) && FindExtensions(pm.Name) is { Count: > 0 } pext)

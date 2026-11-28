@@ -840,3 +840,9 @@ A call `x.M(...)`, where M is virtual in x's static class or a base, branches on
 - A virtual method that nothing overrides compiles as a plain call.
 - An abstract method's body throws NotSupportedException.
 - On IL2CPP Win every row still runs; the timings moved within the build placement noise.
+
+## 命令数ベースライン (prof --save / --cmp)
+
+IL2CPP はビルドごとのコード配置で ±15-20% 揺れるため、改善の判定は動的命令数で行う。
+`dotnet run -c Release -p:DefineConstants=SLIMCS_PROF -- prof --cmp` で `bench/ops_baseline.txt` との差分 (%) を表示、
+改善を確定したら `prof --save` で基準を更新してコミットする。命令数は決定的 (同じコードなら毎回同じ値)。

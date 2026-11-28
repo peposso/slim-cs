@@ -10,7 +10,7 @@ using SlimCs;
 if (args.Length > 0 && args[0] == "quick") { if (args.Length > 1) Quick.Only = args[1]; Quick.Run(); return; }
 if (args.Length > 1 && args[0] == "dump") { Dump.Run(System.IO.File.ReadAllText(args[1])); return; }
 #if SLIMCS_PROF
-if (args.Length > 0 && args[0] == "prof") { ProfRun.Run(); return; }
+if (args.Length > 0 && args[0] == "prof") { ProfRun.Run(args); return; }
 #endif
 BenchmarkSwitcher.FromAssembly(typeof(LoopBench).Assembly).Run(args);
 
@@ -239,11 +239,18 @@ public class FloatBench
 }
 
 #if SLIMCS_PROF
-/// <summary>`dotnet run -c Release -p:DefineConstants=SLIMCS_PROF -- prof`: dynamic opcode mix per workload.</summary>
+/// <summary>
+/// `dotnet run -c Release -p:DefineConstants=SLIMCS_PROF -- prof [--save|--cmp] [file]`: dynamic opcode mix per workload.
+/// --save writes each workload's op total to the baseline file (default bench/ops_baseline.txt); --cmp prints the change
+/// against it (op counts do not move with IL2CPP code placement noise, unlike times).
+/// </summary>
 static class ProfRun
 {
-    public static void Run()
+    public static void Run(string[] args)
     {
+        string mode = args.Length > 1 ? args[1] : "";
+        string file = args.Length > 2 ? args[2] : Path.Combine(FindRoot(), "bench", "ops_baseline.txt");
+        var totals = new List<(string Name, long Ops)>();
         var names = new string[1024];
         foreach (var f in typeof(SlimScript).Assembly.GetType("SlimCs.Op")!.GetFields())
             if (f.IsLiteral && f.FieldType == typeof(int) && (int)f.GetValue(null)! is >= 0 and < 1024) names[(int)f.GetValue(null)!] = f.Name;
@@ -255,6 +262,7 @@ static class ProfRun
             run(); Prof.Reset(); run();
             long tot = 0; foreach (var c in Prof.Ops) tot += c;
             Console.WriteLine($"== {name}: {tot:N0} ops");
+            totals.Add((name, tot));
             var idx = Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(i => Prof.Ops[i]).Take(14);
             foreach (var i in idx) Console.WriteLine($"  {names[i],-14} {Prof.Ops[i] * 100.0 / tot,5:F1}%");
             // time per op (Hit overhead subtracted): where the time goes, and the slow ops
@@ -281,6 +289,27 @@ static class ProfRun
         {
             var f = SlimScript.Compile<int, long>("n", src); One(name, () => f(n));
         }
+        if (mode == "--save")
+        {
+            File.WriteAllLines(file, totals.Select(t => $"{t.Name} {t.Ops}"));
+            Console.WriteLine($"saved {file}");
+        }
+        else if (mode == "--cmp")
+        {
+            var bas = File.ReadAllLines(file).Select(l => l.Split(' ')).ToDictionary(a => a[0], a => long.Parse(a[1]));
+            Console.WriteLine($"== ops vs {file}");
+            foreach (var (name, ops) in totals)
+                Console.WriteLine(bas.TryGetValue(name, out var b)
+                    ? $"  {name,-14} {b,15:N0} -> {ops,15:N0}  {(ops - b) * 100.0 / b,+7:+0.0;-0.0;0.0}%"
+                    : $"  {name,-14} {"(new)",15} -> {ops,15:N0}");
+        }
+    }
+
+    static string FindRoot()
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "AGENTS.md"))) return d.FullName;
+        return Directory.GetCurrentDirectory();
     }
 }
 #endif

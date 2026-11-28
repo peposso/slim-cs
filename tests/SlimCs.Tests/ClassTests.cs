@@ -379,5 +379,8 @@ public class VirtualTests
     [InlineData("abstract class S { public abstract int Area(); public int Twice() => Area() * 2; } class Q : S { int s = 3; public override int Area() => s * s; } class R : S { public override int Area() => 5; } int t = 0; foreach (var v in new S[] { new Q(), new R() }) t = t * 100 + v.Twice(); t", 1810)]
     [InlineData("class A { public virtual int F() => 1; } class B : A { public override int F() => 2; } class C : B { } A x = new C(); x.F()", 2)]
     [InlineData("class A { public virtual void Add(List<int> l) { l.Add(1); } } class B : A { public override void Add(List<int> l) { l.Add(2); } } var l = new List<int>(); A a = new B(); a.Add(l); new A().Add(l); l[0] * 10 + l[1]", 21)]
+    [InlineData("class A { public virtual int F() => 1; } class B : A { public override int F() => base.F() + 10; } class C : B { public override int F() => base.F() * 2; } A x = new C(); x.F()", 22)]
+    [InlineData("class A { int v = 4; public virtual int F(int k) { return v * k; } } class B : A { public override int F(int k) { int r = base.F(k); return r + 1; } } A x = new B(); x.F(3)", 13)]
+    [InlineData("class A { public int G() => 7; } class B : A { public int H() => base.G() + 1; } new B().H()", 8)]
     public void Virtual(string src, int expected) => Assert.Equal(expected, SlimScript.Run("using System.Collections.Generic;\n" + src));
 }
