@@ -4,22 +4,6 @@ using System.Runtime.InteropServices;
 
 namespace SlimCs
 {
-    /// <summary>1 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 1)] public struct Bits8 { internal byte B0; }
-    /// <summary>2 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 2)] public struct Bits16 { internal byte B0; }
-    /// <summary>3 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 3)] public struct Bits24 { internal byte B0; }
-    /// <summary>4 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 4)] public struct Bits32 { internal byte B0; }
-    /// <summary>5 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 5)] public struct Bits40 { internal byte B0; }
-    /// <summary>6 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 6)] public struct Bits48 { internal byte B0; }
-    /// <summary>7 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 7)] public struct Bits56 { internal byte B0; }
-    /// <summary>8 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
-    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 8)] public struct Bits64 { internal byte B0; }
     /// <summary>16 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
     [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 16)] public struct Bits128 { internal byte B0; }
     /// <summary>24 bytes of a script struct (Compiler: ScriptClassType over a BitsN).</summary>
@@ -36,14 +20,10 @@ namespace SlimCs
         /// <summary>The type for a struct of n bytes (null: more than 64).</summary>
         public static System.Type? For(int n) => n switch
         {
-            <= 1 => typeof(Bits8),
-            <= 2 => typeof(Bits16),
-            <= 3 => typeof(Bits24),
-            <= 4 => typeof(Bits32),
-            <= 5 => typeof(Bits40),
-            <= 6 => typeof(Bits48),
-            <= 7 => typeof(Bits56),
-            <= 8 => typeof(Bits64),
+            <= 1 => typeof(byte),
+            <= 2 => typeof(ushort),
+            <= 4 => typeof(int),
+            <= 8 => typeof(long),
             <= 16 => typeof(Bits128),
             <= 24 => typeof(Bits192),
             <= 32 => typeof(Bits256),

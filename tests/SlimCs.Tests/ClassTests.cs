@@ -436,5 +436,11 @@ public class ValueStructTests
     [InlineData("Px d = default; var a = new Px[2]; a[1].R = 7; return (long)(d.R + a[0].R * 10 + a[1].R * 100 + (a[0].Gray ? 1 : 0));", 700L)]
     [InlineData("var p = new Px(3, 4); return p.ToString() == \"(3,4)\" ? 1L : 0L;", 1L)]
     [InlineData("readonly struct V { public readonly int X, Y; public V(int x, int y) { X = x; Y = y; } public static V operator +(V a, V b) => new V(a.X + b.X, a.Y + b.Y); } var s = new V(0, 0); for (int i = 1; i <= 4; i++) s = s + new V(i, i * 10); return s.X * 1000L + s.Y;", 10100L)]
+    // 1 / 2 / 4 / 8 bytes: byte / ushort / int / long (arrays of them; a byte-sized value in an int slot reads its low byte only)
+    [InlineData("struct B { public byte V; } var a = new B[3]; a[1].V = 200; var b = a[1]; b.V += 100; return (long)(a[1].V * 1000 + b.V);", 200044L)]
+    [InlineData("struct H { public byte L, Hi; } var h = new H(); h.Hi = 2; h.L = 1; var a = new H[2]; a[0] = h; return (long)(a[0].Hi * 10 + a[0].L + a[1].L);", 21L)]
+    [InlineData("struct I { public short A; public bool F; } var a = new I[2]; a[1].A = -5; a[1].F = true; I c = a[1]; return (long)(c.A * 10 + (c.F ? 1 : 0) + (a[0].F ? 100 : 0));", -49L)]
+    [InlineData("struct L { public int X; public float Y; } L p = default; p.X = 7; p.Y = 1.5f; var a = new L[] { p, p }; a[1].Y *= 2; return (long)(a[0].X + a[0].Y * 10 + a[1].Y * 100);", 322L)]
+    [InlineData("struct L { public int X; public int Y; } object o = new L { X = 3, Y = 4 }; var q = (L)o; return (long)(q.X * 10 + q.Y);", 34L)]
     public void Value(string src, long expected) => Assert.Equal(expected, SlimScript.Run(Px + src));
 }

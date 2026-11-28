@@ -904,3 +904,8 @@ IL2CPP Win (ABBA 3 回の中央値): Sieve −28.6%、QSort −12.6%、AStar −
   値で持つ struct では引数がスロットの別名になるため。その場で変更される名前も「書かれる引数」に含めて、引数のコピーを作るようにした。
 - 結果: Png (BigGustave の Pixel) の割り当て 2,527 KB → 351 KB (NewObj 16,392 → 6)、LdOF4 19.7 万回が LdU8 に置き換わった。命令数は +0.9%。
   - CoreCLR quick: Png 7.0x → 6.6x。IL2CPP Win (ABBA 7 回): 9.01 → 8.68 ms (−3.6%、ノイズの大きい回)。
+- 追記: 8 バイト以下の値 struct は byte / ushort / int / long で持つ (3 バイトは int、5〜7 バイトは long に切り上げ)。BitsN は 9〜64 バイトだけ。
+  - スロットの種類は I32 / I64 になり、コピーは Mov4 / Mov、配列は byte[] / ushort[] / int[] / long[] で、既存の要素命令がそのまま使える。
+  - Png の命令数は BitsN 版から −0.6%。
+  - 切り上げで変わるのは、バイト数が外から見える場面だけ (Buffer.BlockCopy や Span の読み替え、ホストから見た配列の型、sizeof)。スクリプト内の配列の動作 (Length・添字・コピー) は変わらない。
+  - 罠: `(L)o` (object からの値 struct の取り出し) が、スクリプトのクラスへの参照キャストとして扱われていた。値 struct はその分岐から外した。

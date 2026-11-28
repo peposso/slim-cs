@@ -300,6 +300,7 @@ namespace SlimCs
 
         static Kind KindOf(Type t)
         {
+            if (t is ScriptClassType { Class: { Value: { IsPrimitive: true } pv } }) return KindOf(pv); // a value struct of 1 to 8 bytes: an int / long
             if (t == TInt || t == TBool) return Kind.I32;
             if (t == TFloat) return Kind.F32;
             if (t == TDouble) return Kind.F64;
@@ -637,7 +638,7 @@ namespace SlimCs
                 // a struct constant (decimal literal): a box in the pool, copied out
                 int boxed = Temp(typeof(object));
                 Emit(Op.ConstRef, boxed, PoolIndex(v));
-                Emit(Op.Unbox, dst, boxed, PoolIndex(t));
+                Emit(Op.Unbox, dst, boxed, PoolIndex(ScriptTypes.Erase(t)));
                 return;
             }
             long bits = Bits(v!);
@@ -721,7 +722,7 @@ namespace SlimCs
                 if (IsStruct(from) || from.IsEnum)
                 {
                     int boxed = Temp(typeof(object));
-                    Emit(Op.Box, boxed, src, PoolIndex(from));
+                    Emit(Op.Box, boxed, src, PoolIndex(ScriptTypes.Erase(from)));
                     Emit(Op.ToStrRef, dst, boxed);
                     return;
                 }
@@ -747,17 +748,17 @@ namespace SlimCs
                 var u = Nullable.GetUnderlyingType(to)!;
                 int v = src;
                 if (from != u) { v = Temp(u); EmitConvert(v, src, from, u); }
-                Emit(Op.Box, dst, v, PoolIndex(u));
+                Emit(Op.Box, dst, v, PoolIndex(ScriptTypes.Erase(u)));
                 return;
             }
-            if (IsNullable(from) && !IsRef(to) && Nullable.GetUnderlyingType(from) == to) { Emit(Op.Unbox, dst, src, PoolIndex(to)); return; }
+            if (IsNullable(from) && !IsRef(to) && Nullable.GetUnderlyingType(from) == to) { Emit(Op.Unbox, dst, src, PoolIndex(ScriptTypes.Erase(to))); return; }
             if (IsRef(from) && IsRef(to) && (IsBoxed(from) || IsBoxed(to)) && (to.IsAssignableFrom(from) || Nullable.GetUnderlyingType(from) == to || Nullable.GetUnderlyingType(to) == from))
             {
                 EmitMove(dst, src, to); // a box stays the same box (boxing, T <-> T? of a boxed struct)
                 return;
             }
             Kind kf = KindOf(from), kt = KindOf(to);
-            if (kt == Kind.Ref && kf != Kind.Ref && IsBoxing(from, to)) { Emit(Op.Box, dst, src, PoolIndex(from)); return; }
+            if (kt == Kind.Ref && kf != Kind.Ref && IsBoxing(from, to)) { Emit(Op.Box, dst, src, PoolIndex(ScriptTypes.Erase(from))); return; }
             int nf = Num(Under(from)), nt = Num(Under(to));
             if (!(nf > 0 && nt > 0) && !StdImplicit(from, to) && UserConversion(from, to, true) is System.Reflection.MethodInfo conv)
             {
@@ -772,7 +773,7 @@ namespace SlimCs
                 return;
             }
             if (nf > 0 && nt > 0) EmitNumConvert(dst, src, nf, nt);
-            else if (kf == Kind.Ref && kt != Kind.Ref) Emit(Op.Unbox, dst, src, PoolIndex(to)); // object -> a value type
+            else if (kf == Kind.Ref && kt != Kind.Ref) Emit(Op.Unbox, dst, src, PoolIndex(ScriptTypes.Erase(to))); // object -> a value type
             else if (kf == kt || IsRef(to)) EmitMove(dst, src, to);
             else Emit(ConvOp(kf, kt), dst, src);
         }
@@ -1111,7 +1112,7 @@ namespace SlimCs
                 var skip = new Label();
                 EmitJump(Op.JmpIfNot, skip, dst);
                 if (IsRef(t)) Emit(Op.MovRef, ie.Decl.Slot, src);
-                else Emit(Op.Unbox, ie.Decl.Slot, src, PoolIndex(t));
+                else Emit(Op.Unbox, ie.Decl.Slot, src, PoolIndex(ScriptTypes.Erase(t)));
                 Mark(skip);
             }
         }
@@ -1505,7 +1506,7 @@ namespace SlimCs
                 {
                     if (dst < 0) dst = Temp(type);
                     var from = ce.Operand.Type!;
-                    if (ce.To is ScriptClassType && IsRef(from) && from != TNull && !ce.To.IsAssignableFrom(from))
+                    if (ce.To is ScriptClassType && IsRef(ce.To) && IsRef(from) && from != TNull && !ce.To.IsAssignableFrom(from)) // (a value struct: unboxed below)
                     {
                         // to a script class: its objects are ScriptObjects (which class: not checked)
                         if (typeof(ScriptObject).IsAssignableFrom(from) || from is ScriptClassType) EmitMove(dst, Any(ce.Operand), ce.To);
@@ -1514,7 +1515,7 @@ namespace SlimCs
                     }
                     if (IsRef(from) && from != TNull && UserConversion(from, ce.To, true) == null)
                     {
-                        if (!IsRef(ce.To)) { Emit(Op.Unbox, dst, Any(ce.Operand), PoolIndex(ce.To)); return; }
+                        if (!IsRef(ce.To)) { Emit(Op.Unbox, dst, Any(ce.Operand), PoolIndex(ScriptTypes.Erase(ce.To))); return; }
                         if (!ce.To.IsAssignableFrom(from)) { Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(ce.To)); return; }
                     }
                     IntoAs(ce.Operand, dst, ce.To);
@@ -1526,7 +1527,7 @@ namespace SlimCs
                 case TypeExpr te:
                     if (dst < 0) return;
                     if (!te.Default) EmitConst(dst, te.T, type);
-                    else if (type is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, dst, SlimBindings.SizeOf(type)); // a value struct: zero bytes
+                    else if (type is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, dst, SlotBytes(type)); // a value struct: zero bytes
                     else EmitConst(dst, ConvertConstDefault(type), type);
                     return;
                 case HoleExpr h:
@@ -1965,6 +1966,7 @@ namespace SlimCs
                             if (!Recycle(local, iv, d.Pos, tt => IntoAs(iv, tt, t))) IntoAs(iv, local.Slot, t);
                         }
                         else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
+                        else if (t is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, local.Slot, SlotBytes(t)); // a value struct: zero bytes
                         else EmitConst(local.Slot, ConvertConstDefault(t), t);
                         EndStatement();
                     }

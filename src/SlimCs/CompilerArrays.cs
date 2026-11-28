@@ -82,6 +82,7 @@ namespace SlimCs
 
         static (int Ld, int St) ElemOps(Type e)
         {
+            if (e is ScriptClassType { Class: { Value: { IsPrimitive: true } pv } }) return ElemOps(pv); // a value struct in a byte[] / ushort[] / int[] / long[]
             if (IsBoxed(e)) return (Op.LdElemBox, Op.StElemBox); // a real T[]: not an object[]
             if (IsRef(e)) return (Op.LdElemRef, Op.StElemRef);
             if (IsStruct(e)) return (Op.LdElemS, Op.StElemS);

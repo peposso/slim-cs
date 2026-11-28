@@ -1174,7 +1174,7 @@ namespace SlimCs
                 {
                     // a method of object / ValueType / Enum / an interface on a value: the receiver is a box
                     int boxed = Temp(typeof(object));
-                    Emit(Op.Box, boxed, IsStruct(recvType) ? StructAddr(receiver) : Any(receiver), PoolIndex(recvType));
+                    Emit(Op.Box, boxed, IsStruct(recvType) ? StructAddr(receiver) : Any(receiver), PoolIndex(ScriptTypes.Erase(recvType)));
                     ops.Add(boxed);
                 }
                 else if (IsBoxedStruct(recvType) && method.DeclaringType!.IsValueType && MayMutate(method) && !OwnBox(receiver) && CanStoreBack(receiver))
@@ -1405,7 +1405,7 @@ namespace SlimCs
                 {
                     // a value struct: zero bytes, then the fields at their offsets
                     int obj2 = dst >= 0 && Array.IndexOf(srcs, dst) < 0 && !Overlaps(srcs, pts, dst, SlimBindings.SizeOf(n.Type!)) ? dst : Temp(n.Type!);
-                    Emit(Op.ZeroBytes, obj2, SlimBindings.SizeOf(n.Type!));
+                    Emit(Op.ZeroBytes, obj2, SlotBytes(n.Type!)); // (the whole slot: a byte-sized value is read as an int)
                     foreach (var (f, k, lit) in inline)
                     {
                         if (k < 0 ? IsDefaultLit(lit) : sc.Args[k + 1] is LitExpr { Value: var av2 } && IsDefaultLit(av2)) continue;
@@ -1446,7 +1446,7 @@ namespace SlimCs
                 // a value struct: its constructor takes a zero value and returns the made one
                 var hole = (HoleExpr)vcall.Args[0];
                 hole.Slot = Temp(n.Type!);
-                Emit(Op.ZeroBytes, hole.Slot, SlimBindings.SizeOf(n.Type!));
+                Emit(Op.ZeroBytes, hole.Slot, SlotBytes(n.Type!));
                 int res = Temp(n.Type!);
                 Into(vcall, res);
                 if (n.Init != null) { n.Hole!.Slot = res; foreach (var x in n.Init) Into(x, -1); }
