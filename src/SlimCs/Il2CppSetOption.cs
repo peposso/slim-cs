@@ -27,6 +27,7 @@ namespace SlimCs
         /// <summary>A member of null: leaves the instruction's offset in the frame header (for the error's position) and throws.</summary>
         public static unsafe void ThrowNull(byte* s, int at) { *(int*)(s - 24) = at; throw new System.NullReferenceException(); }
         public static void ThrowIndex(object? a) => throw (a == null ? new System.NullReferenceException() : (System.Exception)new System.IndexOutOfRangeException());
+        public static void SetMethod(object? type, int index, object? d) => ((ScriptType)type!).Methods[index] = (System.Delegate?)d;
         public static object? CastRef(object? o, System.Type t) => o == null || t.IsInstanceOfType(o) ? o : throw new System.InvalidCastException();
         public static void Throw(object? e) => throw (e as System.Exception ?? new System.NullReferenceException());
         public static void Rethrow(object? e) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture((System.Exception)e!).Throw();
@@ -250,4 +251,10 @@ namespace SlimCs
 
         public static void BadOpcode(int op) => throw new System.InvalidOperationException("bad opcode " + op);
     }
+}
+
+namespace SlimCs
+{
+    /// <summary>One reference slot. Stores go through RefSlot[] instead of object?[] (no array covariance check on IL2CPP).</summary>
+    internal struct RefSlot { public object? V; }
 }

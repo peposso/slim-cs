@@ -21,6 +21,7 @@ namespace SlimCs
     internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor;
         // `{ A = 1 }` / `{ 1, 2 }` / `{ ["k"] = v }`: assignments and Add calls on Hole (the new object)
         public List<Expr>? Init; public HoleExpr? Hole;
+        public CallExpr? ScriptCtor; // a script class: the call of its constructor function (first argument: the new object)
     }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
     internal sealed class IndexExpr : Expr
@@ -48,6 +49,7 @@ namespace SlimCs
         public Expr? Body; public Stmt? Block;
         public Type? DelegateType;
         public List<Token>? Tokens; public int TokenStart; // for re-parsing (return type inference)
+        public (HashSet<string> Members, HashSet<string> Declared)? ClassCtx; // inside a script class method (re-parsing keeps the this.X rewrite)
     }
     internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; }
     /// <summary>`e is T`, `e is T name`, `e is not T`, `e as T`.</summary>
@@ -94,6 +96,17 @@ namespace SlimCs
         public LambdaExpr Lambda = null!;
         public LambdaInfo? Info; public int Patch; // set when hoisted: Patch is the code index of MkLambda's cache operand
     }
+    /// <summary>
+    /// `class Name { fields; Name(...) { } methods }`: a script class. Methods (and the constructor, ".ctor", with the field
+    /// initializers first) are local functions named "Name.Method" with `this` as the first parameter.
+    /// </summary>
+    internal sealed class ClassDeclStmt : Stmt
+    {
+        public string Name = "";
+        public List<(string? TypeName, Type? Type, string Name, int Pos)> Fields = new List<(string?, Type?, string, int)>();
+        public List<(string Name, FuncDeclStmt Func)> Methods = new List<(string, FuncDeclStmt)>(); // ".ctor" included
+        public ScriptClassType? Type;
+    }
     internal sealed class ThrowStmt : Stmt { public Expr? Value; }
     internal sealed class BreakStmt : Stmt { }
     internal sealed class ContinueStmt : Stmt { }
@@ -113,7 +126,7 @@ namespace SlimCs
         public int LamDepth;     // how deep in lambdas it was declared (0: the script itself)
     }
 
-    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup, ArrayLength, NullableHasValue, NullableValue }
+    internal enum MemberKind { Type, Namespace, StructField, Const, Field, Property, MethodGroup, ArrayLength, NullableHasValue, NullableValue, ScriptField }
 
     /// <summary>What a NameExpr / MemberExpr resolved to (when it is not a local).</summary>
     internal sealed class Member
@@ -128,5 +141,6 @@ namespace SlimCs
         public Type? DeclaringType;                // MethodGroup / static access
         public bool IsStatic;
         public List<System.Reflection.MethodInfo>? Extensions; // MethodGroup made of extension methods (receiver = first argument)
+        public ScriptField? SField;                // ScriptField: a field of a script class
     }
 }

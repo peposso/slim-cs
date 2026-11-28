@@ -12,6 +12,8 @@ namespace SlimCs
     internal sealed class LambdaInfo
     {
         public Type DelegateType = null!;
+        // the static signature when it has script classes (the delegate type has them erased to ScriptObject)
+        public Type[]? SigParams; public Type? SigRet;
         public int Entry;
         public int[] ParamSlots = Array.Empty<int>(); // value offset or refs index, by parameter type
         public int ResultSlot;                       // value offset or refs index, by result type

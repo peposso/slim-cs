@@ -331,6 +331,14 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.BinaryTrees.Native(12), f(12));
                 return () => _sinkL = f(12);
             },
+            // the node class from the host (exported) instead of the script's own class
+            ["BinTreesHost.Native"] = () => () => _sinkL = SlimCs.Workloads.BinaryTrees.Native(12),
+            ["BinTreesHost.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.BinaryTrees.ScriptHost);
+                Assert.AreEqual(SlimCs.Workloads.BinaryTrees.Native(12), f(12));
+                return () => _sinkL = f(12);
+            },
             ["AStar.Native"] = () => () => _sinkL = SlimCs.Workloads.AStar.Native(40),
             ["AStar.SlimCs"] = () =>
             {

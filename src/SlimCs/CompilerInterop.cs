@@ -19,6 +19,8 @@ namespace SlimCs
         const BindingFlags PublicAll = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
 
         readonly List<string> _usings = new List<string> { "System" };
+        readonly Dictionary<string, ScriptClassType> _classes = new Dictionary<string, ScriptClassType>(); // script classes by name
+        internal readonly List<ScriptType> _classList = new List<ScriptType>();
         readonly HashSet<string> _ownUsings = new HashSet<string>(); // written in the script, or of a parameter / result type
 
         // ---------------- type model ----------------
@@ -119,12 +121,13 @@ namespace SlimCs
                 var def = ResolveType(name.Substring(0, lt) + "`" + args.Count);
                 if (def == null || !def.IsGenericTypeDefinition) return null;
                 var targs = new Type[args.Count];
-                for (int i = 0; i < args.Count; i++) if ((targs[i] = ResolveType(args[i])!) == null) return null;
+                for (int i = 0; i < args.Count; i++) if ((targs[i] = ResolveType(args[i])!) == null) return null; else targs[i] = ScriptTypes.Erase(targs[i]); // List<Enemy>: of ScriptObject
                 try { return def.MakeGenericType(targs); }
                 catch (ArgumentException) { return null; } // constraint violation
             }
             var kw = Parser.TypeKeyword(name);
             if (kw != null) return kw;
+            if (_classes.TryGetValue(name, out var sc)) return sc;
             // a `using` wins over a registered simple name (two exported types may share it: UnityEngine / System.Numerics Vector3)
             // (only the script's `using`s and the parameter / result namespaces: the default ones must not hide a registered type)
             if (name.IndexOf('.') < 0)
@@ -189,6 +192,12 @@ namespace SlimCs
             }
             bool isStatic = tt == TTypeRef;
             if (tt == TMethodGroup) throw new SlimCsException("メソッドの名前にメンバーはありません", m.Pos);
+            if (tt is ScriptClassType sct)
+            {
+                if (sct.Class.Fields.TryGetValue(m.Name, out var sf)) { m.M = new Member { Kind = MemberKind.ScriptField, SField = sf }; return m.Type = sf.Type; }
+                if (sct.Class.MethodIndex.ContainsKey(m.Name)) throw new SlimCsException($"メソッド '{m.Name}' は呼び出してください", m.Pos);
+                throw new SlimCsException($"{sct.Name} に '{m.Name}' はありません", m.Pos);
+            }
             var owner = isStatic ? tm!.StaticType! : tt;
             // private members too (a script is the host's own code)
             var flags = BindingFlags.Public | BindingFlags.NonPublic | (isStatic ? BindingFlags.Static : BindingFlags.Instance);
@@ -532,6 +541,12 @@ namespace SlimCs
 
         Type BindCall(CallExpr c)
         {
+            // obj.M(args) on a script object: the local function "Class.M" with the receiver first
+            if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodIndex.ContainsKey(sm.Name))
+            {
+                c.Args.Insert(0, sm.Target);
+                c.Callee = new NameExpr { Pos = sm.Pos, Name = smt.Name + "." + sm.Name };
+            }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
                 && !IsMarker(Bind(pm.Target)) && FindExtensions(pm.Name) is { Count: > 0 } pext)
             {
@@ -564,7 +579,18 @@ namespace SlimCs
                 FinalizeRefArgs(inv, c.Args);
                 c.Method = inv;
                 c.Receiver = c.Callee;
-                if (c.Callee is NameExpr fn && fn.Local?.Func != null) c.Func = fn.Local.Func; // a declared function: the callee is known now
+                if (c.Callee is NameExpr fn && fn.Local?.Func != null)
+                {
+                    c.Func = fn.Local.Func; // a declared function: the callee is known now
+                    if (c.Func.SigParams is Type[] sig)
+                    {
+                        // script classes in the signature: the delegate only knows ScriptObject
+                        for (int i = 0; i < sig.Length; i++)
+                            if (!ImplicitlyConvertible(Bind(c.Args[i]), sig[i]))
+                                throw new SlimCsException($"引数 {i + 1} は {Name(sig[i])} でなければなりません ({Name(Bind(c.Args[i]))} を渡しました)", c.Args[i].Pos);
+                        return c.Type = c.Func.SigRet!;
+                    }
+                }
                 return c.Type = inv.ReturnType;
             }
             var g = callee.M!;
@@ -720,6 +746,18 @@ namespace SlimCs
         Type BindNew(NewExpr n)
         {
             var t = ResolveTypeOrThrow(n.TypeName, n.Pos);
+            if (t is ScriptClassType sct)
+            {
+                // NewObj + a call of its constructor function with the new object first
+                if (n.Init != null) throw new SlimCsException("スクリプトのクラスにオブジェクト初期化子は使えません", n.Pos);
+                var hole = new HoleExpr { Pos = n.Pos, Type = t };
+                var call = new CallExpr { Pos = n.Pos, Callee = new NameExpr { Pos = n.Pos, Name = sct.Name + "..ctor" } };
+                call.Args.Add(hole);
+                call.Args.AddRange(n.Args);
+                n.ScriptCtor = call;
+                Bind(call);
+                return n.Type = t;
+            }
             if ((IsStruct(t) || IsBoxed(t)) && n.Args.Count == 0) { n.Type = t; BindInitializer(n); return t; } // zero-init
             n.Ctor = PickOverload(t.GetConstructors(), n.Args)
                 ?? throw new SlimCsException(NoMatch(t.Name + " のコンストラクタ", n.Args, t.GetConstructors()), n.Pos);
@@ -755,7 +793,7 @@ namespace SlimCs
                 }
                 Bind(ra.Operand);
                 bool ok = ra.Operand is NameExpr { Local: { } } || ra.Operand is IndexExpr { Elem: { } } || TryPlace(ra.Operand, out _)
-                    || ra.Operand is MemberExpr { M: { Kind: MemberKind.Field } }; // a field of an object: copied in and back
+                    || ra.Operand is MemberExpr { M: { Kind: MemberKind.Field or MemberKind.ScriptField } }; // a field of an object: copied in and back
                 if (!ok) throw new SlimCsException($"{ra.Mod} には代入先が必要です", ra.Operand.Pos);
                 Bind(ra);
             }
@@ -844,6 +882,17 @@ namespace SlimCs
                 case MemberKind.Field:
                     EmitMemberAccess(SiteKind.FieldGet, mm.Field!, null, mm.IsStatic ? null : m.Target, null, dst < 0 ? Temp(m.Type!) : dst, m.Type!);
                     return;
+                case MemberKind.ScriptField:
+                {
+                    var f = mm.SField!;
+                    int obj = Any(m.Target);
+                    if (dst < 0) dst = Temp(m.Type!);
+                    bool x = !f.Inline;
+                    if (f.IsRef) Emit(x ? Op.LdOFRefX : Op.LdOFRef, dst, obj, f.Offset);
+                    else if (IsStruct(f.Type)) { _code.Add(ExtOp(x ? Op.LdOFSX : Op.LdOFS)); _code.Add(dst); _code.Add(obj); _code.Add(f.Offset); _code.Add(SlimBindings.SizeOf(f.Type)); _lastInc = _lastMov = -1; }
+                    else Emit(Is32(f.Type) ? (x ? Op.LdOF4X : Op.LdOF4) : (x ? Op.LdOF8X : Op.LdOF8), dst, obj, f.Offset);
+                    return;
+                }
                 case MemberKind.Property:
                     if (!mm.IsStatic && m.Target.Type == TString && m.Name == "Length") { Emit(Op.StrLen, dst < 0 ? Temp(TInt) : dst, Any(m.Target)); return; }
                     var getter = mm.Property!.GetGetMethod(true) ?? throw new SlimCsException($"プロパティ '{m.Name}' は読めません (get がありません)", m.Pos);
@@ -873,6 +922,7 @@ namespace SlimCs
             switch (m.M.Kind)
             {
                 case MemberKind.Field: return true;
+                case MemberKind.ScriptField: return true;
                 case MemberKind.Property: return m.M.Property!.GetSetMethod(true) != null;
                 case MemberKind.StructField: return true; // its container is a place or can be stored back (checked when storing)
             }
@@ -925,6 +975,7 @@ namespace SlimCs
                 if (e is IndexExpr ix) return ix.Elem != null;
                 if (!(e is MemberExpr m) || m.M == null) return false;
                 if (m.M.Kind == MemberKind.Field) return !m.M.Field!.IsInitOnly;
+                if (m.M.Kind == MemberKind.ScriptField) return true;
                 if (m.M.Kind == MemberKind.Property) return m.M.Property!.GetSetMethod(true) != null; // not C#: the convenient reading (as CsLite did)
                 if (m.M.Kind != MemberKind.StructField) return false;
                 e = m.Target;
@@ -966,6 +1017,9 @@ namespace SlimCs
                     }
                     EmitMemberAccess(SiteKind.FieldSet, mm.Field!, src, mm.IsStatic ? null : m.Target, null, -1, null);
                     return;
+                case MemberKind.ScriptField:
+                    EmitStoreField(Any(m.Target), mm.SField!, src);
+                    return;
                 case MemberKind.Property:
                     var setter = mm.Property!.GetSetMethod(true) ?? throw new SlimCsException($"プロパティ '{m.Name}' には代入できません (set がありません)", m.Pos);
                     EmitCallRaw(setter, mm.IsStatic ? null : m.Target, new[] { src }, -1);
@@ -995,7 +1049,7 @@ namespace SlimCs
                     if (ra.Mod != "in") (writeBack ??= new List<(IndexExpr, int, int, int)>()).Add((ix, arr, idx, tmp));
                     argOps[i] = tmp;
                 }
-                else if (args[i] is RefArgExpr { Operand: MemberExpr { M: { Kind: MemberKind.Field } } fm } fra && !TryPlace(fm, out _))
+                else if (args[i] is RefArgExpr { Operand: MemberExpr { M: { Kind: MemberKind.Field or MemberKind.ScriptField } } fm } fra && !TryPlace(fm, out _))
                 {
                     // a field of an object: copy in, pass the copy by reference, copy back after the call
                     int tmp = Temp(et);
@@ -1200,8 +1254,59 @@ namespace SlimCs
             _lastInc = _lastMov = -1;
         }
 
+        static bool IsDefaultLit(object? v) => v == null || v is false || v is 0 || v is 0L || (v is float fv && fv == 0 && !float.IsNegative(fv)) || (v is double dv && dv == 0 && !double.IsNegative(dv));
+
+        void EmitStoreField(int obj, ScriptField f, int src)
+        {
+            bool x = !f.Inline;
+            if (f.IsRef) Emit(x ? Op.StOFRefX : Op.StOFRef, obj, f.Offset, src);
+            else if (IsStruct(f.Type)) { _code.Add(ExtOp(x ? Op.StOFSX : Op.StOFS)); _code.Add(obj); _code.Add(f.Offset); _code.Add(src); _code.Add(SlimBindings.SizeOf(f.Type)); _lastInc = _lastMov = -1; }
+            else Emit(Is32(f.Type) ? (x ? Op.StOF4X : Op.StOF4) : (x ? Op.StOF8X : Op.StOF8), obj, f.Offset, src);
+        }
+
         void IntoNew(NewExpr n, int dst)
         {
+            if (n.ScriptCtor is CallExpr sc && ((ScriptClassType)n.Type!).Class.InlineCtor is { } inline)
+            {
+                // the constructor expanded: arguments (in order), NewObj, the field stores
+                var info = sc.Func!;
+                var ps = ((System.Reflection.MethodInfo)sc.Method!).GetParameters();
+                var srcs = new int[sc.Args.Count - 1];
+                var pts = new Type[srcs.Length];
+                for (int i = 0; i < srcs.Length; i++)
+                {
+                    pts[i] = info.SigParams?[i + 1] ?? ps[i + 1].ParameterType;
+                    srcs[i] = AnyAs(sc.Args[i + 1], pts[i]);
+                }
+                // straight into dst when no argument sits there (the arguments are all read before the object exists)
+                int obj = dst >= 0 && Array.IndexOf(srcs, dst) < 0 ? dst : Temp(n.Type!);
+                Emit(Op.NewObj, obj, PoolIndex(((ScriptClassType)n.Type!).Class));
+                foreach (var (f, k, lit) in inline)
+                {
+                    int v;
+                    // a new object is all zero: storing null / 0 / false is nothing
+                    if (k < 0 ? IsDefaultLit(lit) : sc.Args[k + 1] is LitExpr { Value: var av } && IsDefaultLit(av) && IsRef(f.Type) == (av == null)) continue;
+                    if (k >= 0)
+                    {
+                        v = srcs[k];
+                        if (!ReferenceEquals(pts[k], f.Type) && pts[k] != f.Type) { int c = Temp(f.Type); EmitConvert(c, v, pts[k], f.Type); v = c; }
+                    }
+                    else v = AnyAs(new LitExpr { Pos = n.Pos, Value = lit, Type = lit?.GetType() ?? typeof(NullType) }, f.Type);
+                    EmitStoreField(obj, f, v);
+                }
+                if (dst >= 0 && dst != obj) EmitMove(dst, obj, n.Type!);
+                return;
+            }
+            if (n.ScriptCtor is CallExpr call)
+            {
+                // in a temp: dst may be a variable the arguments read
+                var hole = (HoleExpr)call.Args[0];
+                hole.Slot = Temp(n.Type!);
+                Emit(Op.NewObj, hole.Slot, PoolIndex(((ScriptClassType)n.Type!).Class));
+                Into(call, -1);
+                if (dst >= 0) EmitMove(dst, hole.Slot, n.Type!);
+                return;
+            }
             if (n.Init != null)
             {
                 // built in a temp: dst may be a variable the initializer reads

@@ -181,8 +181,28 @@ return e;
     /// <summary>binary-trees (Benchmarks Game): allocate and walk many small trees (host objects, GC). Returns the sum of all node counts.</summary>
     public static class BinaryTrees
     {
-        public const string Script = @"
+        // the same with the host class SlimCs.Workloads.TreeNode (exported)
+        public const string ScriptHost = @"
 using SlimCs.Workloads;
+TreeNode Make(int d) => d == 0 ? new TreeNode(null, null) : new TreeNode(Make(d - 1), Make(d - 1));
+int Check(TreeNode t) => t.L == null ? 1 : 1 + Check(t.L) + Check(t.R);
+long total = Check(Make(n + 1));
+var keep = Make(n);
+for (int d = 4; d <= n; d += 2)
+{
+    int iters = 1 << (n - d + 4);
+    for (int i = 0; i < iters; i++) total += Check(Make(d));
+}
+return total + Check(keep);
+";
+
+        // the node class written in the script itself
+        public const string Script = @"
+class TreeNode
+{
+    public TreeNode L, R;
+    public TreeNode(TreeNode l, TreeNode r) { L = l; R = r; }
+}
 TreeNode Make(int d) => d == 0 ? new TreeNode(null, null) : new TreeNode(Make(d - 1), Make(d - 1));
 int Check(TreeNode t) => t.L == null ? 1 : 1 + Check(t.L) + Check(t.R);
 long total = Check(Make(n + 1));

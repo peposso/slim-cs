@@ -420,3 +420,28 @@ Assets/Tests/link.xml keeps Microsoft.CSharp whole, it only exists in those buil
   CSharpConvertBinder → RuntimeBinder.BindCore (→ ExpressionTreeRewriter.VisitBoundLambda when stripping is off). The IL2CPP
   build log warns that generic methods of Microsoft.CSharp could not be generated ("cannot be expanded ... with 0 instantiations").
   Workaround: take the result as `object` (dynamic → object needs no binder), then a plain cast: `object o = d.Damage(1); int hp = (int)o;`.
+
+## Script classes (2026-11-28)
+
+`class Name { fields; Name(params) { } methods }` in a script (ScriptObject.cs, docs: ClassTests.cs). Design:
+
+- One runtime type, `ScriptObject`; each script class has a compile-time `ScriptClassType : TypeDelegator` (equality by
+  reference) so values of different classes do not mix. Delegate types / LambdaInfo.ParamTypes / NewArr use the erased type
+  (`ScriptTypes.Erase`); LambdaInfo.SigParams / SigRet keep the static signature.
+- Methods are local functions "Class.Method" with `this` first (CallGo fast path, recursion, light host path all reused);
+  the parser rewrites bare member names to `this.X` unless a parameter / local of that name is in scope.
+  Their delegates go into the ScriptType when the script runs (ClsMethod) for the host API
+  (`prog.Type("Enemy").New(100)`, `obj.InvokeVoid("Damage", 30)`, `obj.Get<int>("Hp")`).
+- Fields: the first 4 references and 32 value bytes are fields of ScriptObject itself (R0..R3, V0..V3, indexed from R0 / V0;
+  the static constructor checks the runtime laid them out in order), the rest in RefSlot[] / byte[] (Ext ops *X).
+  **One allocation for a small object** — with separate arrays BinTrees was 211 ms on IL2CPP (2 allocations per node),
+  inline 191 ms; the host class TreeNode 184 ms.
+- A constructor that only stores parameters / literals into fields is expanded at `new` (no call); stores of null / 0 / false
+  are skipped (a new object is zero) and the object is built straight into the destination when no argument sits there.
+  BinTrees ops: 17.2M (call) → 11.2M (host class: 10.5M).
+- Stores into reference slots go through `Unsafe.As<RefSlot[]>(refs)[i].V` (gen_vm.py STORE_REF): IL2CPP put an
+  ArrayElementTypeCheck (array covariance) on each of the 23 `refs[...] =` stores in Vm.Exec; a struct array has none
+  (the write barrier stays). StElemRef keeps the check (script arrays may be covariant).
+
+Limits: no static members, no inheritance / interfaces / properties, no object initializers, `List<Enemy>` holds
+ScriptObject (members need a typed variable), methods have at most 3 parameters (+ this).

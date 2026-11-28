@@ -126,6 +126,15 @@ namespace SlimCs
         bool _busy;
 
         internal GlobalSlot[]? Globals; // the host's values to copy in when a run starts
+        internal ScriptType[] Types = System.Array.Empty<ScriptType>(); // the script's classes
+
+        /// <summary>A class the script declares (`class Enemy { ... }`). Its methods are registered when the program runs.</summary>
+        public ScriptType Type(string name)
+        {
+            foreach (var t in Types) if (t.Name == name) return t;
+            throw new SlimCsException($"クラス '{name}' はありません", -1);
+        }
+
         internal bool FreshFrames; // a lambda captures a variable: every run gets its own frame (delegates keep it alive)
         internal string Source = "";
         internal int[] PosMap = Array.Empty<int>(); // pairs (end code offset, source position): where an error at a code offset is reported

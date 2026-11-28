@@ -11,10 +11,13 @@ EXT = {
     'ToI8', 'ToI16',
     'DivU64', 'RemU64', 'ShrU64', 'LtU64', 'LeU64',
     'U32ToF32', 'U32ToF64', 'U64ToF32', 'U64ToF64', 'F32ToU64', 'F64ToU64', 'F32ToU32', 'F64ToU32', 'ToStrU32', 'ToStrU64',
-    'Step', 'CloneBox', 'LdElemBox', 'StElemBox', 'IsNotNull',
+    'Step', 'ClsMethod', 'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'CloneBox', 'LdElemBox', 'StElemBox', 'IsNotNull',
 }
 def r(t, i): return f'*({t}*)(s + ip[{i}])'
-def add(name, n, body): ops.append((name, n, body))
+# A store into a reference slot goes through RefSlot[] (the same memory as the object?[]): IL2CPP puts an array covariance
+# check (ArrayElementTypeCheck) on every store into an object[] it cannot prove exact; a struct array has none.
+STORE_REF = re.compile(r'refs\[ip\[(\d)\]\] = ')
+def add(name, n, body): ops.append((name, n, STORE_REF.sub(lambda m: 'System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[' + m.group(1) + ']].V = ', body)))
 
 add('Ret', 0, 'return;')
 # C# calls: CallW lo hi n ops... (wrapper fn pointer), CallR site n ops... (reflection CallSite in pool)
@@ -202,6 +205,31 @@ for n, ld, st in [('4', '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref p);', 
     add('StFld' + n, 3, '{ ' + FLD.format(1, 2) + st + ' }')
 add('LdFldS', 4, '{ ' + FLD.format(2, 3) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); }')
 add('StFldS', 4, '{ ' + FLD.format(1, 2) + U + '.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); }')
+# script classes (ScriptObject.cs): NewObj dst classPool; fields: value bytes at V[off], references at R[index]
+add('NewObj', 2, 'refs[ip[1]] = ' + U + '.As<ScriptType>(pool[ip[2]])!.Alloc();')
+OBJ = 'var o = ' + U + '.As<ScriptObject>(refs[ip[{0}]]); if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); '
+# inline fields (ScriptObject.R0..R3, V0..V3) are indexed from R0 / V0; the X variants (Ext) use the overflow arrays RX / VX
+OBJX = 'var o = ' + U + '.As<ScriptObject>(refs[ip[{0}]]); if (o == null) VmHelpers.ThrowIndex(null); '  # (Ext: no code base for the error position)
+IV = U + '.AddByteOffset(ref ' + U + '.As<long, byte>(ref o!.V0), (System.IntPtr)ip[{0}])'
+IR = U + '.Add(ref ' + U + '.As<object?, RefSlot>(ref o!.R0), ip[{0}]).V'
+add('LdOF4', 3, '{ ' + OBJ.format(2) + '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref ' + IV.format(3) + '); }')
+add('LdOF8', 3, '{ ' + OBJ.format(2) + '*(long*)(s + ip[1]) = ' + U + '.As<byte, long>(ref ' + IV.format(3) + '); }')
+add('LdOFRef', 3, '{ ' + OBJ.format(2) + 'refs[ip[1]] = ' + IR.format(3) + '; }')
+add('LdOFS', 4, '{ ' + OBJ.format(2) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref ' + IV.format(3) + ', (uint)ip[4]); }')
+add('StOF4', 3, '{ ' + OBJ.format(1) + U + '.As<byte, int>(ref ' + IV.format(2) + ') = *(int*)(s + ip[3]); }')
+add('StOF8', 3, '{ ' + OBJ.format(1) + U + '.As<byte, long>(ref ' + IV.format(2) + ') = *(long*)(s + ip[3]); }')
+add('StOFRef', 3, '{ ' + OBJ.format(1) + IR.format(2) + ' = refs[ip[3]]; }')
+add('StOFS', 4, '{ ' + OBJ.format(1) + U + '.CopyBlockUnaligned(ref ' + IV.format(2) + ', ref *(s + ip[3]), (uint)ip[4]); }')
+add('LdOF4X', 3, '{ ' + OBJX.format(2) + '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref o!.VX![ip[3]]); }')
+add('LdOF8X', 3, '{ ' + OBJX.format(2) + '*(long*)(s + ip[1]) = ' + U + '.As<byte, long>(ref o!.VX![ip[3]]); }')
+add('LdOFRefX', 3, '{ ' + OBJX.format(2) + 'refs[ip[1]] = o!.RX![ip[3]].V; }')
+add('LdOFSX', 4, '{ ' + OBJX.format(2) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref o!.VX![ip[3]], (uint)ip[4]); }')
+add('StOF4X', 3, '{ ' + OBJX.format(1) + U + '.As<byte, int>(ref o!.VX![ip[2]]) = *(int*)(s + ip[3]); }')
+add('StOF8X', 3, '{ ' + OBJX.format(1) + U + '.As<byte, long>(ref o!.VX![ip[2]]) = *(long*)(s + ip[3]); }')
+add('StOFRefX', 3, '{ ' + OBJX.format(1) + 'o!.RX![ip[2]].V = refs[ip[3]]; }')
+add('StOFSX', 4, '{ ' + OBJX.format(1) + U + '.CopyBlockUnaligned(ref o!.VX![ip[2]], ref *(s + ip[3]), (uint)ip[4]); }')
+# a script class method's delegate (made by MkLambda) into its ScriptType: class index delegateSlot
+add('ClsMethod', 3, 'VmHelpers.SetMethod(pool[ip[1]], ip[2], refs[ip[3]]);')
 # 12-byte structs (Vector3): one instruction instead of a block copy
 add('Mov12', 2, '{ byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); }')
 add('Mov12x2', 4, '{ byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(int*)(d0 + 8) = *(int*)(a0 + 8); *(long*)d1 = *(long*)a1; *(int*)(d1 + 8) = *(int*)(a1 + 8); }')
@@ -234,7 +262,7 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^J(Lt|Le|Gt|Ge|Eq|Ne)I64$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
-PURE = {'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
+PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'LdOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
         'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',

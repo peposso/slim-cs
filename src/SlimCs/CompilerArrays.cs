@@ -259,7 +259,7 @@ namespace SlimCs
             if (dst < 0) dst = Temp(na.Type!);
             var e = na.Elem!;
             int size = na.Size != null ? AnyAs(na.Size, TInt) : ConstSlot(na.Init!.Count);
-            Emit(Op.NewArr, dst, PoolIndex(e), size);
+            Emit(Op.NewArr, dst, PoolIndex(ScriptTypes.Erase(e)), size);
             if (na.Init == null) return;
             var st = ElemOps(e).St;
             for (int i = 0; i < na.Init.Count; i++)

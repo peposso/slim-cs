@@ -68,11 +68,18 @@ namespace SlimCs
         int _depth;
         void Enter() { if (++_depth > _maxNesting) throw new SlimCsException($"入れ子が深すぎます (上限 {_maxNesting})", Cur.Pos); }
 
+        // inside a script class method: bare member names become this.X unless a parameter / local of that name is in scope
+        HashSet<string>? _members, _declared;
+        void Declared(string name) => _declared?.Add(name);
+
         Stmt Statement(bool topLevel = false)
         {
             Enter();
+            // a block (and for / foreach / try / using / switch) ends the scope of the names declared in it
+            var saved = _declared != null && (Is("{") || (Cur.Kind == Tk.Keyword && (Cur.Text == "for" || Cur.Text == "foreach" || Cur.Text == "try" || Cur.Text == "using" || Cur.Text == "switch")))
+                ? new HashSet<string>(_declared) : null;
             try { return Statement2(topLevel); }
-            finally { _depth--; }
+            finally { _depth--; if (saved != null) _declared = saved; }
         }
 
         Stmt Statement2(bool topLevel)
@@ -151,6 +158,7 @@ namespace SlimCs
                         var id = Next();
                         if (id.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", id.Pos);
                         fe.Name = id.Text;
+                        Declared(id.Text);
                         Expect("in");
                         fe.Coll = Expression(); Expect(")");
                         fe.Body = Statement();
@@ -192,7 +200,7 @@ namespace SlimCs
                             if (Accept("("))
                             {
                                 tn = GenericName();
-                                if (Cur.Kind == Tk.Ident) v = Next().Text;
+                                if (Cur.Kind == Tk.Ident) { v = Next().Text; Declared(v); }
                                 Expect(")");
                             }
                             ts.Catches.Add((tn, v, Block(), cp));
@@ -253,6 +261,7 @@ namespace SlimCs
                 EndStatement(topLevel);
                 return new UsingStmt { Pos = pos, Namespace = ns };
             }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "class" && Peek(1).Kind == Tk.Ident && IsPunct(2, "{")) return ClassDecl();
             if (IsFuncDecl()) return FuncDecl();
             if (IsDeclStart())
             {
@@ -335,6 +344,16 @@ namespace SlimCs
 
         Stmt FuncDecl()
         {
+            var saved = _declared != null ? new HashSet<string>(_declared) : null;
+            FuncDeclStmt fd;
+            try { fd = FuncDecl2(); }
+            finally { if (saved != null) _declared = saved; }
+            Declared(fd.Name);
+            return fd;
+        }
+
+        FuncDeclStmt FuncDecl2()
+        {
             if (Cur.Kind == Tk.Ident && Cur.Text == "static") Next();
             var fd = new FuncDeclStmt { Pos = Cur.Pos };
             if (Cur.Kind == Tk.Keyword && Cur.Text == "void") { Next(); fd.IsVoid = true; }
@@ -351,11 +370,123 @@ namespace SlimCs
                     var id = Next();
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                     lam.Params.Add((id.Text, ptn, pt, id.Pos));
+                    Declared(id.Text);
                 } while (Accept(","));
             Expect(")");
+            lam.ClassCtx = Ctx();
             if (Accept("=>")) { lam.Body = Expression(); Expect(";"); }
             else lam.Block = Block();
             return fd;
+        }
+
+        // ---- script classes ----
+
+        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed" };
+
+        /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
+        Stmt ClassDecl()
+        {
+            if (_members != null) throw new SlimCsException("クラスの中にクラスは書けません", Cur.Pos);
+            Next(); // class
+            var nameTok = Next();
+            var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text };
+            Expect("{");
+            int start = _p;
+            // pass 1: the member names (a method may use a field declared below it)
+            var members = new HashSet<string>();
+            ClassMembers(cd, members, collectOnly: true);
+            // pass 2: parse again with the names known (bare names become this.X)
+            _p = start;
+            cd.Fields.Clear(); cd.Methods.Clear();
+            ClassMembers(cd, members, collectOnly: false);
+            return cd;
+        }
+
+        void ClassMembers(ClassDeclStmt cd, HashSet<string> members, bool collectOnly)
+        {
+            var inits = new List<Stmt>();
+            FuncDeclStmt? ctor = null;
+            var oldMembers = _members; var oldDeclared = _declared;
+            try
+            {
+                while (!Accept("}"))
+                {
+                    if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                    while (Cur.Kind == Tk.Ident && Modifiers.Contains(Cur.Text)) Next();
+                    if (Cur.Kind == Tk.Ident && (Cur.Text == "static" || Cur.Text == "const")) throw new SlimCsException("スクリプトのクラスに static / const メンバは書けません", Cur.Pos);
+                    _members = collectOnly ? null : members;
+                    _declared = collectOnly ? null : new HashSet<string> { "this" };
+                    if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "("))
+                    {
+                        // constructor
+                        if (ctor != null) throw new SlimCsException("コンストラクタは 1 つだけ書けます", Cur.Pos);
+                        var name = Next();
+                        ctor = new FuncDeclStmt { Pos = name.Pos, Name = cd.Name + "..ctor", IsVoid = true };
+                        var lam = ctor.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
+                        Expect("(");
+                        if (!Is(")"))
+                            do
+                            {
+                                TypeRef(out var pt, out var ptn);
+                                var id = Next();
+                                if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
+                                lam.Params.Add((id.Text, ptn, pt, id.Pos));
+                                Declared(id.Text);
+                            } while (Accept(","));
+                        Expect(")");
+                        lam.ClassCtx = Ctx();
+                        if (Accept("=>"))
+                        {
+                            var body = new BlockStmt { Pos = Cur.Pos };
+                            var e = Expression();
+                            body.Body.Add(new ExprStmt { Pos = e.Pos, E = e });
+                            Expect(";");
+                            lam.Block = body;
+                        }
+                        else lam.Block = Block();
+                        continue;
+                    }
+                    if (IsFuncDecl())
+                    {
+                        var fd = FuncDecl2();
+                        members.Add(fd.Name);
+                        cd.Methods.Add((fd.Name, fd));
+                        continue;
+                    }
+                    // fields: Type a [= init], b [= init];
+                    TypeRef(out var ft, out var ftn);
+                    do
+                    {
+                        var id = Next();
+                        if (id.Kind != Tk.Ident) throw new SlimCsException("フィールドの名前が必要です", id.Pos);
+                        members.Add(id.Text);
+                        cd.Fields.Add((ftn, ft, id.Text, id.Pos));
+                        if (Accept("="))
+                        {
+                            var init = Expression();
+                            var target = new MemberExpr { Pos = id.Pos, Target = new NameExpr { Pos = id.Pos, Name = "this" }, Name = id.Text };
+                            inits.Add(new ExprStmt { Pos = id.Pos, E = new AssignExpr { Pos = id.Pos, Op = "=", Target = target, Value = init } });
+                        }
+                    } while (Accept(","));
+                    Expect(";");
+                }
+            }
+            finally { _members = oldMembers; _declared = oldDeclared; }
+            if (collectOnly) return;
+            // the constructor: field initializers first; a class without one gets an empty one (new T() always calls it)
+            if (ctor == null)
+            {
+                ctor = new FuncDeclStmt { Pos = cd.Pos, Name = cd.Name + "..ctor", IsVoid = true };
+                ctor.Lambda = new LambdaExpr { Pos = cd.Pos, Block = new BlockStmt { Pos = cd.Pos } };
+            }
+            ((BlockStmt)ctor.Lambda.Block!).Body.InsertRange(0, inits);
+            cd.Methods.Insert(0, (".ctor", ctor));
+            // every method: `this` first
+            foreach (var (mname, f) in cd.Methods)
+            {
+                f.Lambda.Params.Insert(0, ("this", cd.Name, null, f.Pos));
+                if (mname != ".ctor") f.Name = cd.Name + "." + mname;
+            }
         }
 
         bool IsDeclStart()
@@ -468,7 +599,12 @@ namespace SlimCs
         }
 
         /// <summary>A fresh copy of a lambda's AST (the binder annotates trees, so inference binds a copy).</summary>
-        internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)new Parser(lam.Tokens!) { _p = lam.TokenStart }.Lambda();
+        internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)new Parser(lam.Tokens!)
+        {
+            _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null,
+        }.Lambda();
+
+        (HashSet<string> Members, HashSet<string> Declared)? Ctx() => _members != null ? (_members, new HashSet<string>(_declared!)) : ((HashSet<string>, HashSet<string>)?)null;
 
         string TypeArg()
         {
@@ -501,6 +637,7 @@ namespace SlimCs
                 if (name.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", name.Pos);
                 Expr? init = Accept("=") ? Expression() : null;
                 d.Vars.Add((name.Text, init, name.Pos));
+                Declared(name.Text);
             } while (Accept(","));
             return d;
         }
@@ -552,21 +689,29 @@ namespace SlimCs
 
         Expr Lambda()
         {
-            var lam = new LambdaExpr { Pos = Cur.Pos, Tokens = _t, TokenStart = _p };
-            if (Cur.Kind == Tk.Ident) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); }
+            var saved = _declared != null ? new HashSet<string>(_declared) : null;
+            try { return Lambda2(); }
+            finally { if (saved != null) _declared = saved; }
+        }
+
+        Expr Lambda2()
+        {
+            var lam = new LambdaExpr { Pos = Cur.Pos, Tokens = _t, TokenStart = _p, ClassCtx = Ctx() };
+            if (Cur.Kind == Tk.Ident) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); Declared(n.Text); }
             else
             {
                 Expect("(");
                 if (!Is(")"))
                     do
                     {
-                        if (Cur.Kind == Tk.Ident && (IsPunct(1, ",") || IsPunct(1, ")"))) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); continue; }
+                        if (Cur.Kind == Tk.Ident && (IsPunct(1, ",") || IsPunct(1, ")"))) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); Declared(n.Text); continue; }
                         Type? kt = null; string? tn = null;
                         if (Cur.Kind == Tk.Keyword) kt = ArraySuffix(TypeKeyword(Next().Text)!);
                         else tn = GenericName() + ArraySuffixName();
                         var id = Next();
                         if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                         lam.Params.Add((id.Text, tn, kt, id.Pos));
+                        Declared(id.Text);
                     } while (Accept(","));
                 Expect(")");
             }
@@ -874,6 +1019,7 @@ namespace SlimCs
                 else if (Cur.Kind == Tk.Keyword) ra.DeclType = ArraySuffix(TypeKeyword(Next().Text)!);
                 else ra.DeclTypeName = GenericName() + ArraySuffixName();
                 ra.DeclName = Next().Text;
+                Declared(ra.DeclName);
                 return ra;
             }
             ra.Operand = Unary();
@@ -914,6 +1060,8 @@ namespace SlimCs
                     return new LitExpr { Pos = tok.Pos, Value = nm, Type = typeof(string) };
                 }
                 case Tk.Ident:
+                    if (_members != null && _members.Contains(tok.Text) && !_declared!.Contains(tok.Text))
+                        return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "this" }, Name = tok.Text }; // a member of the script class
                     return new NameExpr { Pos = tok.Pos, Name = tok.Text };
                 case Tk.Keyword when (tok.Text == "typeof" || tok.Text == "default") && Is("("):
                 {

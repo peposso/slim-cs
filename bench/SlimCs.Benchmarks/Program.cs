@@ -69,6 +69,7 @@ static class Quick
         Work("Fannkuch", SlimCs.Workloads.Fannkuch.Script, n => SlimCs.Workloads.Fannkuch.Native(n), 9);
         Work("NBody", SlimCs.Workloads.NBody.Script, n => SlimCs.Workloads.NBody.Native(n), 200000);
         Work("BinTrees", SlimCs.Workloads.BinaryTrees.Script, n => SlimCs.Workloads.BinaryTrees.Native(n), 12);
+        Work("BinTreesHost", SlimCs.Workloads.BinaryTrees.ScriptHost, n => SlimCs.Workloads.BinaryTrees.Native(n), 12);
         Work("AStar", SlimCs.Workloads.AStar.Script, n => SlimCs.Workloads.AStar.Native(n), 40);
         // everyday algorithms (Algorithms.cs)
         Work("QSort", SlimCs.Workloads.QuickSort.Script, n => SlimCs.Workloads.QuickSort.Native(n), 200000);
@@ -225,6 +226,7 @@ static class ProfRun
         var fk = SlimScript.Compile<int, long>("n", SlimCs.Workloads.Fannkuch.Script); One("Fannkuch", () => fk(9));
         var nb = SlimScript.Compile<int, double>("n", SlimCs.Workloads.NBody.Script); One("NBody", () => nb(20000));
         var bt = SlimScript.Compile<int, long>("n", SlimCs.Workloads.BinaryTrees.Script); One("BinTrees", () => bt(12));
+        var bth = SlimScript.Compile<int, long>("n", SlimCs.Workloads.BinaryTrees.ScriptHost); One("BinTreesHost", () => bth(12));
         var asr = SlimScript.Compile<int, long>("n", SlimCs.Workloads.AStar.Script); One("AStar", () => asr(40));
         foreach (var (name, src, n) in new[] { ("QSort", SlimCs.Workloads.QuickSort.Script, 200000), ("Crc32", SlimCs.Workloads.Crc32.Script, 1000000),
                      ("Fnv", SlimCs.Workloads.Fnv.Script, 100000), ("Sieve", SlimCs.Workloads.Sieve.Script, 2000000), ("Dict", SlimCs.Workloads.DictCount.Script, 200000) })

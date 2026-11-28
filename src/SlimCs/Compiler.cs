@@ -151,7 +151,7 @@ namespace SlimCs
                 foreach (var l in c._globals.Values)
                     globals[gi++] = new GlobalSlot { G = l.Global!, Slot = l.Slot, Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
             }
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { FreshFrames = c._captures, PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Source = source, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
+            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures, PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Source = source, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
         /// <summary>Which parameters (bit i) and the result (bit 31) are Nullable&lt;T&gt;: they live in ref slots.</summary>
@@ -215,7 +215,7 @@ namespace SlimCs
             c.HoistFunctions(stmts);
             // the script's value is its last statement; function declarations may follow it
             int lastIndex = stmts.Count - 1;
-            while (lastIndex >= 0 && stmts[lastIndex] is FuncDeclStmt) lastIndex--;
+            while (lastIndex >= 0 && (stmts[lastIndex] is FuncDeclStmt || stmts[lastIndex] is ClassDeclStmt)) lastIndex--;
             for (int i = 0; i < stmts.Count; i++)
             {
                 if (!c._inferTop && i == lastIndex && !isVoid && stmts[i] is ExprStmt last)
@@ -850,7 +850,7 @@ namespace SlimCs
                             if (!TryPlace(u.Operand, out _) && !(u.Operand is IndexExpr))
                             {
                                 // a field / property of an object (or a narrow struct field): x.f++ is x.f += 1
-                                if (!(u.Operand is MemberExpr um && (um.M!.Kind == MemberKind.Field || um.M.Kind == MemberKind.Property || um.M.Kind == MemberKind.StructField)))
+                                if (!(u.Operand is MemberExpr um && (um.M!.Kind == MemberKind.Field || um.M.Kind == MemberKind.ScriptField || um.M.Kind == MemberKind.Property || um.M.Kind == MemberKind.StructField)))
                                     throw new SlimCsException("代入できない式です", u.Pos);
                                 u.Compound = new AssignExpr { Pos = u.Pos, Op = u.Op == "++" ? "+=" : "-=", Target = u.Operand, Value = new LitExpr { Pos = u.Pos, Value = 1, Type = TInt } };
                                 Bind(u.Compound);
@@ -867,7 +867,7 @@ namespace SlimCs
                     if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
                         throw new SlimCsException($"'{an.Name}' が見つかりません (新しい変数は var で宣言します)", an.Pos);
                     var tt = Bind(a.Target);
-                    if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.Property))
+                    if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.Property))
                         throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
                     if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
                     if (a.Op == "=")
@@ -1574,6 +1574,9 @@ namespace SlimCs
                     return;
                 }
                 case EmptyStmt _:
+                    return;
+                case ClassDeclStmt cd:
+                    foreach (var (_, f) in cd.Methods) FuncDecl(f);
                     return;
                 case FuncDeclStmt fd:
                     FuncDecl(fd);

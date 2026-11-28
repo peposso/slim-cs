@@ -121,8 +121,8 @@ namespace SlimCs
             var dt = info.DelegateType;
             var inv = dt.GetMethod("Invoke")!;
             bool infer = inferFor != null; // the return type is not known: find it (the code is thrown away)
-            var pts = inferFor ?? Array.ConvertAll(inv.GetParameters(), p => p.ParameterType);
-            var ret = inv.ReturnType;
+            var pts = inferFor ?? info.SigParams ?? Array.ConvertAll(inv.GetParameters(), p => p.ParameterType);
+            var ret = info.SigRet ?? inv.ReturnType;
 
             var over = new Label();
             EmitJump(Op.Jmp, over);
@@ -213,8 +213,8 @@ namespace SlimCs
             info.Entry = entry;
             info.ParamSlots = slots;
             info.ResultSlot = resSlot;
-            info.ParamTypes = pts;
-            info.ReturnType = ret;
+            info.ParamTypes = Array.ConvertAll(pts, ScriptTypes.Erase); // the runtime types (Lam shapes)
+            info.ReturnType = ScriptTypes.Erase(ret);
             info.ValBase = baseVal; info.ValSize = _lamSizes[index].Val; info.RefBase = baseRef; info.RefSize = _lamSizes[index].Ref;
             return cache;
         }
@@ -281,11 +281,21 @@ namespace SlimCs
         void HoistFunctions(List<Stmt> stmts)
         {
             bool any = false;
-            foreach (var s in stmts) if (s is FuncDeclStmt) { any = true; break; }
+            foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt) { any = true; break; }
             if (!any) return;
             // the types in the signatures may need the usings written above the functions
             foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
+            DeclareClasses(stmts);
             foreach (var s in stmts) if (s is FuncDeclStmt fd) Hoist(fd);
+            foreach (var s in stmts)
+                if (s is ClassDeclStmt cd)
+                    for (int i = 0; i < cd.Methods.Count; i++)
+                    {
+                        var f = cd.Methods[i].Func;
+                        Hoist(f);
+                        // the method's delegate goes into its ScriptType (host calls: ScriptObject.Invoke)
+                        Emit(Op.ClsMethod, PoolIndex(cd.Type!.Class), i, _locals[f.Name].Slot);
+                    }
         }
 
         void Hoist(FuncDeclStmt fd)
@@ -296,14 +306,22 @@ namespace SlimCs
             var args = new List<Type>();
             foreach (var p in lam.Params) args.Add(p.Type ?? ResolveTypeOrThrow(p.TypeName!, p.Pos));
             if (!fd.IsVoid) args.Add(fd.ReturnType ??= ResolveTypeOrThrow(fd.ReturnTypeName!, fd.Pos));
-            foreach (var t in args) if (!IsSupported(t)) throw new SlimCsException($"型 '{t}' は使えません", fd.Pos);
+            var erased = args.ConvertAll(ScriptTypes.Erase);
+            foreach (var t in erased) if (!IsSupported(t)) throw new SlimCsException($"型 '{t}' は使えません", fd.Pos);
             var open = fd.IsVoid ? ActionTypes[n] : FuncTypes[n];
-            var dt = args.Count == 0 ? open : open.MakeGenericType(args.ToArray());
+            var dt = args.Count == 0 ? open : open.MakeGenericType(erased.ToArray());
             lam.DelegateType = dt;
             lam.Type = dt;
             if (_locals.TryGetValue(fd.Name, out var same) && same.Func != null) throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
+            for (int i = 0; i < args.Count; i++)
+                if (!ReferenceEquals(args[i], erased[i]))
+                {
+                    fd.Info.SigParams = args.GetRange(0, n).ToArray();
+                    fd.Info.SigRet = fd.IsVoid ? TVoid : args[n];
+                    break;
+                }
             fd.Patch = _code.Count + 3;
             Emit(Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled
             _lastInc = _lastMov = -1;
@@ -342,9 +360,9 @@ namespace SlimCs
             var info = call.Func!;
             var inv = (System.Reflection.MethodInfo)call.Method!;
             var ps = inv.GetParameters();
-            var ret = inv.ReturnType;
+            var ret = info.SigRet ?? inv.ReturnType;
             var srcs = new int[ps.Length];
-            for (int i = 0; i < ps.Length; i++) srcs[i] = AnyAs(call.Args[i], ps[i].ParameterType);
+            for (int i = 0; i < ps.Length; i++) srcs[i] = AnyAs(call.Args[i], info.SigParams?[i] ?? ps[i].ParameterType);
             bool hasRet = ret != TVoid;
             if (hasRet && dst < 0) dst = Temp(ret);
             var slow = new Label();
@@ -396,6 +414,78 @@ namespace SlimCs
         /// <summary>The move instruction for a value of type t (operands: dst src, plus the size for a struct).</summary>
         static int MoveOp(Type t) =>
             IsRef(t) ? Op.MovRef : IsStruct(t) ? (SlimBindings.SizeOf(t) == 12 ? Op.Mov12 : Op.MovBytes) : Is32(t) ? Op.Mov4 : Op.Mov;
+
+        /// <summary>Script classes of a statement list: their types first (members may name any of them), then the field layouts.</summary>
+        void DeclareClasses(List<Stmt> stmts)
+        {
+            foreach (var s in stmts)
+                if (s is ClassDeclStmt cd)
+                {
+                    if (cd.Type != null && _classes.TryGetValue(cd.Name, out var known) && ReferenceEquals(known, cd.Type)) continue; // hoisted again
+                    if (_classes.ContainsKey(cd.Name)) throw new SlimCsException($"クラス '{cd.Name}' は既にあります", cd.Pos); // (a host type of the same name is hidden)
+                    // the type made by an earlier compile pass is kept: types resolved then stay cached in the AST
+                    if (cd.Type == null) { var st0 = new ScriptType(cd.Name); st0.StaticType = cd.Type = new ScriptClassType(st0); }
+                    _classes[cd.Name] = cd.Type;
+                    _classList.Add(cd.Type.Class);
+                }
+            foreach (var s in stmts)
+                if (s is ClassDeclStmt cd)
+                {
+                    var st = cd.Type!.Class;
+                    if (st.Methods.Length > 0) continue; // laid out already
+                    // the first fields go into the object itself (ScriptObject.R0..R3 / V0..V3), the rest into RX / VX
+                    int val = 0, refs = 0, valX = 0, refsX = 0;
+                    foreach (var (tn, t0, name, pos) in cd.Fields)
+                    {
+                        var t = t0 ?? ResolveTypeOrThrow(tn!, pos);
+                        if (st.Fields.ContainsKey(name)) throw new SlimCsException($"フィールド '{name}' は既にあります", pos);
+                        var rt = ScriptTypes.Erase(t);
+                        if (!IsSupported(rt)) throw new SlimCsException($"型 '{t}' は使えません", pos);
+                        var f = new ScriptField { Name = name, Type = t, Runtime = rt, IsRef = IsRef(t) };
+                        if (f.IsRef)
+                        {
+                            f.Inline = refs < ScriptObject.InlineRefs;
+                            f.Offset = f.Inline ? refs++ : refsX++;
+                        }
+                        else
+                        {
+                            int size = (SlotBytes(t) + 7) & ~7;
+                            f.Inline = val + size <= ScriptObject.InlineBytes;
+                            if (f.Inline) { f.Offset = val; val += size; } else { f.Offset = valX; valX += size; }
+                        }
+                        st.Fields[name] = f;
+                    }
+                    st.ValBytes = valX; st.RefCount = refsX;
+                    st.InlineCtor = SimpleCtor(cd, st);
+                    st.Methods = new Delegate?[cd.Methods.Count];
+                    for (int i = 0; i < cd.Methods.Count; i++)
+                    {
+                        if (st.MethodIndex.ContainsKey(cd.Methods[i].Name) || st.Fields.ContainsKey(cd.Methods[i].Name))
+                            throw new SlimCsException($"メンバー '{cd.Methods[i].Name}' は既にあります", cd.Methods[i].Func.Pos);
+                        st.MethodIndex[cd.Methods[i].Name] = i;
+                    }
+                }
+        }
+
+        /// <summary>The constructor as field stores when its body is only `this.F = parameter / literal;` (else null).</summary>
+        static List<(ScriptField, int, object?)>? SimpleCtor(ClassDeclStmt cd, ScriptType st)
+        {
+            var lam = cd.Methods[0].Func.Lambda;
+            if (lam.Block is not BlockStmt b) return null;
+            var r = new List<(ScriptField, int, object?)>();
+            foreach (var s in b.Body)
+            {
+                if (s is not ExprStmt { E: AssignExpr { Op: "=", Compound: null, Target: MemberExpr { Target: NameExpr { Name: "this" }, Name: var fname }, Value: var v } }) return null;
+                if (!st.Fields.TryGetValue(fname, out var f)) return null;
+                if (v is LitExpr lit) { r.Add((f, -1, lit.Value)); continue; }
+                if (v is not NameExpr pn) return null;
+                int k = -1;
+                for (int i = 1; i < lam.Params.Count; i++) if (lam.Params[i].Name == pn.Name) k = i - 1;
+                if (k < 0) return null;
+                r.Add((f, k, null));
+            }
+            return r;
+        }
 
         void FuncDecl(FuncDeclStmt fd)
         {
