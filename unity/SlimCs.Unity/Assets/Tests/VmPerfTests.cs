@@ -27,6 +27,26 @@ namespace SlimCs.PerfTests
         static int _sinkI;
         static long _sinkL;
 
+        static List<int> ListData() { var l = new List<int>(); for (int i = 0; i < 100000; i++) l.Add(i & 7); return l; }
+
+        static Action ListFor()
+        {
+            var l = ListData();
+            var f = SlimScript.Compile<List<int>, long>("l", "long s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; s");
+            long expect = 0; for (int i = 0; i < l.Count; i++) expect += l[i];
+            Assert.AreEqual(expect, f(l));
+            return () => _sinkL = f(l);
+        }
+
+        /// <summary>Compiles with IL2CPP method pointers on (the bench itself runs after).</summary>
+        static Action Ptr(Func<Action> make)
+        {
+            bool old = SlimBindings.UseIl2CppMethodPointers;
+            SlimBindings.UseIl2CppMethodPointers = true;
+            try { return make(); }
+            finally { SlimBindings.UseIl2CppMethodPointers = old; }
+        }
+
         static (Dictionary<long, int>, List<short>) ForeachData()
         {
             var d = new Dictionary<long, int>(); var l = new List<short>();
@@ -415,6 +435,17 @@ namespace SlimCs.PerfTests
             },
 #endif
             // foreach over host collections (100k Dictionary<long, int> + 100k List<short>: not in SlimCs built-in hints, used by the player here): the struct enumerator in place vs IEnumerator<T>
+            // Dict with IL2CPP method pointers: Dictionary<int, int>.TryGetValue / set_Item are the player's own code (HasOwnCode)
+            ["Dict.SlimCsPtr"] = () => Ptr(() =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.DictCount.Script);
+                Assert.AreEqual(SlimCs.Workloads.DictCount.Native(200000), f(200000));
+                return () => _sinkL = f(200000);
+            }),
+            // List<int> by index: Count / get_Item calls (delegate invokers vs method pointers)
+            ["ListFor.Native"] = () => { var l = ListData(); return () => { long s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; _sinkL = s; }; },
+            ["ListFor.SlimCs"] = () => ListFor(),
+            ["ListFor.SlimCsPtr"] = () => Ptr(ListFor),
             ["Foreach.Native"] = () =>
             {
                 var (d, l) = ForeachData();

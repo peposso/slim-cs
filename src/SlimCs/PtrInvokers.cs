@@ -171,7 +171,8 @@ namespace SlimCs
             if (typeof(Delegate).IsAssignableFrom(dt)) return null; // Invoke is runtime-implemented
             // an instantiation over value types that IL2CPP did not compile has a fully-shared body (arguments by
             // pointer): its method pointer has another signature. Reference-type arguments share normal code.
-            if (dt.IsGenericType && Array.Exists(dt.GetGenericArguments(), a => a.IsValueType)) return null;
+            // ... unless that instantiation has its own code (the player uses it, or an AotHint): Il2CppCode.HasOwnCode
+            if (dt.IsGenericType && Array.Exists(dt.GetGenericArguments(), a => a.IsValueType) && !Il2CppCode.HasOwnCode(m)) return null;
             if (m.IsGenericMethod && Array.Exists(m.GetGenericArguments(), a => a.IsValueType)) return null;
             // a direct call would bypass virtual dispatch
             if (m is MethodInfo vm && vm.IsVirtual && !vm.IsFinal && !dt.IsSealed && !dt.IsValueType) return null;

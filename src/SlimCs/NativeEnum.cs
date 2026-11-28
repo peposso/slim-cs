@@ -17,7 +17,7 @@ namespace SlimCs
 
         static IntPtr Fn(MethodBase m) => *(IntPtr*)m.MethodHandle.Value; // native MethodInfo starts with methodPointer
 
-        public static bool HasOwnCode(MethodInfo m)
+        public static bool HasOwnCode(MethodBase m)
         {
             try
             {
@@ -28,7 +28,9 @@ namespace SlimCs
                 if (!dt.IsGenericType || !Array.Exists(dt.GetGenericArguments(), a => a.IsValueType)) return true; // shared code is real code
                 var args = Array.ConvertAll(dt.GetGenericArguments(), a => a.IsValueType ? typeof(Sentinel) : a);
                 var st = dt.GetGenericTypeDefinition().MakeGenericType(args);
-                foreach (var sm in st.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
+                const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+                MethodBase[] cands = m is ConstructorInfo ? st.GetConstructors(all) : st.GetMethods(all);
+                foreach (var sm in cands)
                     if (sm.MetadataToken == m.MetadataToken) return Fn(sm) != fn;
                 return false;
             }

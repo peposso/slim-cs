@@ -518,3 +518,18 @@ StructEnum (shared) 12.1 ms, IfaceEnum (shared) 9.2 ms, **NativeEnum 3.2 ms**. W
 
 Pitfall: a managed function pointer (`delegate*<...>`) on IL2CPP is a MethodInfo* (the generated call reads the code pointer
 out of it): calling a raw code pointer that way crashed the player. Use `delegate* unmanaged[Cdecl]` (as PtrInvokers).
+
+### Method pointers for compiled generic instantiations (2026-11-28)
+
+PtrInvokers refused every method of a generic type instantiated over value types (a not-compiled one has the fully shared
+signature). Now it accepts the ones with their own code (Il2CppCode.HasOwnCode, methods and constructors): e.g.
+Dictionary<int, int>.TryGetValue / set_Item, List<int>.Count / get_Item when the player uses those types.
+
+| row (UseIl2CppMethodPointers) | Win x64 before → ptr | Android G127D before → ptr |
+|---|---|---|
+| Dict (TryGetValue + indexer, 200k) | 13.6 → 8.0 ms | 42.6 → 21.6 ms (native 12.1) |
+| ListFor (`for` + l.Count / l[i], 100k) | 1.72 → 1.52 ms | 5.44 → 4.20 ms |
+| Foreach (Dictionary<long,int> + List<short>, unhinted) | 10.2 → 2.5 ms | 39.5 → 9.6 ms (native 1.9) |
+
+Android (ARM64) shows the same pointer pattern as Win x64 (Probe.Fgs: Dictionary<S1,S1>/<S2,S1>/<int,S2> share MoveNext and
+Current; the player's Dictionary<int,int> / List<int> have their own), so the detection holds there too.
