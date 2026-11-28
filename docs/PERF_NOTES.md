@@ -384,3 +384,15 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
 - The switch is now 226 cases (Vm_Exec 0x33fa bytes, was 0x2e00). Layout still top.
 - Fix: a script's `using` (and the parameter / result type namespaces) now wins over a registered simple name, so with both
   UnityEngine.Vector3 and System.Numerics.Vector3 exported, `Vector3` follows the script. The Vector3 / Ctor rows run again on IL2CPP.
+
+## Everyday algorithms (Algorithms.cs, 2026-11-28)
+
+| workload | n | CoreCLR | IL2CPP Win x64 | hot ops (SLIMCS_PROF) |
+|---|---|---|---|---|
+| QSort (recursive Hoare) | 200000 | 3.4x | 5.8x | LdElem4 + J{Lt,Gt}I32 pairs: the scan loops |
+| Crc32 (table) | 1000000 | 6.7x | 6.1x | `crc >> 8` on uint is ShrU32, an **Ext** op (out of the hot switch) |
+| Fnv (FNV-1a 64 over strings) | 100000 | 6.4x | 2.4x | LdChar, I32ToI64, XorI64, MulI64 (string concat dominates native) |
+| Sieve | 2000000 | 14.2x | 10.4x | `long j` loop: I32ToI64 + LeI64 + JmpIf + I64ToI32 (no I64 compare-jump ops) |
+| Dict (Dictionary<int,int> count) | 200000 | 24.2x | **56.9x** | `TryGetValue(k, out int c)` goes through **CallR** (reflection call site); `d[k] = ...` is CallD |
+
+- Next candidates: a generated wrapper (CallW) for methods with out parameters, ShrU32 into the hot switch, I64 compare-jumps.

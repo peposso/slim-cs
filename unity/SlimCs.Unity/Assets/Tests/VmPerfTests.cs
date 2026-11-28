@@ -338,6 +338,42 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.AStar.Native(40), f(40));
                 return () => _sinkL = f(40);
             },
+            // Algorithms.cs: everyday algorithms (quicksort, CRC-32, FNV-1a, sieve, Dictionary counting)
+            ["QSort.Native"] = () => () => _sinkL = SlimCs.Workloads.QuickSort.Native(200000),
+            ["QSort.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.QuickSort.Script);
+                Assert.AreEqual(SlimCs.Workloads.QuickSort.Native(200000), f(200000));
+                return () => _sinkL = f(200000);
+            },
+            ["Crc32.Native"] = () => () => _sinkL = SlimCs.Workloads.Crc32.Native(1000000),
+            ["Crc32.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.Crc32.Script);
+                Assert.AreEqual(SlimCs.Workloads.Crc32.Native(1000000), f(1000000));
+                return () => _sinkL = f(1000000);
+            },
+            ["Fnv.Native"] = () => () => _sinkL = SlimCs.Workloads.Fnv.Native(100000),
+            ["Fnv.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.Fnv.Script);
+                Assert.AreEqual(SlimCs.Workloads.Fnv.Native(100000), f(100000));
+                return () => _sinkL = f(100000);
+            },
+            ["Sieve.Native"] = () => () => _sinkL = SlimCs.Workloads.Sieve.Native(2000000),
+            ["Sieve.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.Sieve.Script);
+                Assert.AreEqual(SlimCs.Workloads.Sieve.Native(2000000), f(2000000));
+                return () => _sinkL = f(2000000);
+            },
+            ["Dict.Native"] = () => () => _sinkL = SlimCs.Workloads.DictCount.Native(200000),
+            ["Dict.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.DictCount.Script);
+                Assert.AreEqual(SlimCs.Workloads.DictCount.Native(200000), f(200000));
+                return () => _sinkL = f(200000);
+            },
             // delegate call overhead: many short calls
             ["Call.Native"] = () =>
             {
