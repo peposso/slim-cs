@@ -36,3 +36,20 @@ namespace SlimCs.Tests
         }
     }
 }
+
+namespace SlimCs.Tests
+{
+    public class RecursionLiveTests
+    {
+        [Xunit.Fact]
+        public void TempsAndRefsAcrossRecursiveCalls()
+        {
+            static long G(int n) => n < 3 ? n : G(n - 1) + G(n - 2) * (n + G(n - 3));
+            var f = SlimScript.Compile<int, long>("k", "long G(int n) => n < 3 ? n : G(n - 1) + G(n - 2) * (n + G(n - 3)); G(k)");
+            Xunit.Assert.Equal(G(14), f(14));
+            var s = SlimScript.Compile<int, string>("k", "string H(int n) { string a = \"<\" + n; if (n == 0) return a; string b = H(n - 1); return a + b + H(n / 2) + \">\"; } H(k)");
+            static string H(int n) { string a = "<" + n; if (n == 0) return a; string b = H(n - 1); return a + b + H(n / 2) + ">"; }
+            Xunit.Assert.Equal(H(6), s(6));
+        }
+    }
+}

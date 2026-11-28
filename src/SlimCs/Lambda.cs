@@ -39,7 +39,11 @@ namespace SlimCs
         public System.Collections.Generic.List<(int Pos, int What, int Index)>? Fixups;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public unsafe LamSaved Save(byte* s, object?[] refs, bool nested = false)
+        public unsafe LamSaved Save(byte* s, object?[] refs, bool nested = false) => Save(s, refs, ValSize, RefSize, nested);
+
+        /// <summary>Saves the first vlen value bytes / rlen references of the region (the slots in use at the call site).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public unsafe LamSaved Save(byte* s, object?[] refs, int vlen, int rlen, bool nested = false)
         {
             // recursion depth of the whole frame, in its header. Calls inside one VM loop only use the heap; a call that starts
             // a VM loop of its own (from the host, or in a script with try) uses the native stack, so it stops earlier.
@@ -48,27 +52,29 @@ namespace SlimCs
             // reuse a saved-region object: every one of this lambda has the same sizes (a recursive function would
             // otherwise allocate two arrays per call)
             var sv = _nFree > 0 ? _free[--_nFree]! : new LamSaved { V = new byte[ValSize], R = new object?[RefSize] };
-            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(v, s + ValBase, (uint)ValSize);
+            sv.VLen = vlen; sv.RLen = rlen;
+            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(v, s + ValBase, (uint)vlen);
             // a few references: a plain loop (Array.Copy has a fixed cost of type checks on IL2CPP); many: Array.Copy (bulk)
-            if (RefSize > SmallRefs) Array.Copy(refs, RefBase, sv.R, 0, RefSize);
-            else { var to = sv.R; for (int i = 0; i < to.Length; i++) Unsafe.As<RefSlot[]>(to)[i].V = refs[RefBase + i]; }
+            if (rlen > SmallRefs) Array.Copy(refs, RefBase, sv.R, 0, rlen);
+            else { var to = sv.R; for (int i = 0; i < rlen; i++) Unsafe.As<RefSlot[]>(to)[i].V = refs[RefBase + i]; }
             return sv;
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public unsafe void Restore(LamSaved sv, byte* s, object?[] refs)
         {
             if (*(int*)(s - 12) > 0) --*(int*)(s - 12);
-            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(s + ValBase, v, (uint)ValSize);
-            if (RefSize <= SmallRefs)
+            int vlen = sv.VLen, rlen = sv.RLen;
+            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(s + ValBase, v, (uint)vlen);
+            if (rlen <= SmallRefs)
             {
                 var from = sv.R;
-                for (int i = 0; i < from.Length; i++) { Unsafe.As<RefSlot[]>(refs)[RefBase + i].V = from[i]; Unsafe.As<RefSlot[]>(from)[i].V = null; }
+                for (int i = 0; i < rlen; i++) { Unsafe.As<RefSlot[]>(refs)[RefBase + i].V = from[i]; Unsafe.As<RefSlot[]>(from)[i].V = null; }
             }
             else
             {
-                Array.Copy(sv.R, 0, refs, RefBase, RefSize);
-                Array.Clear(sv.R, 0, RefSize); // do not keep the objects alive from the pool
+                Array.Copy(sv.R, 0, refs, RefBase, rlen);
+                Array.Clear(sv.R, 0, rlen); // do not keep the objects alive from the pool
             }
             if (_nFree == _free.Length) Array.Resize(ref _free, _free.Length * 2);
             _free[_nFree++] = sv;
@@ -108,7 +114,7 @@ namespace SlimCs
     }
 
     /// <summary>A lambda's frame region, copied out around a recursive call.</summary>
-    internal sealed class LamSaved { public byte[] V = null!; public object?[] R = null!; }
+    internal sealed class LamSaved { public byte[] V = null!; public object?[] R = null!; public int VLen, RLen; }
 
     /// <summary>Delegate target: writes the arguments into the lambda's parameter slots and runs its code.</summary>
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]

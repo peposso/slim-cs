@@ -567,3 +567,13 @@ was 20% slower on BinTrees: two barriered stores per element). Null / bounds che
 Win IL2CPP, 3 rounds: BinTrees 189 → 151 ms, BinTreesHost 181 → 141 ms; QSort 55-64 → 46-55 ms (this row moves ±15%
 between builds by itself). Next step: save only the slots live across the call (compile-time liveness) instead of
 the whole region.
+
+## Recursive calls: save only the slots in use, return path in one method
+
+- A self-recursive CallF carries two more operands: the value bytes / references of the region in use at the call
+  (`_val - base`, `_ref - base`: slots are handed out stack-wise, everything above is free). Save / Restore copy that
+  prefix only; other calls (mutual recursion, calls from nested lambdas) pass -1 = the whole region.
+- Save / Restore are AggressiveInlining (into CallFunction / ReturnSlow); a recursive return with a result of at most
+  16 bytes keeps it in locals across the restore instead of calling ReturnRecursive (stackalloc).
+- Win IL2CPP, 3 rounds: QSort 55 → 43 ms (3.6x native), Fib 2.70 → 2.44 ms; BinTrees 148 ms unchanged (its live prefix
+  is most of the region: the remaining cost there is the call machinery and NewObj, not the copies).

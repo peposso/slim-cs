@@ -131,7 +131,8 @@ namespace SlimCs
         public static unsafe int* CallFunction(int* ip, byte* s, object?[] refs, object?[] pool, int* code)
         {
             int n = ip[4];
-            return Enter(System.Runtime.CompilerServices.Unsafe.As<LambdaInfo>(pool[ip[1]]!), (int)(ip - code) + 5 + 2 * n, ip[2], ip[3], ip + 5, n, s, refs, pool, code);
+            int* live = ip + 5 + 2 * n; // value bytes / references of the region in use at the call (-1: all)
+            return Enter(System.Runtime.CompilerServices.Unsafe.As<LambdaInfo>(pool[ip[1]]!), (int)(ip - code) + 7 + 2 * n, ip[2], ip[3], ip + 5, n, s, refs, pool, code, live[0], live[1]);
         }
 
         /// <summary>
@@ -140,13 +141,13 @@ namespace SlimCs
         /// RetL comes back (no nested loop).
         /// </summary>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        static unsafe int* Enter(LambdaInfo info, int ret, int kind, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code)
+        static unsafe int* Enter(LambdaInfo info, int ret, int kind, int dst, int* a, int n, byte* s, object?[] refs, object?[] pool, int* code, int vlen = -1, int rlen = -1)
         {
             // a script with try runs on ExecEh, whose handler lookup goes by the code body the loop was entered for: nested loop
             if (info.Eh != null) { CallNested(info, kind, dst, a, n, s, refs, pool, code); return code + ret; }
             LamSaved? sv = null;
             int* busy = (int*)(s + info.BusySlot);
-            if (*busy != 0) { sv = info.Save(s, refs); CopyArgsSaved(info, sv, a, n, s, refs); }
+            if (*busy != 0) { sv = vlen < 0 ? info.Save(s, refs) : info.Save(s, refs, vlen, rlen); CopyArgsSaved(info, sv, a, n, s, refs); }
             else
             {
                 var p = info.ParamSlots;
@@ -175,6 +176,24 @@ namespace SlimCs
             {
                 *(int*)(s + info.BusySlot) = 0;
                 if (c.Kind != 0) CopyKind(c.Kind, s, refs, c.Dst, info.ResultSlot);
+            }
+            else if (c.Kind <= 2 || c.Kind == 3 || c.Kind - 16 <= 16)
+            {
+                // recursive call, result of at most 16 bytes: kept in locals across the restore (no extra call)
+                var sv = c.Sv;
+                c.Sv = null;
+                int rk = c.Kind, rs = info.ResultSlot;
+                object? rref = rk == 3 ? refs[rs] : null;
+                Abi.B16 r = default;
+                long r0 = 0;
+                if (rk == 1) r0 = *(int*)(s + rs);
+                else if (rk == 2) r0 = *(long*)(s + rs);
+                else if (rk > 3) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(&r, s + rs, (uint)(rk - 16));
+                info.Restore(sv, s, refs);
+                if (rk == 1) *(int*)(s + c.Dst) = (int)r0;
+                else if (rk == 2) *(long*)(s + c.Dst) = r0;
+                else if (rk == 3) System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[c.Dst].V = rref;
+                else if (rk > 3) System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(s + c.Dst, &r, (uint)(rk - 16));
             }
             else ReturnRecursive(info, ref c, s, refs);
             return code + ret;

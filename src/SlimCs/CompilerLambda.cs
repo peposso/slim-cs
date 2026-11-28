@@ -132,6 +132,7 @@ namespace SlimCs
             // ---- enter: own frame region, own return target ----
             var saved = (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef);
             var savedEh = (_fins, _catchEx, _owner);
+            var savedFn = (_curFn, _curBaseVal, _curBaseRef);
             _fins = new List<(Label, int)>(); _catchEx = new List<int>(); _owner = entry;
             int index = _lamSizes.Count;
             _lamSizes.Add((0, 0));
@@ -143,6 +144,7 @@ namespace SlimCs
                 _lamVal = baseVal + own.Val; _lamRef = baseRef + own.Ref; // nested lambdas go after this one's own slots
             }
             _lamDepth++;
+            _curFn = info; _curBaseVal = baseVal; _curBaseRef = baseRef;
             _localVal = _val = _outerMaxVal = baseVal;
             _localRef = _ref = _outerMaxRef = baseRef;
 
@@ -206,6 +208,7 @@ namespace SlimCs
             int nextVal = _lamVal, nextRef = _lamRef;
             (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef) = saved;
             (_fins, _catchEx, _owner) = savedEh;
+            (_curFn, _curBaseVal, _curBaseRef) = savedFn;
             _lamDepth--;
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 
@@ -362,6 +365,8 @@ namespace SlimCs
         /// slow: CallF            (saves the function's frame region around the call; also used when the script has try)
         /// end:
         /// </summary>
+        LambdaInfo? _curFn; int _curBaseVal, _curBaseRef; // the function whose body is being compiled, and where its region starts
+
         void EmitFuncCall(CallExpr call, int dst)
         {
             var info = call.Func!;
@@ -424,6 +429,10 @@ namespace SlimCs
             Mark(slow);
             _code.Add(Op.CallF); _code.Add(PoolIndex(info)); _code.Add(hasRet ? KindCode(ret) : 0); _code.Add(hasRet ? dst : 0); _code.Add(ps.Length);
             for (int i = 0; i < ps.Length; i++) { _code.Add(KindCode(ps[i].ParameterType)); _code.Add(srcs[i]); }
+            // a call of the function being compiled (recursion): only the slots in use here hold anything the code after the
+            // call reads (slots are given out stack-wise: everything above _val / _ref is free). Else -1: the whole region
+            bool self = info == _curFn;
+            _code.Add(self ? _val - _curBaseVal : -1); _code.Add(self ? _ref - _curBaseRef : -1);
             _lastInc = _lastMov = -1;
             Mark(end);
         }

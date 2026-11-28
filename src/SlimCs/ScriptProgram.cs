@@ -353,7 +353,7 @@ namespace SlimCs
                     i += n + 2;
                     continue;
                 }
-                int len = Op.Arity[op] + (op == Op.CallW ? _code[i + 3] : op == Op.CallR || op == Op.CallD ? _code[i + 2] : op == Op.CallL ? 2 * _code[i + 5] : op == Op.CallF ? 2 * _code[i + 4] : 0);
+                int len = Op.Arity[op] + (op == Op.CallW ? _code[i + 3] : op == Op.CallR || op == Op.CallD ? _code[i + 2] : op == Op.CallL ? 2 * _code[i + 5] : op == Op.CallF ? 2 * _code[i + 4] + 2 : 0);
                 for (int k = 1; k <= len; k++) sb.Append(' ').Append(_code[i + k]);
                 sb.AppendLine();
                 i += len + 1;
