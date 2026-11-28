@@ -828,6 +828,28 @@ namespace SlimCs
             return d.Substring(0, d.IndexOf('`')) + "<" + string.Join(",", Array.ConvertAll(t.GetGenericArguments(), TypeNameOf)) + ">";
         }
 
+        static bool IsScriptStruct(Type? t) => t is ScriptClassType { Class: { IsStruct: true } };
+
+        /// <summary>Whether e names a place (a variable, field, element) whose struct value is shared unless copied.</summary>
+        static bool IsStructPlace(Expr e) => e switch
+        {
+            NameExpr or MemberExpr or IndexExpr or HoleExpr => !(e is HoleExpr),
+            CastExpr c => IsStructPlace(c.Operand),
+            CondExpr c => IsStructPlace(c.Then) || IsStructPlace(c.Else),
+            _ => false,
+        };
+
+        /// <summary>A value stored into a struct place: a copy of a place's value; null / default: a zero value.</summary>
+        Expr StructValue(Expr e, Type target)
+        {
+            if (!IsScriptStruct(target)) return e;
+            if (e is LitExpr { Value: null } || e is TypeExpr { Default: true }) { var z = new StructCopyExpr { Pos = e.Pos, New = (ScriptClassType)target }; Bind(z); return z; }
+            if (!IsScriptStruct(Bind(e)) || !IsStructPlace(e)) return e;
+            var c = new StructCopyExpr { Pos = e.Pos, Operand = e };
+            Bind(c);
+            return c;
+        }
+
         Type Bind(Expr e)
         {
             if (e.Type != null) return e.Type;
@@ -844,7 +866,15 @@ namespace SlimCs
                 case MemberExpr me:
                     return BindMember(me);
                 case CallExpr ce2:
-                    return BindCall(ce2);
+                {
+                    var ct = BindCall(ce2);
+                    // struct arguments are copies (a method's receiver is not)
+                    for (int i = ce2.HasThis ? 1 : 0; i < ce2.Args.Count; i++)
+                        if (IsScriptStruct(ce2.Args[i].Type) && IsStructPlace(ce2.Args[i])) ce2.Args[i] = StructValue(ce2.Args[i], ce2.Args[i].Type!);
+                    return ct;
+                }
+                case StructCopyExpr sce:
+                    return sce.Type = sce.New ?? Bind(sce.Operand!);
                 case NewExpr ne:
                     return BindNew(ne);
                 case IndexExpr ix:
@@ -933,6 +963,7 @@ namespace SlimCs
                     if (a.Op == "=")
                     {
                         TargetLambda(a.Value, tt);
+                        a.Value = StructValue(a.Value, tt);
                         var vt = Bind(a.Value);
                         if (!ImplicitlyConvertible(vt, tt) && !ConstFits(a.Value, tt)) throw new SlimCsException((a.Target is MemberExpr am ? $"{Name(vt)} を {Name(tt)} 型の '{am.Name}' に代入できません" : a.Target is NameExpr ? $"{Name(vt)} を {Name(tt)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)" : $"{Name(vt)} を配列の要素に代入できません ({Name(tt)})"), a.Target is MemberExpr ? a.Target.Pos : a.Pos);
                     }
@@ -1243,6 +1274,11 @@ namespace SlimCs
                     return;
                 case SpanExpr se:
                     Into(se.Materialize(), dst);
+                    return;
+                case StructCopyExpr sce:
+                    if (dst < 0) dst = Temp(sce.Type!);
+                    if (sce.New != null) Emit(Op.NewObj, dst, PoolIndex(sce.New.Class));
+                    else Emit(Op.CloneS, dst, Any(sce.Operand!));
                     return;
                 case TupleExpr tu:
                     Into(tu.New!, dst);
@@ -1747,7 +1783,8 @@ namespace SlimCs
                             }
                         }
                         var local = Declare(name, t, pos);
-                        if (init != null) IntoAs(init, local.Slot, t);
+                        if (init != null) IntoAs(StructValue(init, t), local.Slot, t);
+                        else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
                         else EmitConst(local.Slot, ConvertConstDefault(t), t);
                         EndStatement();
                     }
@@ -1930,7 +1967,7 @@ namespace SlimCs
             if (_result == null && _lamDepth == 0 && SlotBytes(t) > _resBytes) throw new SlimCsException($"結果の構造体 '{t.Name}' が大きすぎます", e.Pos);
             if (_result == null) _result = t;
             if (!ImplicitlyConvertible(t, _result) && !ConstFits(e, _result)) throw new SlimCsException($"{Name(t)} を戻り値の型 {Name(_result)} にできません", e.Pos);
-            IntoAs(e, IsRef(_result) ? _resRef : _resVal, _result);
+            IntoAs(StructValue(e, _result), IsRef(_result) ? _resRef : _resVal, _result);
         }
 
         // ---- the result of a script that declares no result type (Run / Evaluate) ----

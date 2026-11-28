@@ -302,6 +302,7 @@ namespace SlimCs
         }
 
         readonly Dictionary<string, List<string>> _overloads = new Dictionary<string, List<string>>();
+        readonly Dictionary<string, string> _scriptExt = new Dictionary<string, string>(); // extension method name -> its function ("Class.M")
 
         /// <summary>A span argument passes its array, start and length (-1: to the end) to the parameters x`a, x`o, x`n.</summary>
         static void ExpandSpanArgs(CallExpr c, bool[] spanAt)
@@ -422,6 +423,11 @@ namespace SlimCs
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
             fd.Info.SpanAt = SpanParams(lam);
+            if (fd.IsExtension)
+            {
+                string bare = fd.Name.Contains("`") ? fd.Name.Substring(0, fd.Name.IndexOf('`')) : fd.Name;
+                _scriptExt[bare.Substring(bare.LastIndexOf('.') + 1)] = bare;
+            }
             for (int i = 0; i < n; i++)
                 if (lam.Params[i].Name.EndsWith("`r") && lam.Params[i].TypeName is string rtn && rtn.StartsWith("SlimCs.Ref<"))
                     (fd.Info.RefAt ??= new Type?[n])[i] = ResolveTypeOrThrow(rtn.Substring(11, rtn.Length - 12), lam.Params[i].Pos);
@@ -567,6 +573,7 @@ namespace SlimCs
                     if (_classes.ContainsKey(cd.Name)) throw new SlimCsException($"クラス '{cd.Name}' は既にあります", cd.Pos); // (a host type of the same name is hidden)
                     // the type made by an earlier compile pass is kept: types resolved then stay cached in the AST
                     if (cd.Type == null) { var st0 = new ScriptType(cd.Name); st0.StaticType = cd.Type = new ScriptClassType(st0); }
+                    cd.Type.Class.IsStruct = cd.IsStruct;
                     _classBases[cd.Type] = cd.Bases;
                     _classes[cd.Name] = cd.Type;
                     _classList.Add(cd.Type.Class);
@@ -585,6 +592,7 @@ namespace SlimCs
                         var rt = ScriptTypes.Erase(t);
                         if (!IsSupported(rt)) throw new SlimCsException($"型 '{t}' は使えません", pos);
                         var f = new ScriptField { Name = name, Type = t, Runtime = rt, IsRef = IsRef(t) };
+                        if (t is ScriptClassType fst && fst.Class.IsStruct) (st.StructFields ??= new List<(ScriptField, ScriptType)>()).Add((f, fst.Class));
                         if (f.IsRef)
                         {
                             f.Inline = refs < ScriptObject.InlineRefs;

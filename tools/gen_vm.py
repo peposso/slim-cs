@@ -223,6 +223,9 @@ add('LdFldS', 4, '{ ' + FLD.format(2, 3) + U + '.CopyBlockUnaligned(ref *(s + ip
 add('StFldS', 4, '{ ' + FLD.format(1, 2) + U + '.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); }')
 # script classes (ScriptObject.cs): NewObj dst classPool; fields: value bytes at V[off], references at R[index]
 add('NewObj', 2, 'refs[ip[1]] = ' + U + '.As<ScriptType>(pool[ip[2]])!.Alloc();')
+# script structs: CloneS dst src (a copy of the value; null stays null), FillS array classPool (new elements: zero boxes)
+add('CloneS', 2, 'refs[ip[1]] = ' + U + '.As<ScriptObject>(refs[ip[2]])?.CloneStruct();')
+add('FillS', 2, 'ScriptObject.FillStructs(refs[ip[1]], ' + U + '.As<ScriptType>(pool[ip[2]])!);')
 OBJ = 'var o = ' + U + '.As<ScriptObject>(refs[ip[{0}]]); if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); '
 # inline fields (ScriptObject.R0..R3, V0..V3) are indexed from R0 / V0; the X variants (Ext) use the overflow arrays RX / VX
 OBJX = 'var o = ' + U + '.As<ScriptObject>(refs[ip[{0}]]); if (o == null) VmHelpers.ThrowIndex(null); '  # (Ext: no code base for the error position)

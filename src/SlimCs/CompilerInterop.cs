@@ -115,6 +115,7 @@ namespace SlimCs
         Type? ResolveType(string name)
         {
             if (_enumNames.Contains(name)) return typeof(int);
+            if (_classes.TryGetValue(name, out var gsc)) return gsc; // a generic script type's copy: "Name<byte>"
             if (_typeAliases.TryGetValue(name, out var alias)) return ResolveType(alias);
             if (name.EndsWith("[]")) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
             if (name.EndsWith("?"))
@@ -566,6 +567,13 @@ namespace SlimCs
 
         Type BindCall(CallExpr c)
         {
+            // x.M(...) of a script extension method (when x's type has no member M)
+            if (c.Callee is MemberExpr em && _scriptExt.TryGetValue(em.Name, out var extFn) && Bind(em.Target) is Type ett && !IsMarker(ett)
+                && !(ett is ScriptClassType esc && esc.Class.MethodIndex.ContainsKey(em.Name)) && (ett is ScriptClassType || ett.GetMember(em.Name).Length == 0))
+            {
+                c.Args.Insert(0, em.Target);
+                c.Callee = new NameExpr { Pos = em.Pos, Name = extFn };
+            }
             if (c.Callee is MemberExpr { Name: "HasFlag" } hf && c.Args.Count == 1 && Bind(hf.Target) == TInt)
             {
                 // a script enum is an int: ScriptRanges.HasFlag(e, f)
@@ -576,6 +584,7 @@ namespace SlimCs
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodIndex.ContainsKey(sm.Name))
             {
                 c.Args.Insert(0, sm.Target);
+                c.HasThis = true;
                 c.Callee = new NameExpr { Pos = sm.Pos, Name = smt.Name + "." + sm.Name };
             }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
@@ -786,7 +795,7 @@ namespace SlimCs
             {
                 // NewObj + a call of its constructor function with the new object first
                 var hole = new HoleExpr { Pos = n.Pos, Type = t };
-                var call = new CallExpr { Pos = n.Pos, Callee = new NameExpr { Pos = n.Pos, Name = sct.Name + "..ctor" } };
+                var call = new CallExpr { Pos = n.Pos, HasThis = true, Callee = new NameExpr { Pos = n.Pos, Name = sct.Name + "..ctor" } };
                 call.Args.Add(hole);
                 call.Args.AddRange(n.Args);
                 n.ScriptCtor = call;

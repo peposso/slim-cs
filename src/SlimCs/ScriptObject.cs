@@ -27,7 +27,17 @@ namespace SlimCs
 
         public override string ToString() => Name;
 
-        internal ScriptObject Alloc() => new ScriptObject(this);
+        /// <summary>A script struct: a box per variable / field / element, copied (CloneStruct) where C# copies a value.</summary>
+        internal bool IsStruct;
+        /// <summary>Fields whose type is a script struct: a new object gets zero boxes there, a copy copies them too.</summary>
+        internal List<(ScriptField Field, ScriptType Type)>? StructFields;
+
+        internal ScriptObject Alloc()
+        {
+            var o = new ScriptObject(this);
+            if (StructFields != null) foreach (var (f, t) in StructFields) o.SetRef(f, t.Alloc());
+            return o;
+        }
 
         internal readonly Dictionary<string, ScriptProp> Props = new Dictionary<string, ScriptProp>();
 
@@ -143,6 +153,30 @@ namespace SlimCs
         }
 
         ScriptObject() { Type = null!; }
+
+        internal object? GetRef(ScriptField f) => f.Inline ? Unsafe.Add(ref R0, f.Offset) : RX![f.Offset].V;
+        internal void SetRef(ScriptField f, object? v) { if (f.Inline) Unsafe.Add(ref R0, f.Offset) = v; else RX![f.Offset].V = v; }
+
+        /// <summary>A copy of a script struct's value (its struct fields copied too).</summary>
+        internal ScriptObject CloneStruct()
+        {
+            var c = new ScriptObject(Type);
+            c.R0 = R0; c.R1 = R1; c.R2 = R2; c.R3 = R3;
+            c.V0 = V0; c.V1 = V1; c.V2 = V2; c.V3 = V3;
+            if (RX != null) Array.Copy(RX, c.RX!, RX.Length);
+            if (VX != null) Buffer.BlockCopy(VX, 0, c.VX!, 0, VX.Length);
+            if (Type.StructFields != null)
+                foreach (var (f, _) in Type.StructFields)
+                    if (GetRef(f) is ScriptObject inner) c.SetRef(f, inner.CloneStruct());
+            return c;
+        }
+
+        /// <summary>A new array of a script struct: every element a zero box.</summary>
+        internal static void FillStructs(object? array, ScriptType t)
+        {
+            var a = (object?[])array!;
+            for (int i = 0; i < a.Length; i++) a[i] = t.Alloc();
+        }
 
         internal ScriptObject(ScriptType t)
         {

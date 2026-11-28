@@ -323,3 +323,19 @@ public class PreprocessorTests
     [InlineData("#region a\nint x = 7;\n#endregion\n#pragma warning disable CS1\nx", 7)]
     public void If(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>Mutable script structs: a box per variable, copied where C# copies the value.</summary>
+public class StructTests
+{
+    [Theory]
+    [InlineData("struct P { public int X; } var a = new P(); a.X = 1; var b = a; b.X = 2; a.X * 10 + b.X", 12)]
+    [InlineData("struct P { public int X; } P a; a.X = 3; a.X", 3)]
+    [InlineData("struct P { public int X; public void Inc() { X++; } } var a = new P(); a.Inc(); a.Inc(); a.X", 2)]
+    [InlineData("struct P { public int X; } void Set(P p) { p.X = 9; } var a = new P(); Set(a); a.X", 0)]
+    [InlineData("struct P { public int X; } P Make(int v) { var p = new P(); p.X = v; return p; } var a = Make(4); var b = a; a.X++; a.X * 10 + b.X", 54)]
+    [InlineData("struct P { public int X; } class C { public P F; } var c = new C(); c.F.X = 5; var p = c.F; p.X = 1; c.F.X * 10 + p.X", 51)]
+    [InlineData("struct P { public int X; } var arr = new P[3]; arr[1].X = 7; var q = arr[1]; q.X = 1; arr[1].X * 10 + q.X + arr[0].X", 71)]
+    [InlineData("struct In { public int V; } struct Out { public In I; public int W; } var a = new Out(); a.I.V = 2; var b = a; b.I.V = 3; a.I.V * 10 + b.I.V", 23)]
+    [InlineData("struct P { public int[] A; public int O; public P(int[] a, int o) { A = a; O = o; } public int Get() { return A[O++]; } } var p = new P(new int[] { 4, 5, 6 }, 0); var q = p; p.Get(); p.Get() * 100 + q.Get() * 10 + p.O", 542)]
+    public void Value(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}

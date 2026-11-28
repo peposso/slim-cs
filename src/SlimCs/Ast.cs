@@ -17,7 +17,7 @@ namespace SlimCs
     }
     internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; }
     internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
-    internal sealed class CallExpr : Expr { public List<Expr>? Before, After; /* out / ref arguments of a script function: the cells (Compiler.ExpandRefArgs) */ public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
+    internal sealed class CallExpr : Expr { public bool HasThis; /* Args[0] is a method's receiver (not copied) */ public List<Expr>? Before, After; /* out / ref arguments of a script function: the cells (Compiler.ExpandRefArgs) */ public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
     internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; public System.Reflection.MethodInfo? Factory; /* new string(...): StringCtors (IL2CPP cannot invoke string constructors) */
         // `{ A = 1 }` / `{ 1, 2 }` / `{ ["k"] = v }`: assignments and Add calls on Hole (the new object)
         public List<Expr>? Init; public HoleExpr? Hole;
@@ -45,6 +45,8 @@ namespace SlimCs
     internal sealed class ThrowExpr : Expr { public Expr Value = null!; }
     /// <summary>`(a, b)`: a ValueTuple built as zeroed struct + Item stores (no ValueTuple.Create: IL2CPP strips it).</summary>
     internal sealed class TupleExpr : Expr { public List<Expr> Elems = new List<Expr>(); public NewExpr? New; }
+    /// <summary>A copy of a script struct value (Op.CloneS); New: a zero value (Op.NewObj) instead.</summary>
+    internal sealed class StructCopyExpr : Expr { public Expr? Operand; public ScriptClassType? New; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
     internal sealed class IndexExpr : Expr
     {
@@ -122,6 +124,7 @@ namespace SlimCs
     /// </summary>
     internal sealed class FuncDeclStmt : Stmt
     {
+        public bool IsExtension; // `static R M(this T x, ...)`: x.M(...) calls it (Compiler._scriptExt)
         public string Name = ""; public bool IsVoid; public Type? ReturnType; public string? ReturnTypeName;
         public LambdaExpr Lambda = null!;
         public LambdaInfo? Info; public int Patch; // set when hoisted: Patch is the code index of MkLambda's cache operand
@@ -133,6 +136,7 @@ namespace SlimCs
     internal sealed class ClassDeclStmt : Stmt
     {
         public string Name = "";
+        public bool IsStruct; // a mutable struct (value semantics: Compiler.StructValue)
         public List<(string? TypeName, Type? Type, string Name, int Pos)> Fields = new List<(string?, Type?, string, int)>();
         public List<(string Name, FuncDeclStmt Func)> Methods = new List<(string, FuncDeclStmt)>(); // ".ctor" included
         public List<(string? TypeName, Type? Type, string Name, bool Get, bool Set, int Pos)> Props = new List<(string?, Type?, string, bool, bool, int)>(); // with accessor methods

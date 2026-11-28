@@ -20,6 +20,7 @@ namespace SlimCs
                 foreach (var t in tokens)
                     if (t.Kind == Tk.Ident && globals.ContainsKey(t.Text) && !used!.Contains(t.Text)) used.Add(t.Text);
             var p = new Parser(tokens) { _maxNesting = maxNesting };
+            ParserGenerics.Expand(tokens);
             p._scan = Scan(tokens);
             var list = new List<Stmt>();
             while (p.Cur.Kind != Tk.Eof)
@@ -36,6 +37,7 @@ namespace SlimCs
         internal sealed class ScanInfo
         {
             public HashSet<string> Classes = new HashSet<string>();
+            public HashSet<string> Structs = new HashSet<string>(); // mutable structs (`struct S`, rewritten to class)
             public HashSet<string> Namespaces = new HashSet<string>(); // every part of a declared namespace (N.Json is Json)
             public Dictionary<string, Dictionary<string, int>> Enums = new Dictionary<string, Dictionary<string, int>>();
         }
@@ -73,6 +75,13 @@ namespace SlimCs
                 }
             }
             var s = new ScanInfo();
+            // `struct S` (not readonly / ref): a class with value semantics
+            for (int i = 0; i + 1 < t.Count; i++)
+                if (t[i].Kind == Tk.Ident && t[i].Text == "struct" && t[i + 1].Kind == Tk.Ident && !(i > 0 && t[i - 1].Text == "ref"))
+                {
+                    s.Structs.Add(t[i + 1].Text);
+                    t[i] = new Token(Tk.Ident, "class", null, t[i].Pos);
+                }
             for (int i = 0; i + 1 < t.Count; i++)
             {
                 if (t[i].Kind != Tk.Ident || t[i + 1].Kind != Tk.Ident) continue;
@@ -653,6 +662,7 @@ namespace SlimCs
             var lam = fd.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
             Expect("(");
             var prologue = new List<Stmt>();
+            if (Cur.Text == "this" && Cur.Kind != Tk.Literal && !IsPunct(1, ".") && !IsPunct(1, ",") && !IsPunct(1, ")")) { Next(); fd.IsExtension = true; }
             if (!Is(")"))
                 do
                 {
@@ -708,7 +718,7 @@ namespace SlimCs
         {
             Next(); // class
             var nameTok = Next();
-            var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text };
+            var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text, IsStruct = ScanOf.Structs.Contains(nameTok.Text) };
             if (Accept(":"))
                 do { TypeRef(out var bt, out var bn); cd.Bases.Add(bn ?? bt?.FullName ?? ""); } while (Accept(","));
             if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception") && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd);
