@@ -105,8 +105,11 @@ namespace SlimCs
             }
         }
 
+        readonly HashSet<string> _enumNames = new HashSet<string>();
+
         Type? ResolveType(string name)
         {
+            if (_enumNames.Contains(name)) return typeof(int);
             if (name.EndsWith("[]")) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
             if (name.EndsWith("?"))
             {

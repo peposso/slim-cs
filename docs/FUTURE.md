@@ -46,6 +46,13 @@ implementing a host interface (`[SlimCsScriptInterface] interface IEnemy`) for t
 
 ## Script classes: next steps
 
+Running OSS sources unchanged (tests/SlimCs.Tests/Projects, survey with `dotnet run --project tools/SlimCs.Survey -- <dir>`):
+MiniJSON runs as is. Supported for that: namespaces (flattened; `N.Json` is `Json`), static methods / fields / const
+(top-level names `Class.Member`), nested classes (moved to the top level), enums (int constants), `class X : IDisposable`
+(a cast to a listed host interface keeps the class: `using` calls its own Dispose),     escapes.
+Still missing for larger projects: inheritance / virtual / interfaces declared in scripts, static constructors / properties,
+generic script classes, structs, iterators.
+
 - Properties (`public int Hp { get; set; }` as a field, `=> expr` getters as methods), static members, object initializers.
 - Generic host collections of script classes keep the class (`List<Enemy>`: today the element type is ScriptObject).
 - Interfaces implemented by script classes for host code: source-generated proxies (`[SlimCsScriptInterface] interface IEnemy`).

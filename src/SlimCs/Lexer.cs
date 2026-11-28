@@ -235,6 +235,10 @@ namespace SlimCs
                 case 't': return '\t';
                 case 'r': return '\r';
                 case '0': return '\0';
+                case 'b': return '\b';
+                case 'f': return '\f';
+                case 'a': return '\a';
+                case 'v': return '\v';
                 case '\\': return '\\';
                 case '\'': return '\'';
                 case '"': return '"';

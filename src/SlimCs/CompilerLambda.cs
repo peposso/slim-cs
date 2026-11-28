@@ -442,8 +442,11 @@ namespace SlimCs
             IsRef(t) ? Op.MovRef : IsStruct(t) ? (SlimBindings.SizeOf(t) == 12 ? Op.Mov12 : Op.MovBytes) : Is32(t) ? Op.Mov4 : Op.Mov;
 
         /// <summary>Script classes of a statement list: their types first (members may name any of them), then the field layouts.</summary>
+        readonly Dictionary<ScriptClassType, List<string>> _classBases = new Dictionary<ScriptClassType, List<string>>();
+
         void DeclareClasses(List<Stmt> stmts)
         {
+            foreach (var s in stmts) if (s is EnumDeclStmt ed) _enumNames.Add(ed.Name);
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
                 {
@@ -451,6 +454,7 @@ namespace SlimCs
                     if (_classes.ContainsKey(cd.Name)) throw new SlimCsException($"クラス '{cd.Name}' は既にあります", cd.Pos); // (a host type of the same name is hidden)
                     // the type made by an earlier compile pass is kept: types resolved then stay cached in the AST
                     if (cd.Type == null) { var st0 = new ScriptType(cd.Name); st0.StaticType = cd.Type = new ScriptClassType(st0); }
+                    _classBases[cd.Type] = cd.Bases;
                     _classes[cd.Name] = cd.Type;
                     _classList.Add(cd.Type.Class);
                 }

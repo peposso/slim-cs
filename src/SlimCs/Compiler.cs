@@ -943,6 +943,11 @@ namespace SlimCs
                     if (ce.To == null) ce.To = ResolveTypeOrThrow(ce.ToName!, ce.Pos);
                     TargetLambda(ce.Operand, ce.To); // (Func<int, int>)(x => x + 1)
                     var t = Bind(ce.Operand);
+                    // a script object cast to a host interface its class lists (`class P : IDisposable`): stays the class, so
+                    // the interface's methods are the class's own (`((IDisposable)p).Dispose()` of a using statement)
+                    if (t is ScriptClassType sct && ce.To.IsInterface && _classBases.TryGetValue(sct, out var bases)
+                        && bases.Exists(b => b == ce.To.Name || b == ce.To.FullName || ResolveType(b) == ce.To))
+                        return ce.Type = ce.To = t;
                     if (!ExplicitlyConvertible(t, ce.To)) throw new SlimCsException($"{Name(t)} を {Name(ce.To)} にキャストできません", ce.Operand.Pos);
                     return ce.Type = ce.To;
                 }
@@ -1595,6 +1600,8 @@ namespace SlimCs
                     return;
                 }
                 case EmptyStmt _:
+                    return;
+                case EnumDeclStmt:
                     return;
                 case ClassDeclStmt cd:
                     foreach (var (_, f) in cd.Methods) FuncDecl(f);

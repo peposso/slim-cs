@@ -20,14 +20,73 @@ namespace SlimCs
                 foreach (var t in tokens)
                     if (t.Kind == Tk.Ident && globals.ContainsKey(t.Text) && !used!.Contains(t.Text)) used.Add(t.Text);
             var p = new Parser(tokens) { _maxNesting = maxNesting };
+            p._scan = Scan(tokens);
             var list = new List<Stmt>();
             while (p.Cur.Kind != Tk.Eof)
             {
                 var s = p.Statement(topLevel: true);
-                list.Add(s);
+                p.AddTop(list, s);
             }
             FoldUsings(list);
             return list;
+        }
+
+        /// <summary>Script class names and enums of a source (found before parsing: a class may be used above its declaration).</summary>
+        internal sealed class ScanInfo
+        {
+            public HashSet<string> Classes = new HashSet<string>();
+            public HashSet<string> Namespaces = new HashSet<string>(); // every part of a declared namespace (N.Json is Json)
+            public Dictionary<string, Dictionary<string, int>> Enums = new Dictionary<string, Dictionary<string, int>>();
+        }
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<Token>, ScanInfo> Scans = new System.Runtime.CompilerServices.ConditionalWeakTable<List<Token>, ScanInfo>();
+        ScanInfo? _scan;
+        ScanInfo ScanOf => _scan ??= Scans.TryGetValue(_t, out var s) ? s : new ScanInfo();
+
+        static ScanInfo Scan(List<Token> t)
+        {
+            var s = new ScanInfo();
+            for (int i = 0; i + 1 < t.Count; i++)
+            {
+                if (t[i].Kind != Tk.Ident || t[i + 1].Kind != Tk.Ident) continue;
+                if (t[i].Text == "class") s.Classes.Add(t[i + 1].Text);
+                else if (t[i].Text == "namespace")
+                    for (int k = i + 1; k < t.Count && t[k].Kind == Tk.Ident; k += 2)
+                    {
+                        s.Namespaces.Add(t[k].Text);
+                        if (t[k + 1].Text != ".") break;
+                    }
+                else if (t[i].Text == "enum" && i + 2 < t.Count && t[i + 2].Text == "{")
+                {
+                    var m = new Dictionary<string, int>();
+                    int v = 0;
+                    for (int k = i + 3; k < t.Count && t[k].Text != "}"; k++)
+                    {
+                        if (t[k].Kind != Tk.Ident) continue;
+                        string name = t[k].Text;
+                        if (t[k + 1].Text == "=")
+                        {
+                            bool neg = t[k + 2].Text == "-";
+                            var lit = t[k + (neg ? 3 : 2)];
+                            if (lit.Kind != Tk.Literal) throw new SlimCsException("enum の値は整数リテラルにしてください", lit.Pos);
+                            v = Convert.ToInt32(lit.Value) * (neg ? -1 : 1);
+                            k += neg ? 3 : 2;
+                        }
+                        m[name] = v++;
+                    }
+                    s.Enums[t[i + 1].Text] = m;
+                }
+            }
+            Scans.AddOrUpdate(t, s);
+            return s;
+        }
+
+        // static members / nested classes found inside a class: they go to the top level, before the statement being parsed
+        readonly List<Stmt> _hoisted = new List<Stmt>();
+
+        void AddTop(List<Stmt> list, Stmt s)
+        {
+            list.AddRange(_hoisted); _hoisted.Clear();
+            if (s is SpliceStmt sp) list.AddRange(sp.Body); else list.Add(s);
         }
 
         Token Cur => _t[_p];
@@ -261,7 +320,25 @@ namespace SlimCs
                 EndStatement(topLevel);
                 return new UsingStmt { Pos = pos, Namespace = ns };
             }
-            if (Cur.Kind == Tk.Ident && Cur.Text == "class" && Peek(1).Kind == Tk.Ident && IsPunct(2, "{")) return ClassDecl();
+            if (TypeDeclAt() is int k0 && k0 >= 0)
+            {
+                _p += k0; // modifiers
+                if (Cur.Text == "enum") return SkipEnum();
+                return ClassDecl();
+            }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "namespace" && Peek(1).Kind == Tk.Ident)
+            {
+                Next(); QualifiedName();
+                var sp = new SpliceStmt { Pos = pos };
+                if (Accept(";")) { while (Cur.Kind != Tk.Eof) AddTop(sp.Body, Statement(topLevel: true)); return sp; } // file-scoped
+                Expect("{");
+                while (!Accept("}"))
+                {
+                    if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                    AddTop(sp.Body, Statement(topLevel: true));
+                }
+                return sp;
+            }
             if (IsFuncDecl()) return FuncDecl();
             if (IsDeclStart())
             {
@@ -272,6 +349,29 @@ namespace SlimCs
             var e = Expression();
             EndStatement(topLevel);
             return new ExprStmt { Pos = pos, E = e };
+        }
+
+        static readonly HashSet<string> TypeModifiers = new HashSet<string> { "public", "private", "protected", "internal", "sealed", "static", "abstract", "partial", "readonly" };
+
+        /// <summary>Modifiers then `class Name` / `enum Name`: the number of modifier tokens, else -1.</summary>
+        int TypeDeclAt()
+        {
+            int k = 0;
+            while (Peek(k).Kind == Tk.Ident && TypeModifiers.Contains(Peek(k).Text)) k++;
+            var t = Peek(k);
+            if (t.Kind == Tk.Ident && (t.Text == "class" || t.Text == "enum") && Peek(k + 1).Kind == Tk.Ident && (IsPunct(k + 2, "{") || IsPunct(k + 2, ":"))) return k;
+            return -1;
+        }
+
+        /// <summary>`enum E { A, B = 2 }`: its values were read by Scan (E.A is a constant, E is int).</summary>
+        Stmt SkipEnum()
+        {
+            int pos = Next().Pos; var name = Next();
+            if (Accept(":")) TypeRef(out _, out _);
+            Expect("{");
+            while (!Accept("}")) Next();
+            Accept(";");
+            return new EnumDeclStmt { Pos = pos, Name = name.Text };
         }
 
         internal static Stmt UsingOf(UsingDeclStmt u) => MakeUsing(u.Decl, new BlockStmt { Pos = u.Pos }, u.Pos);
@@ -386,19 +486,27 @@ namespace SlimCs
         /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
         Stmt ClassDecl()
         {
-            if (_members != null) throw new SlimCsException("クラスの中にクラスは書けません", Cur.Pos);
             Next(); // class
             var nameTok = Next();
             var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text };
+            if (Accept(":"))
+                do { TypeRef(out _, out var bn); cd.Bases.Add(bn ?? ""); } while (Accept(","));
             Expect("{");
             int start = _p;
-            // pass 1: the member names (a method may use a field declared below it)
-            var members = new HashSet<string>();
-            ClassMembers(cd, members, collectOnly: true);
-            // pass 2: parse again with the names known (bare names become this.X)
-            _p = start;
-            cd.Fields.Clear(); cd.Methods.Clear();
-            ClassMembers(cd, members, collectOnly: false);
+            var outerStatics = _statics;
+            // static members: top-level names "Class.Member"; a nested class also sees its outer classes' ones
+            _statics = outerStatics != null ? new Dictionary<string, string>(outerStatics) : new Dictionary<string, string>();
+            try
+            {
+                // pass 1: the member names (a method may use a field declared below it)
+                var members = new HashSet<string>();
+                ClassMembers(cd, members, collectOnly: true);
+                // pass 2: parse again with the names known (bare names become this.X / Class.X)
+                _p = start;
+                cd.Fields.Clear(); cd.Methods.Clear();
+                ClassMembers(cd, members, collectOnly: false);
+            }
+            finally { _statics = outerStatics; }
             return cd;
         }
 
@@ -462,6 +570,20 @@ namespace SlimCs
             return true;
         }
 
+        Dictionary<string, string>? _statics;
+
+        void SkipBalanced()
+        {
+            int depth = 0;
+            do
+            {
+                if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                var t = Next();
+                if (t.Kind == Tk.Punct && t.Text == "{") depth++;
+                else if (t.Kind == Tk.Punct && t.Text == "}") depth--;
+            } while (depth > 0);
+        }
+
         void ClassMembers(ClassDeclStmt cd, HashSet<string> members, bool collectOnly)
         {
             var inits = new List<Stmt>();
@@ -472,10 +594,25 @@ namespace SlimCs
                 while (!Accept("}"))
                 {
                     if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
-                    while (Cur.Kind == Tk.Ident && Modifiers.Contains(Cur.Text)) Next();
-                    if (Cur.Kind == Tk.Ident && (Cur.Text == "static" || Cur.Text == "const")) throw new SlimCsException("スクリプトのクラスに static / const メンバは書けません", Cur.Pos);
+                    if (TypeDeclAt() is int tk && tk >= 0)
+                    {
+                        // a nested class / enum: a top-level one (its name stays as it is)
+                        if (collectOnly) { _p += tk; Next(); Next(); while (!Is("{")) Next(); SkipBalanced(); Accept(";"); continue; }
+                        var om = _members; var od = _declared;
+                        _members = null; _declared = null;
+                        try { _hoisted.Add(Statement()); }
+                        finally { _members = om; _declared = od; }
+                        continue;
+                    }
+                    bool isStatic = false;
+                    while (Cur.Kind == Tk.Ident && (Modifiers.Contains(Cur.Text) || Cur.Text == "static" || Cur.Text == "const"))
+                    {
+                        var mt = Next();
+                        if (mt.Text == "static" || mt.Text == "const") isStatic = true;
+                    }
                     _members = collectOnly ? null : members;
                     _declared = collectOnly ? null : new HashSet<string> { "this" };
+                    if (isStatic) { StaticMember(cd, collectOnly); continue; }
                     if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "("))
                     {
                         // constructor
@@ -677,16 +814,48 @@ namespace SlimCs
         /// <summary>A fresh copy of a lambda's AST (the binder annotates trees, so inference binds a copy).</summary>
         internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)new Parser(lam.Tokens!)
         {
-            _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null,
+            _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
         }.Lambda();
 
         /// <summary>A fresh copy of a function's `=> expr` body (the AST of one use is bound in place: it cannot be shared).</summary>
         internal static Expr ReparseBody(LambdaExpr lam) => new Parser(lam.Tokens!)
         {
-            _p = lam.BodyStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null,
+            _p = lam.BodyStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
         }.Expression();
 
-        (HashSet<string> Members, HashSet<string> Declared)? Ctx() => _members != null ? (_members, new HashSet<string>(_declared!)) : ((HashSet<string>, HashSet<string>)?)null;
+        (HashSet<string> Members, HashSet<string> Declared, Dictionary<string, string>? Statics)? Ctx() =>
+            _members != null ? (_members, new HashSet<string>(_declared!), _statics) : ((HashSet<string>, HashSet<string>, Dictionary<string, string>?)?)null;
+
+        /// <summary>
+        /// `static` / `const` member of class cd: a top-level function / variable named "Class.Name" (no `this`). Pass 1 only
+        /// records the name; pass 2 parses it into the hoisted statements.
+        /// </summary>
+        void StaticMember(ClassDeclStmt cd, bool collectOnly)
+        {
+            if (IsFuncDecl())
+            {
+                int at = _p;
+                var fd = FuncDecl2();
+                _statics![fd.Name] = cd.Name + "." + fd.Name;
+                if (!collectOnly) { fd.Name = cd.Name + "." + fd.Name; _hoisted.Add(fd); }
+                return;
+            }
+            if (cd.Name == Cur.Text && IsPunct(1, "(")) throw new SlimCsException("static コンストラクタはまだ使えません", Cur.Pos);
+            TypeRef(out var ft, out var ftn);
+            if (Cur.Kind == Tk.Ident && (IsPunct(1, "{") || IsPunct(1, "=>"))) throw new SlimCsException("static プロパティはまだ使えません", Cur.Pos);
+            var decl = new DeclStmt { Pos = Cur.Pos, DeclType = ft, DeclTypeName = ftn };
+            do
+            {
+                var id = Next();
+                if (id.Kind != Tk.Ident) throw new SlimCsException("フィールドの名前が必要です", id.Pos);
+                _statics![id.Text] = cd.Name + "." + id.Text;
+                Expr? init = null;
+                if (Accept("=")) init = Expression();
+                decl.Vars.Add((cd.Name + "." + id.Text, init, id.Pos));
+            } while (Accept(","));
+            Expect(";");
+            if (!collectOnly) _hoisted.Add(decl);
+        }
 
         string TypeArg()
         {
@@ -808,7 +977,24 @@ namespace SlimCs
         {
             type = null; name = null;
             if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); }
-            else name = GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+            else
+            {
+                name = GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+                if (EnumType(name) is Type et) { type = et; name = null; }
+            }
+        }
+
+        /// <summary>A script enum is int (E, E?, E[]...).</summary>
+        Type? EnumType(string name)
+        {
+            int cut = name.IndexOfAny(new[] { '?', '[' });
+            string bare = cut < 0 ? name : name.Substring(0, cut);
+            if (!ScanOf.Enums.ContainsKey(bare)) return null;
+            Type t = typeof(int);
+            string rest = cut < 0 ? "" : name.Substring(cut);
+            if (rest.StartsWith("?")) { t = typeof(int?); rest = rest.Substring(1); }
+            while (rest.StartsWith("[")) { int close = rest.IndexOf(']'); int rank = close; t = rank == 1 ? t.MakeArrayType() : t.MakeArrayType(rank); rest = rest.Substring(close + 1); }
+            return t;
         }
 
         // a ?? b (right-associative, binds looser than ||)
@@ -1141,6 +1327,20 @@ namespace SlimCs
                     string nm = x is NameExpr nx ? nx.Name : x is MemberExpr mx ? mx.Name : throw new SlimCsException("nameof には名前が必要です", x.Pos);
                     return new LitExpr { Pos = tok.Pos, Value = nm, Type = typeof(string) };
                 }
+                case Tk.Ident when ScanOf.Namespaces.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)):
+                    Next();
+                    return Primary(); // a script namespace: N.Json is Json
+                case Tk.Ident when ScanOf.Enums.TryGetValue(tok.Text, out var en) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)):
+                {
+                    Next(); var m = Next();
+                    if (!en.TryGetValue(m.Text, out int ev)) throw new SlimCsException($"{tok.Text} に {m.Text} はありません", m.Pos);
+                    return new LitExpr { Pos = tok.Pos, Value = ev, Type = typeof(int) };
+                }
+                case Tk.Ident when ScanOf.Classes.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)):
+                    Next();
+                    return new NameExpr { Pos = tok.Pos, Name = tok.Text + "." + Next().Text }; // a static member
+                case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)):
+                    return new NameExpr { Pos = tok.Pos, Name = sname };
                 case Tk.Ident:
                     if (_members != null && _members.Contains(tok.Text) && !_declared!.Contains(tok.Text))
                         return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "this" }, Name = tok.Text }; // a member of the script class

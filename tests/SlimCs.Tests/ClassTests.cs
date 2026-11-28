@@ -82,7 +82,6 @@ var c = new Counter(); c.Twice(4); c.Get()
     [Theory]
     [InlineData("class A { public int X; } var a = new A(); a.Y", "Y")]
     [InlineData("class A { public int X; } class B { public int X; } A a = new B(); 0", "B")]
-    [InlineData("class A { public static int X; } 0", "static")]
     public void Errors(string src, string part)
     {
         var ex = Assert.Throws<SlimCsException>(() => SlimScript.Run(src));
