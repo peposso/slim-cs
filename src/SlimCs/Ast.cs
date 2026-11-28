@@ -12,10 +12,10 @@ namespace SlimCs
     internal sealed class LitExpr : Expr { public object? Value; }
     internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; }
     internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; public AssignExpr? Compound; }
-    internal sealed class BinaryExpr : Expr { public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
+    internal sealed class BinaryExpr : Expr { public CallExpr? ScriptOp; /* a script class's operator: Class.op_Addition(l, r) */ public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
         public Expr? Lifted; // an operand is a Nullable<T>: the expression that does the same on the values (null when one is null)
     }
-    internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; }
+    internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; public CallExpr? ScriptSet; /* x[i] = v of a script indexer: set_Item(x, i, v) */ }
     internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
     internal sealed class CallExpr : Expr { public bool HasThis; /* Args[0] is a method's receiver (not copied) */ public List<Expr>? Before, After; /* out / ref arguments of a script function: the cells (Compiler.ExpandRefArgs) */ public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
     internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; public System.Reflection.MethodInfo? Factory; /* new string(...): StringCtors (IL2CPP cannot invoke string constructors) */
@@ -53,6 +53,7 @@ namespace SlimCs
         public Expr Target = null!; public List<Expr> Args = new List<Expr>();
         public Type? Elem;                                  // array element type (null: indexer property)
         public System.Reflection.PropertyInfo? Indexer;
+        public CallExpr? ScriptGet; // a script class's indexer: this[...] is get_Item(target, args)
         public int CachedArr = -1, CachedIdx = -1;          // set while compiling a compound assignment / ++
         public int Off;                                     // a[i + 3]: the constant part of the index (the element op adds it)
     }

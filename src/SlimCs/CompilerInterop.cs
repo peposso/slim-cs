@@ -569,7 +569,7 @@ namespace SlimCs
         {
             // x.M(...) of a script extension method (when x's type has no member M)
             if (c.Callee is MemberExpr em && _scriptExt.TryGetValue(em.Name, out var extFn) && Bind(em.Target) is Type ett && !IsMarker(ett)
-                && !(ett is ScriptClassType esc && esc.Class.MethodOwner(em.Name) != null) && (ett is ScriptClassType || ett.GetMember(em.Name).Length == 0))
+                && !(ett is ScriptClassType esc && esc.Class.MethodOwner(em.Name) != null) && (ett is ScriptClassType || ett.IsArray || ett.GetMember(em.Name).Length == 0))
             {
                 c.Args.Insert(0, em.Target);
                 c.Callee = new NameExpr { Pos = em.Pos, Name = extFn };
@@ -805,6 +805,7 @@ namespace SlimCs
                 return t;
             }
             if ((IsStruct(t) || IsBoxed(t)) && n.Args.Count == 0) { n.Type = t; BindInitializer(n); return t; } // zero-init
+            if ((t.IsPrimitive || t.IsEnum) && n.Args.Count == 0 && n.Init == null) return n.Type = t; // new int() (a generic's new T()): 0
             if (t == typeof(string))
             {
                 // IL2CPP: string constructors cannot be called (by reflection or pointer: "redirected to String.CreateString")
@@ -1359,6 +1360,7 @@ namespace SlimCs
 
         void IntoNew(NewExpr n, int dst)
         {
+            if ((n.Type!.IsPrimitive || n.Type.IsEnum) && n.Ctor == null && n.ScriptCtor == null) { if (dst >= 0) EmitConst(dst, ConvertConstDefault(n.Type), n.Type); return; }
             if (n.ScriptCtor is CallExpr sc && n.Init == null && ((ScriptClassType)n.Type!).Class.InlineCtor is { } inline)
             {
                 // the constructor expanded: arguments (in order), NewObj, the field stores

@@ -133,6 +133,8 @@ namespace SlimCs
             var saved = (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef);
             var savedEh = (_fins, _catchEx, _owner);
             var savedFn = (_curFn, _curBaseVal, _curBaseRef);
+            var savedInPlace = _inPlace;
+            _inPlace = InPlaceNames((object?)lam.Block ?? lam.Body, _mutating);
             _fins = new List<(Label, int)>(); _catchEx = new List<int>(); _owner = entry;
             int index = _lamSizes.Count;
             _lamSizes.Add((0, 0));
@@ -209,6 +211,7 @@ namespace SlimCs
             (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef) = saved;
             (_fins, _catchEx, _owner) = savedEh;
             (_curFn, _curBaseVal, _curBaseRef) = savedFn;
+            _inPlace = savedInPlace;
             _lamDepth--;
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 
@@ -288,6 +291,7 @@ namespace SlimCs
             if (!any) return;
             // the types in the signatures may need the usings written above the functions
             foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
+            _mutating.UnionWith(MutatingMethods(stmts));
             DeclareClasses(stmts);
             foreach (var s in stmts) if (s is FuncDeclStmt fd) Hoist(fd);
             foreach (var s in stmts)
@@ -423,6 +427,12 @@ namespace SlimCs
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
             fd.Info.SpanAt = SpanParams(lam);
+            {
+                // struct parameters the function never changes in place: callers pass their box (no copy)
+                var inPlace = InPlaceNames((object?)lam.Block ?? lam.Body, _mutating);
+                fd.Info.CopyParam = new bool[n];
+                for (int i = 0; i < n; i++) fd.Info.CopyParam[i] = inPlace.Contains(lam.Params[i].Name);
+            }
             if (fd.IsExtension)
             {
                 string bare = fd.Name.Contains("`") ? fd.Name.Substring(0, fd.Name.IndexOf('`')) : fd.Name;

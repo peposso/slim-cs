@@ -85,5 +85,17 @@ return enc.Length * 1000L + bad + dec.Width + dec.Height;
             var f = SlimScript.Compile<int, long>("n", BigGustave() + File.ReadAllText(Path.Combine(System.AppContext.BaseDirectory, "Projects", "BigGustave", "driver.txt")));
             Assert.Equal(41463936L, f(128)); // the native result (bench Png)
         }
+    
+        [Fact]
+        public void SafeStbImageSharp_DecodesJpegAndPng()
+        {
+            var dir = Path.Combine(System.AppContext.BaseDirectory, "Projects", "SafeStbImageSharp");
+            var files = new List<string>(Directory.GetFiles(dir, "*.cs"));
+            files.Sort(System.StringComparer.Ordinal);
+            var sb = new System.Text.StringBuilder();
+            foreach (var f in files) sb.Append(File.ReadAllText(f)).Append('\n');
+            var fn = SlimScript.Compile<int, long>("n", sb + File.ReadAllText(Path.Combine(dir, "driver.txt")));
+            Assert.Equal(3078749L, fn(1)); // the native result (bench Stb)
+        }
     }
 }

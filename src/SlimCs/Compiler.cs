@@ -212,6 +212,7 @@ namespace SlimCs
                 c.Emit(Op.ConstRef, 0, c.PoolIndex(null));
             }
             c.HoistFunctions(stmts);
+            foreach (var s in stmts) if (!(s is FuncDeclStmt || s is ClassDeclStmt)) c._inPlace.UnionWith(InPlaceNames(s, c._mutating)); // the script's own statements (functions are analyzed on their own: CompilerStructs)
             // the script's value is its last statement; function declarations may follow it
             int lastIndex = stmts.Count - 1;
             while (lastIndex >= 0 && (stmts[lastIndex] is FuncDeclStmt || stmts[lastIndex] is ClassDeclStmt)) lastIndex--;
@@ -432,6 +433,7 @@ namespace SlimCs
         static bool StdImplicit(Type from, Type to)
         {
             if (from == to) return true;
+            if (to is ScriptClassType && from == typeof(ScriptObject)) return true; // a delegate's erased result / parameter (not checked)
             if (from == TNull) return IsRef(to) && !IsBoxedStruct(to);
             if (IsNullable(to) && !IsNullable(from)) return StdImplicit(from, Nullable.GetUnderlyingType(to)!); // T -> T?
             int nf = Num(from);
@@ -839,12 +841,17 @@ namespace SlimCs
             _ => false,
         };
 
-        /// <summary>A value stored into a struct place: a copy of a place's value; null / default: a zero value.</summary>
-        Expr StructValue(Expr e, Type target)
+        /// <summary>
+        /// A value stored into a struct place: a copy of a place's value; null / default: a zero value.
+        /// into: the local variable it goes into (null: a field / element / argument the caller decides on): no copy when
+        /// neither that variable nor the place's root is changed in place in this function (CompilerStructs).
+        /// </summary>
+        Expr StructValue(Expr e, Type target, string? into = null)
         {
             if (!IsScriptStruct(target)) return e;
             if (e is LitExpr { Value: null } || e is TypeExpr { Default: true }) { var z = new StructCopyExpr { Pos = e.Pos, New = (ScriptClassType)target }; Bind(z); return z; }
             if (!IsScriptStruct(Bind(e)) || !IsStructPlace(e)) return e;
+            if (into != null && !_inPlace.Contains(into) && Root(e) is string r && !_inPlace.Contains(r) && !(e is CondExpr)) return e;
             var c = new StructCopyExpr { Pos = e.Pos, Operand = e };
             Bind(c);
             return c;
@@ -869,8 +876,9 @@ namespace SlimCs
                 {
                     var ct = BindCall(ce2);
                     // struct arguments are copies (a method's receiver is not)
+                    var cp = (ce2.Callee as NameExpr)?.Local?.Func?.CopyParam;
                     for (int i = ce2.HasThis ? 1 : 0; i < ce2.Args.Count; i++)
-                        if (IsScriptStruct(ce2.Args[i].Type) && IsStructPlace(ce2.Args[i])) ce2.Args[i] = StructValue(ce2.Args[i], ce2.Args[i].Type!);
+                        if (IsScriptStruct(ce2.Args[i].Type) && IsStructPlace(ce2.Args[i]) && (cp == null || i >= cp.Length || cp[i])) ce2.Args[i] = StructValue(ce2.Args[i], ce2.Args[i].Type!);
                     return ct;
                 }
                 case StructCopyExpr sce:
@@ -934,6 +942,15 @@ namespace SlimCs
                             return u.Type = UProm(t);
                         case "++":
                         case "--":
+                            if (t is ScriptClassType && ScriptOperator(t, u.Op == "++" ? "op_Increment" : "op_Decrement") is string incf)
+                            {
+                                // x++ of a script class: x = op_Increment(x)
+                                var call = new CallExpr { Pos = u.Pos, Callee = new NameExpr { Pos = u.Pos, Name = incf } };
+                                call.Args.Add(u.Operand);
+                                u.Compound = new AssignExpr { Pos = u.Pos, Op = "=", Target = u.Operand, Value = call };
+                                Bind(u.Compound);
+                                return u.Type = t;
+                            }
                             if (!IsNumeric(t) && !t.IsEnum) break;
                             if (u.Operand is NameExpr un && un.Local != null && un.Local.ReadOnly)
                                 throw new SlimCsException(un.Local.Global != null ? $"'{un.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{un.Name}' には代入できません", u.Pos);
@@ -957,13 +974,23 @@ namespace SlimCs
                     if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
                         throw new SlimCsException($"'{an.Name}' が見つかりません (新しい変数は var で宣言します)", an.Pos);
                     var tt = Bind(a.Target);
+                    if (a.Target is IndexExpr { ScriptGet: { } sg } six)
+                    {
+                        // x[i] = v / x[i] op= v of a script indexer: set_Item(x, i, v) (op=: with get_Item(x, i) op v)
+                        var own = ((ScriptClassType)six.Target.Type!).Class.MethodOwner("set_Item") ?? throw new SlimCsException("このインデクサには set がありません", a.Pos);
+                        Expr v = a.Op == "=" ? a.Value : new CastExpr { Pos = a.Pos, To = tt, Operand = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = sg, Right = a.Value } };
+                        a.ScriptSet = new CallExpr { Pos = a.Pos, HasThis = true, Callee = new NameExpr { Pos = a.Pos, Name = own.Name + ".set_Item" } };
+                        a.ScriptSet.Args.Add(six.Target); a.ScriptSet.Args.AddRange(six.Args); a.ScriptSet.Args.Add(v);
+                        Bind(a.ScriptSet);
+                        return a.Type = tt;
+                    }
                     if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.ScriptProperty || tm.M.Kind == MemberKind.Property))
                         throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
                     if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
                     if (a.Op == "=")
                     {
                         TargetLambda(a.Value, tt);
-                        a.Value = StructValue(a.Value, tt);
+                        a.Value = StructValue(a.Value, tt, a.Target is NameExpr { Local: { } } atn ? atn.Name : null);
                         var vt = Bind(a.Value);
                         if (!ImplicitlyConvertible(vt, tt) && !ConstFits(a.Value, tt)) throw new SlimCsException((a.Target is MemberExpr am ? $"{Name(vt)} を {Name(tt)} 型の '{am.Name}' に代入できません" : a.Target is NameExpr ? $"{Name(vt)} を {Name(tt)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)" : $"{Name(vt)} を配列の要素に代入できません ({Name(tt)})"), a.Target is MemberExpr ? a.Target.Pos : a.Pos);
                     }
@@ -973,7 +1000,7 @@ namespace SlimCs
                         var bt = BindBinary(bin);
                         // C#: x op= y needs y to convert implicitly to x's type (int += double is an error), except shifts
                         var rt = Bind(a.Value);
-                        bool rightFits = bin.Op == "<<" || bin.Op == ">>" || tt == TString || bin.OpMethod != null || bin.Lifted != null
+                        bool rightFits = bin.Op == "<<" || bin.Op == ">>" || tt == TString || bin.OpMethod != null || bin.ScriptOp != null || bin.Lifted != null
                             || ImplicitlyConvertible(rt, tt) || ConstFits(a.Value, tt);
                         if (!rightFits) throw new SlimCsException($"{Name(rt)} を {Name(tt)} の変数に複合代入できません (暗黙の変換がありません)", a.Pos);
                         if (!ExplicitlyConvertible(bt, tt) || (bt == TString) != (tt == TString) || (IsStruct(tt) && bt != tt))
@@ -987,8 +1014,8 @@ namespace SlimCs
                     if (Bind(c.Cond) != TBool) throw new SlimCsException("条件は bool でなければなりません", c.Cond.Pos);
                     var ta = Bind(c.Then);
                     var tb = Bind(c.Else);
-                    if (ImplicitlyConvertible(tb, ta)) return c.Type = ta;
-                    if (ImplicitlyConvertible(ta, tb)) return c.Type = tb;
+                    if (ImplicitlyConvertible(tb, ta) || ConstFits(c.Else, ta)) return c.Type = ta;
+                    if (ImplicitlyConvertible(ta, tb) || ConstFits(c.Then, tb)) return c.Type = tb;
                     throw new SlimCsException($"{Name(ta)} と {Name(tb)} の型が合いません", c.Pos);
                 }
                 case IsExpr ie:
@@ -1072,11 +1099,25 @@ namespace SlimCs
             }
         }
 
+        /// <summary>The function of a script class's operator (on either operand's class or a base), or null.</summary>
+        string? ScriptOperator(Type t, string name)
+        {
+            for (var k = (t as ScriptClassType)?.Class; k != null; k = k.Base)
+                if (_locals.TryGetValue(k.Name + "." + name, out var f) && f.Func != null) return k.Name + "." + name;
+            return null;
+        }
+
         Type BindBinary(BinaryExpr b)
         {
             var l = Bind(b.Left);
             var r = Bind(b.Right);
             if (l == TVoid || r == TVoid) throw new SlimCsException("値のない式です", b.Pos);
+            if ((l is ScriptClassType || r is ScriptClassType) && Parser.OperatorName(b.Op, 2) is string opn && (ScriptOperator(l, opn) ?? ScriptOperator(r, opn)) is string opf)
+            {
+                b.ScriptOp = new CallExpr { Pos = b.Pos, Callee = new NameExpr { Pos = b.Pos, Name = opf } };
+                b.ScriptOp.Args.Add(b.Left); b.ScriptOp.Args.Add(b.Right);
+                return b.Type = Bind(b.ScriptOp);
+            }
             if (b.Op == "??" && l == TNull && r != TNull && !IsMarker(r)) { b.Lifted = b.Right; return b.Type = r; }
             if (b.Op == "??")
             {
@@ -1339,6 +1380,7 @@ namespace SlimCs
                 case AssignExpr a:
                 {
                     int slot;
+                    if (a.ScriptSet != null) { Into(a.ScriptSet, -1); if (dst >= 0) Into(((IndexExpr)a.Target).ScriptGet!, dst); return; }
                     if (a.Target is IndexExpr tix) { AssignIndex(a, tix, dst); return; }
                     if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
                     else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
@@ -1519,6 +1561,7 @@ namespace SlimCs
 
         void Binary(BinaryExpr b, int dst)
         {
+            if (b.ScriptOp != null) { Into(b.ScriptOp, dst); return; }
             var t = b.Type!;
             if (b.Lifted != null) { Into(b.Lifted, dst); return; }
             if (dst < 0) dst = Temp(t);
@@ -1783,7 +1826,7 @@ namespace SlimCs
                             }
                         }
                         var local = Declare(name, t, pos);
-                        if (init != null) IntoAs(StructValue(init, t), local.Slot, t);
+                        if (init != null) IntoAs(StructValue(init, t, name), local.Slot, t);
                         else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
                         else EmitConst(local.Slot, ConvertConstDefault(t), t);
                         EndStatement();

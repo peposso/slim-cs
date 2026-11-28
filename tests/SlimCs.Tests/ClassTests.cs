@@ -337,6 +337,11 @@ public class StructTests
     [InlineData("struct P { public int X; } var arr = new P[3]; arr[1].X = 7; var q = arr[1]; q.X = 1; arr[1].X * 10 + q.X + arr[0].X", 71)]
     [InlineData("struct In { public int V; } struct Out { public In I; public int W; } var a = new Out(); a.I.V = 2; var b = a; b.I.V = 3; a.I.V * 10 + b.I.V", 23)]
     [InlineData("struct P { public int[] A; public int O; public P(int[] a, int o) { A = a; O = o; } public int Get() { return A[O++]; } } var p = new P(new int[] { 4, 5, 6 }, 0); var q = p; p.Get(); p.Get() * 100 + q.Get() * 10 + p.O", 542)]
+    // shared boxes must not show: the source changed in place after the copy, a callee changing its parameter
+    [InlineData("struct P { public int X; } var a = new P(); a.X = 1; var b = a; a.X = 5; b.X * 10 + a.X", 15)]
+    [InlineData("struct P { public int X; public void Set(int v) { X = v; } } var a = new P(); var b = a; a.Set(4); b.X * 10 + a.X", 4)]
+    [InlineData("struct P { public int X; } int Peek(P p) => p.X; void Poke(P p) { p.X = 8; } var a = new P(); a.X = 3; Poke(a); Peek(a)", 3)]
+    [InlineData("struct P { public int X; } var arr = new P[2]; var e = arr[0]; arr[0].X = 6; e.X * 10 + arr[0].X", 6)]
     public void Value(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
 

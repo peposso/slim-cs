@@ -757,3 +757,49 @@ Fixes:
 
 Android also moved Loop / Fib / Float by +19-28%. Today's changes do not touch those rows, and the Android script
 compares with the last run, not ABBA, so this is likely code-placement noise; the Win ABBA run did not show it.
+
+## SafeStbImageSharp (stb_image port: JPEG / PNG / zlib in pure C#) as a script (2026-11-29)
+
+SafeStbImageSharp (public domain, tests/SlimCs.Tests/Projects/SafeStbImageSharp, all of src/) decodes a 128x128 JPEG
+(quality 85, 4:2:0) and a 128x128 RGBA PNG, both made with Pillow and embedded as base64 in tools/stb_driver.cs.txt.
+Inflate, Huffman decoding, the IDCT and YCbCr conversion all run as script.
+
+| | native | SlimCs | ratio |
+|---|---|---|---|
+| CoreCLR | 1.90 ms | 19.8 ms | 10.4x |
+| IL2CPP Win x64 | 1.50 ms | 22.3 ms | 14.8x |
+
+Language support added:
+- `#if` / `#elif` / `#else` / `#endif` (no symbols are defined)
+- generic types and methods, monomorphized on the tokens (ParserGenerics)
+- script extension methods
+- inheritance with static dispatch
+- mutable structs
+- indexers, operator overloads, `delegate` declarations
+- `T? Name(...)` return types, and `S?` parameters of a script struct
+- a member wins over a type of the same name
+
+**Mutable script structs** are a ScriptObject box per variable, field and element:
+- A copy (Op.CloneS) is made where C# copies the value.
+- A zero box is made where C# zero-initializes: fields, arrays (Op.FillS), locals without a value, `default`.
+- `this` is the box itself, so a method changes its caller's value.
+- We first planned `StrongBox<ValueTuple>`. A boxed host struct goes through the slow host field path and is cloned
+  on every write, while ScriptObject has the fast LdOF / StOF ops.
+
+**Copy elision** (CompilerStructs):
+- Before it, CloneS was 71% of the time at 186 ns each, about 48k copies per run.
+- A variable or parameter that is never changed in place keeps the box it was given. In place means a field store, a
+  mutating set_Item, a call of a method that changes `this` (found by a fixed-point pass over the script's methods), or
+  passing by ref.
+- `x = v` and `x++` through `operator ++` replace the box, so they do not count.
+- Callers skip the copy for parameters the callee never changes in place.
+- It cut the copies to almost none. The rest is calls: the decoder's small helpers are not inlined.
+- `{ return expr; }` bodies (indexer `get`, for example) now inline like `=> expr`.
+
+**Compile time**: about 120 ms steady for 5.4k lines on CoreCLR (160 ms in quick).
+- The in-place analysis walks the AST by reflection.
+- Walking whole function bodies from the top-level statements cost 320 ms per compile. Now functions are analyzed on
+  their own and the result is cached per body.
+
+**IL2CPP**: Mono's System.Type throws "Derived classes must provide an implementation" for members a TypeDelegator
+leaves out. ScriptArrayType now implements `GetArrayRank`.

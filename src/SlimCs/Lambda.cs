@@ -17,6 +17,7 @@ namespace SlimCs
         // the static signature when it has script classes (the delegate type has them erased to ScriptObject)
         public Type[]? SigParams; public Type? SigRet;
         public bool[]? SpanAt;
+        public bool[]? CopyParam; // per parameter: changed in place by the function (a struct argument is then copied)
         public Type?[]? RefAt; // per parameter: the element type of an out / ref parameter's cell (its declared type, not erased) // per parameter: the first of a span's three (Compiler.ExpandSpanArgs)
         public Expr?[]? Defaults; // per parameter: the default value (null: required)
         public LambdaExpr? InlineLam; // `=> expr` that only reads its parameters: calls compile a copy of it in place

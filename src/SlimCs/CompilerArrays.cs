@@ -15,6 +15,14 @@ namespace SlimCs
         Type BindIndex(IndexExpr ix)
         {
             var tt = Bind(ix.Target);
+            if (tt is ScriptClassType ist && (ist.Class.MethodOwner("get_Item") ?? ist.Class.MethodOwner("set_Item")) is ScriptType iown)
+            {
+                // a script indexer: get_Item(target, args) (a setter-only one: the type of set_Item's value)
+                ix.ScriptGet = new CallExpr { Pos = ix.Pos, HasThis = true, Callee = new NameExpr { Pos = ix.Pos, Name = iown.Name + ".get_Item" } };
+                ix.ScriptGet.Args.Add(ix.Target); ix.ScriptGet.Args.AddRange(ix.Args);
+                if (ist.Class.MethodOwner("get_Item") == null) throw new SlimCsException("この インデクサには get がありません", ix.Pos);
+                return ix.Type = Bind(ix.ScriptGet);
+            }
             if (tt.IsArray)
             {
                 if (tt.GetArrayRank() != 1 || ix.Args.Count != 1) throw new SlimCsException("配列は 1 次元だけです", ix.Pos);
@@ -153,6 +161,7 @@ namespace SlimCs
 
         void IntoIndex(IndexExpr ix, int dst)
         {
+            if (ix.ScriptGet != null) { Into(ix.ScriptGet, dst); return; }
             var t = ix.Type!;
             if (dst < 0) dst = Temp(t);
             if (ix.Elem != null)

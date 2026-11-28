@@ -272,6 +272,7 @@ namespace SlimCs
         public override string? FullName => Name;
         public override string? Namespace => null;
         public override Type GetElementType() => _elem;
+        public override int GetArrayRank() => 1; // (Mono / IL2CPP's Type has no default)
         public override bool Equals(object? o) => ReferenceEquals(this, o);
         public override bool Equals(Type? o) => ReferenceEquals(this, o);
         public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
