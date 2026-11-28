@@ -28,6 +28,7 @@ namespace SlimCs
                 p.AddTop(list, s);
             }
             FoldUsings(list);
+            if (p._tupleNames.Names.Count > 0) list.Insert(0, p._tupleNames);
             return list;
         }
 
@@ -44,6 +45,33 @@ namespace SlimCs
 
         static ScanInfo Scan(List<Token> t)
         {
+            // `readonly struct S`: a class (immutable, so sharing the object cannot be told from copying it)
+            for (int i = 1; i < t.Count; i++)
+                if (t[i].Kind == Tk.Ident && t[i].Text == "struct" && t[i - 1].Kind == Tk.Ident && t[i - 1].Text == "readonly")
+                    t[i] = new Token(Tk.Ident, "class", null, t[i].Pos);
+            // `interface I { R M(...); }`: a class whose methods throw (scripts can only pass null as an I; there is no dispatch)
+            for (int i = 0; i + 2 < t.Count; i++)
+            {
+                if (!(t[i].Kind == Tk.Ident && t[i].Text == "interface" && t[i + 1].Kind == Tk.Ident)) continue;
+                t[i] = new Token(Tk.Ident, "class", null, t[i].Pos);
+                int k = i + 2;
+                while (k < t.Count && t[k].Text != "{") k++;
+                for (int depth = 0, paren = 0; k < t.Count; k++)
+                {
+                    if (t[k].Kind != Tk.Punct) continue;
+                    if (t[k].Text == "{") depth++;
+                    else if (t[k].Text == "}") { if (--depth == 0) break; }
+                    else if (t[k].Text == "(") paren++;
+                    else if (t[k].Text == ")") paren--;
+                    else if (t[k].Text == ";" && depth == 1 && paren == 0 && t[k - 1].Text == ")")
+                    {
+                        var body = Lexer.Lex("{ throw new System.NotSupportedException(\"interface method\"); }");
+                        body.RemoveAt(body.Count - 1); // Eof
+                        for (int b = 0; b < body.Count; b++) body[b] = new Token(body[b].Kind, body[b].Text, body[b].Value, t[k].Pos);
+                        t.RemoveAt(k); t.InsertRange(k, body); k += body.Count - 1;
+                    }
+                }
+            }
             var s = new ScanInfo();
             for (int i = 0; i + 1 < t.Count; i++)
             {
@@ -133,6 +161,34 @@ namespace SlimCs
 
         // ---- spans: a span variable s is the locals s`a (the array / string), s`o (start) and s`n (length) ----
         HashSet<string>? _spans; // span variables in scope
+        Dictionary<string, string>? _cells; // out / ref parameters in scope: name -> element type name (x is x`r.Value)
+
+        /// <summary>`out T x` / `ref T x` (`in T x` is a plain parameter): the parameter x`r of type SlimCs.Ref&lt;T&gt;.</summary>
+        bool CellParam(LambdaExpr lam)
+        {
+            if (!(Cur.Kind == Tk.Keyword && (Cur.Text == "out" || Cur.Text == "ref" || Cur.Text == "in"))) return false;
+            var mod = Next().Text;
+            TypeRef(out var pt, out var ptn);
+            var id = Next();
+            if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
+            string tn = ptn ?? TypeKeywordName(pt!);
+            if (mod == "in") { lam.Params.Add((id.Text, ptn, pt, id.Pos)); Declared(id.Text); return true; }
+            lam.Params.Add((id.Text + "`r", "SlimCs.Ref<" + tn + ">", null, id.Pos));
+            (_cells ??= new Dictionary<string, string>())[id.Text] = tn;
+            Declared(id.Text);
+            return true;
+        }
+
+        static string TypeKeywordName(Type t) => t.IsArray ? TypeKeywordName(t.GetElementType()!) + "[]" : t.FullName!;
+
+        /// <summary>x of an out / ref parameter: x`r.Value (cast back to a script class: the cell holds it erased).</summary>
+        Expr CellUse(string name, int pos)
+        {
+            var v = new MemberExpr { Pos = pos, Target = Nm(name + "`r", pos), Name = "Value" };
+            var tn = _cells![name];
+            return ScanOf.Classes.Contains(tn) ? new CastExpr { Pos = pos, ToName = tn, Operand = v } : v;
+        }
+        static Expr Uncast(Expr e) => e is CastExpr { Operand: MemberExpr { Name: "Value", Target: NameExpr n } m } && n.Name.EndsWith("`r") ? m : e;
         int _spanTemps;
 
         /// <summary>Span&lt;T&gt; / ReadOnlySpan&lt;T&gt;: the type of its s`a (ReadOnlySpan&lt;char&gt; is a string); else null.</summary>
@@ -225,8 +281,21 @@ namespace SlimCs
             finally { _depth--; if (saved != null) _declared = saved; if (savedSpans != null) _spans = savedSpans; }
         }
 
+        /// <summary>Skips attributes `[Flags]`, `[A(1), B]` in front of a declaration (they do nothing in scripts).</summary>
+        void SkipAttributes()
+        {
+            while (Is("[") && Peek(1).Kind == Tk.Ident && !IsPunct(2, "]") || Is("[") && Peek(1).Kind == Tk.Ident && IsPunct(2, "]") && Peek(3).Kind != Tk.Punct)
+            {
+                int depth = 0;
+                do { if (Is("[")) depth++; else if (Is("]")) depth--; Next(); } while (depth > 0 && Cur.Kind != Tk.Eof);
+            }
+        }
+
         Stmt Statement2(bool topLevel)
         {
+            if (Is("[") && Peek(1).Kind == Tk.Ident) SkipAttributes();
+            if ((Cur.Text == "unchecked" || Cur.Text == "checked") && Cur.Kind != Tk.Literal && IsPunct(1, "{")) Next();
+            if (Cur.Kind == Tk.Ident && Cur.Text == "const" && (Peek(1).Kind == Tk.Keyword || Peek(1).Kind == Tk.Ident) && Peek(2).Kind == Tk.Ident) Next(); // a local const: a variable // arithmetic is unchecked anyway (checked: not checked)
             var tok = Cur;
             int pos = tok.Pos;
             if (tok.Kind == Tk.Punct)
@@ -425,6 +494,26 @@ namespace SlimCs
                 return sp;
             }
             if (IsFuncDecl()) return FuncDecl();
+            if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && IsPunct(1, "(") && Peek(2).Kind == Tk.Ident && (IsPunct(3, ",") || IsPunct(3, ")")))
+            {
+                // var (a, b) = e;  =>  var `dN = e, a = `dN.Item1, b = `dN.Item2;
+                Next(); Next();
+                var names = new List<Token>();
+                do names.Add(Next()); while (Accept(","));
+                Expect(")");
+                Expect("=");
+                string tmp = "`d" + _spanTemps++;
+                var d = new DeclStmt { Pos = pos };
+                d.Vars.Add((tmp, Expression(), pos));
+                for (int i = 0; i < names.Count; i++)
+                {
+                    if (names[i].Text == "_") continue;
+                    d.Vars.Add((names[i].Text, new MemberExpr { Pos = names[i].Pos, Target = Nm(tmp, pos), Name = "Item" + (i + 1) }, names[i].Pos));
+                    Declared(names[i].Text);
+                }
+                EndStatement(topLevel);
+                return d;
+            }
             if (IsDeclStart())
             {
                 var d = Declaration();
@@ -546,10 +635,10 @@ namespace SlimCs
 
         FuncDeclStmt FuncDecl2()
         {
-            var outerSpans = _spans;
-            _spans = null; // a local function cannot use the span variables around it (C# cannot capture them either)
+            var outerSpans = _spans; var outerCells = _cells;
+            _spans = null; _cells = null; // a local function cannot use the span variables around it (C# cannot capture them either)
             try { return FuncDecl3(); }
-            finally { _spans = outerSpans; }
+            finally { _spans = outerSpans; _cells = outerCells; }
         }
 
         FuncDeclStmt FuncDecl3()
@@ -567,6 +656,7 @@ namespace SlimCs
             if (!Is(")"))
                 do
                 {
+                    if (CellParam(lam)) continue;
                     TypeRef(out var pt, out var ptn);
                     var id = Next();
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
@@ -611,7 +701,7 @@ namespace SlimCs
             return new EnumDeclStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
         }
 
-        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed" };
+        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override" }; // override: of object (ToString, Equals): a script method script calls see
 
         /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
         Stmt ClassDecl()
@@ -718,7 +808,8 @@ namespace SlimCs
         void ClassMembers(ClassDeclStmt cd, HashSet<string> members, bool collectOnly)
         {
             var inits = new List<Stmt>();
-            FuncDeclStmt? ctor = null;
+            var ctors = new List<FuncDeclStmt>(); // overloads: Compiler.PickScriptOverload
+            var chained = new HashSet<FuncDeclStmt>(); // `: this(...)`: the other constructor runs the field initializers
             var oldMembers = _members; var oldDeclared = _declared;
             try
             {
@@ -735,6 +826,7 @@ namespace SlimCs
                         finally { _members = om; _declared = od; }
                         continue;
                     }
+                    SkipAttributes();
                     bool isStatic = false, isConst = false;
                     while (Cur.Kind == Tk.Ident && (Modifiers.Contains(Cur.Text) || Cur.Text == "static" || Cur.Text == "const"))
                     {
@@ -748,17 +840,17 @@ namespace SlimCs
                     if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "("))
                     {
                         // constructor
-                        if (ctor != null) throw new SlimCsException("コンストラクタは 1 つだけ書けます", Cur.Pos);
                         var name = Next();
-                        ctor = new FuncDeclStmt { Pos = name.Pos, Name = cd.Name + "..ctor", IsVoid = true };
+                        var ctor = new FuncDeclStmt { Pos = name.Pos, Name = cd.Name + "..ctor", IsVoid = true };
                         var lam = ctor.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
                         Expect("(");
                         var prologue = new List<Stmt>();
-                        var outerSpans = _spans;
-                        _spans = null;
+                        var outerSpans = _spans; var outerCells = _cells;
+                        _spans = null; _cells = null;
                         if (!Is(")"))
                             do
                             {
+                                if (CellParam(lam)) continue;
                                 TypeRef(out var pt, out var ptn);
                                 var id = Next();
                                 if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
@@ -769,6 +861,17 @@ namespace SlimCs
                             } while (Accept(","));
                         Expect(")");
                         lam.ClassCtx = Ctx();
+                        CallExpr? chain = null;
+                        if (Accept(":"))
+                        {
+                            var kw = Next();
+                            if (kw.Text != "this") throw new SlimCsException("スクリプトのクラスのコンストラクタは : this(...) だけ呼べます", kw.Pos);
+                            chain = new CallExpr { Pos = kw.Pos, Callee = Nm(cd.Name + "..ctor", kw.Pos) };
+                            chain.Args.Add(Nm("this", kw.Pos));
+                            var ca = new List<Expr>();
+                            Arguments(ca);
+                            chain.Args.AddRange(ca);
+                        }
                         if (Accept("=>"))
                         {
                             var body = new BlockStmt { Pos = Cur.Pos };
@@ -778,8 +881,10 @@ namespace SlimCs
                             lam.Block = body;
                         }
                         else lam.Block = Block();
+                        if (chain != null) { ((BlockStmt)lam.Block).Body.Insert(0, new ExprStmt { Pos = chain.Pos, E = chain }); chained.Add(ctor); }
                         AddPrologue(lam, prologue, true);
-                        _spans = outerSpans;
+                        _spans = outerSpans; _cells = outerCells;
+                        ctors.Add(ctor);
                         continue;
                     }
                     if (IsFuncDecl())
@@ -826,13 +931,30 @@ namespace SlimCs
             finally { _members = oldMembers; _declared = oldDeclared; }
             if (collectOnly) { cd.Props.Clear(); return; }
             // the constructor: field initializers first; a class without one gets an empty one (new T() always calls it)
-            if (ctor == null)
+            if (ctors.Count == 0)
             {
-                ctor = new FuncDeclStmt { Pos = cd.Pos, Name = cd.Name + "..ctor", IsVoid = true };
-                ctor.Lambda = new LambdaExpr { Pos = cd.Pos, Block = new BlockStmt { Pos = cd.Pos } };
+                var c0 = new FuncDeclStmt { Pos = cd.Pos, Name = cd.Name + "..ctor", IsVoid = true };
+                c0.Lambda = new LambdaExpr { Pos = cd.Pos, Block = new BlockStmt { Pos = cd.Pos } };
+                ctors.Add(c0);
             }
-            ((BlockStmt)ctor.Lambda.Block!).Body.InsertRange(0, inits);
-            cd.Methods.Insert(0, (".ctor", ctor));
+            if (ctors.Count == 1) ((BlockStmt)ctors[0].Lambda.Block!).Body.InsertRange(0, inits);
+            else if (inits.Count > 0)
+            {
+                // several constructors: the field initializers once, in a method each (unchained) constructor calls first
+                var ini = new FuncDeclStmt { Pos = cd.Pos, Name = "..init", IsVoid = true };
+                var ib = new BlockStmt { Pos = cd.Pos };
+                ib.Body.AddRange(inits);
+                ini.Lambda = new LambdaExpr { Pos = cd.Pos, Block = ib };
+                cd.Methods.Add(("..init", ini));
+                foreach (var c in ctors)
+                    if (!chained.Contains(c))
+                    {
+                        var call = new CallExpr { Pos = c.Pos, Callee = Nm(cd.Name + "...init", c.Pos) };
+                        call.Args.Add(Nm("this", c.Pos));
+                        ((BlockStmt)c.Lambda.Block!).Body.Insert(0, new ExprStmt { Pos = c.Pos, E = call });
+                    }
+            }
+            for (int ci = ctors.Count - 1; ci >= 0; ci--) cd.Methods.Insert(0, (".ctor", ctors[ci]));
             // every method: `this` first
             foreach (var (mname, f) in cd.Methods)
             {
@@ -908,7 +1030,7 @@ namespace SlimCs
                     if (t.Text == "<") depth++;
                     else if (t.Text == ">") depth--;
                     else if (t.Text == ">>") depth -= 2;
-                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]" && t.Text != "?") return -1;
+                    else if (t.Text != "," && t.Text != "." && t.Text != "[" && t.Text != "]" && t.Text != "?" && t.Text != "(" && t.Text != ")") return -1; // ( ): tuple types
                     if (depth == 0) return k + 1;
                     if (depth < 0) return -1;
                 }
@@ -917,8 +1039,46 @@ namespace SlimCs
         }
 
         /// <summary>Index after a type name (Ident(.Ident)*&lt;args&gt;?([])*) starting at Peek(k), or -1.</summary>
+        /// <summary>Tuple element names seen in tuple types (shared with the parsers of interpolation holes).</summary>
+        TupleNamesStmt _tupleNames = new TupleNamesStmt();
+
+        /// <summary>`(T a, U b)` at Peek(k): the index after it, or -1.</summary>
+        int SkipTupleType(int k)
+        {
+            int commas = 0;
+            for (k++; ; )
+            {
+                k = SkipTypeName(k);
+                if (k < 0) return -1;
+                if (Peek(k).Kind == Tk.Ident) k++;
+                if (IsPunct(k, ",")) { commas++; k++; continue; }
+                if (IsPunct(k, ")") && commas > 0) return SkipBrackets(SkipNullable(k + 1));
+                return -1;
+            }
+        }
+
+        /// <summary>`(T a, U b)`: "System.ValueTuple&lt;T,U&gt;"; the names go to _tupleNames.</summary>
+        string TupleTypeName()
+        {
+            Expect("(");
+            var parts = new List<string>();
+            do
+            {
+                parts.Add(Is("(") ? TupleTypeName() : TypeArg());
+                if (Cur.Kind == Tk.Ident)
+                {
+                    var n = Next().Text;
+                    var names = _tupleNames.Names;
+                    names[n] = names.TryGetValue(n, out int was) && was != parts.Count ? -1 : parts.Count;
+                }
+            } while (Accept(","));
+            Expect(")");
+            return "System.ValueTuple<" + string.Join(",", parts) + ">" + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+        }
+
         int SkipTypeName(int k)
         {
+            if (IsPunct(k, "(")) return SkipTupleType(k);
             if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipBrackets(SkipNullable(k + 1)) : -1;
             if (Peek(k).Kind != Tk.Ident) return -1;
             while (IsPunct(k + 1, ".") && Peek(k + 2).Kind == Tk.Ident) k += 2;
@@ -998,7 +1158,17 @@ namespace SlimCs
                 if (!collectOnly) { fd.Name = cd.Name + "." + fd.Name; _hoisted.Add(fd); }
                 return;
             }
-            if (cd.Name == Cur.Text && IsPunct(1, "(")) throw new SlimCsException("static コンストラクタはまだ使えません", Cur.Pos);
+            if (cd.Name == Cur.Text && IsPunct(1, "(") && IsPunct(2, ")"))
+            {
+                // static Name() { ... }: runs where the class is declared, after its static fields (in source order)
+                Next(); Next(); Next();
+                if (collectOnly) { SkipBalanced(); return; }
+                var om = _members; var od = _declared;
+                _members = null; _declared = null;
+                try { _hoisted.Add(Block()); }
+                finally { _members = om; _declared = od; }
+                return;
+            }
             TypeRef(out var ft, out var ftn);
             if (Cur.Kind == Tk.Ident && (IsPunct(1, "{") || IsPunct(1, "=>"))) throw new SlimCsException("static プロパティはまだ使えません", Cur.Pos);
             var decl = new DeclStmt { Pos = Cur.Pos, DeclType = ft, DeclTypeName = ftn };
@@ -1018,6 +1188,7 @@ namespace SlimCs
 
         string TypeArg()
         {
+            if (Is("(")) return TupleTypeName();
             if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null) return Next().Text + (AcceptNullable() ? "?" : "") + ArraySuffixName();
             return GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName();
         }
@@ -1107,9 +1278,10 @@ namespace SlimCs
             {
                 var op = Next();
                 int vpos = Cur.Pos;
+                left = Uncast(left);
                 if (!(left is NameExpr || left is MemberExpr || left is IndexExpr || left is SpanExpr { Len: NameExpr } && op.Text == "=")) throw new SlimCsException("代入できない式です", vpos);
                 var value = Assignment();
-                return new AssignExpr { Pos = vpos, Op = op.Text, Target = left, Value = value };
+                return new AssignExpr { Pos = vpos, Op = op.Text, Target = Uncast(left), Value = value };
             }
             return left;
         }
@@ -1176,6 +1348,7 @@ namespace SlimCs
         void TypeRef(out Type? type, out string? name)
         {
             type = null; name = null;
+            if (Is("(")) { name = TupleTypeName(); return; }
             if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); }
             else
             {
@@ -1455,7 +1628,7 @@ namespace SlimCs
                     var h = (InterpHole)part;
                     var toks = Lexer.Lex(h.Src);
                     for (int k = 0; k < toks.Count; k++) toks[k] = new Token(toks[k].Kind, toks[k].Text, toks[k].Value, toks[k].Pos + h.Pos);
-                    var sub = new Parser(toks) { _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
+                    var sub = new Parser(toks) { _tupleNames = _tupleNames, _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
                     pe = sub.Expression();
                     if (sub.Cur.Kind != Tk.Eof) throw new SlimCsException($"補間文字列の中に '{sub.Cur.Text}' は書けません", sub.Cur.Pos);
                     if (h.Format != null) pe = Call(pe, "ToString", h.Format, h.Pos);
@@ -1606,7 +1779,7 @@ namespace SlimCs
                 Declared(ra.DeclName);
                 return ra;
             }
-            ra.Operand = Unary();
+            ra.Operand = Uncast(Unary());
             return ra;
         }
 
@@ -1643,6 +1816,17 @@ namespace SlimCs
                     string nm = x is NameExpr nx ? nx.Name : x is MemberExpr mx ? mx.Name : throw new SlimCsException("nameof には名前が必要です", x.Pos);
                     return new LitExpr { Pos = tok.Pos, Value = nm, Type = typeof(string) };
                 }
+                case Tk.Keyword when tok.Text == "throw":
+                    return new ThrowExpr { Pos = tok.Pos, Value = Conditional() };
+                case Tk.Ident or Tk.Keyword when (tok.Text == "unchecked" || tok.Text == "checked") && Is("("):
+                {
+                    Next();
+                    var e = Expression();
+                    Expect(")");
+                    return e;
+                }
+                case Tk.Ident when _cells != null && _cells.ContainsKey(tok.Text) && !(_spans != null && _spans.Contains(tok.Text)):
+                    return CellUse(tok.Text, tok.Pos);
                 case Tk.Ident when _spans != null && _spans.Contains(tok.Text):
                     return SpanVar(tok.Text, tok.Pos);
                 case Tk.Ident when ScanOf.Namespaces.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)):
@@ -1663,6 +1847,8 @@ namespace SlimCs
                     if (_members != null && _members.Contains(tok.Text) && !_declared!.Contains(tok.Text))
                         return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "this" }, Name = tok.Text }; // a member of the script class
                     return new NameExpr { Pos = tok.Pos, Name = tok.Text };
+                case Tk.Keyword when tok.Text == "default" && !Is("("):
+                    return new LitExpr { Pos = tok.Pos, Value = null, Type = typeof(NullType) }; // `default` of a reference type (classes, readonly structs)
                 case Tk.Keyword when (tok.Text == "typeof" || tok.Text == "default") && Is("("):
                 {
                     Next();
@@ -1709,6 +1895,15 @@ namespace SlimCs
                 case Tk.Punct when tok.Text == "(":
                 {
                     var e = Expression();
+                    if (Is(","))
+                    {
+                        // (a, b): a tuple (Compiler: TupleExpr)
+                        var c = new TupleExpr { Pos = tok.Pos };
+                        c.Elems.Add(e);
+                        while (Accept(",")) c.Elems.Add(Expression());
+                        Expect(")");
+                        return c;
+                    }
                     Expect(")");
                     return e;
                 }

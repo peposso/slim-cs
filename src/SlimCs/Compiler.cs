@@ -819,6 +819,15 @@ namespace SlimCs
 
         // ---- binding ----
 
+        /// <summary>A name ResolveType reads back as t (System.Int32, System.Collections.Generic.List&lt;System.Byte&gt;, T[]).</summary>
+        static string TypeNameOf(Type t)
+        {
+            if (t.IsArray) return TypeNameOf(t.GetElementType()!) + "[]";
+            if (!t.IsGenericType) return t.FullName!.Replace('+', '.');
+            var d = t.GetGenericTypeDefinition().FullName!;
+            return d.Substring(0, d.IndexOf('`')) + "<" + string.Join(",", Array.ConvertAll(t.GetGenericArguments(), TypeNameOf)) + ">";
+        }
+
         Type Bind(Expr e)
         {
             if (e.Type != null) return e.Type;
@@ -841,7 +850,28 @@ namespace SlimCs
                 case IndexExpr ix:
                     return BindIndex(ix);
                 case SpanExpr se:
-                    return se.Type = Bind(se.Materialize()); // a span where a value is needed: a copy
+                    return se.Type = Bind(se.Materialize());
+                case TupleExpr tu:
+                {
+                    var ets = new string[tu.Elems.Count];
+                    var n = new NewExpr { Pos = tu.Pos, Hole = new HoleExpr { Pos = tu.Pos }, Init = new List<Expr>() };
+                    for (int i = 0; i < ets.Length; i++)
+                    {
+                        var et = Bind(tu.Elems[i]);
+                        if (et == TVoid || et == TNull || IsMarker(et)) throw new SlimCsException("タプルの要素の型が決まりません", tu.Elems[i].Pos);
+                        ets[i] = TypeNameOf(ScriptTypes.Erase(et));
+                        n.Init.Add(new AssignExpr { Pos = tu.Pos, Op = "=", Target = new MemberExpr { Pos = tu.Pos, Target = n.Hole, Name = "Item" + (i + 1) }, Value = tu.Elems[i] });
+                    }
+                    n.TypeName = "System.ValueTuple<" + string.Join(",", ets) + ">";
+                    tu.New = n;
+                    return tu.Type = Bind(n);
+                }
+                case ThrowExpr te:
+                {
+                    var tt = Bind(te.Value);
+                    if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", te.Value.Pos);
+                    return te.Type = TNull;
+                } // a span where a value is needed: a copy
                 case SpanCheckExpr sc:
                     foreach (var x in new[] { sc.Start, sc.Len, sc.N })
                         if (!ImplicitlyConvertible(Bind(x), TInt)) throw new SlimCsException("Slice の引数は int にしてください", x.Pos);
@@ -1214,6 +1244,14 @@ namespace SlimCs
                 case SpanExpr se:
                     Into(se.Materialize(), dst);
                     return;
+                case TupleExpr tu:
+                    Into(tu.New!, dst);
+                    return;
+                case ThrowExpr te:
+                    Emit(Op.Throw, Any(te.Value));
+                    MarkPos(te.Pos);
+                    _ehOps = true;
+                    return;
                 case SpanCheckExpr sc:
                 {
                     int a = AnyAs(sc.Start, TInt), l = AnyAs(sc.Len, TInt), n = AnyAs(sc.N, TInt);
@@ -1230,8 +1268,19 @@ namespace SlimCs
                     return;
                 }
                 case CallExpr call:
+                    if (call.Before != null) foreach (var b in call.Before) Into(b, -1);
+                    if (call.After != null && dst >= 0 && call.Type != TVoid)
+                    {
+                        // the result goes through a temp: the copies back may write the variable dst is
+                        int res = Temp(call.Type!);
+                        if (call.Func != null && SlimBindings.UseDirectLambdaCalls) EmitFuncCall(call, res); else EmitCall(call.Method!, call.Receiver, call.Args, res);
+                        foreach (var a in call.After) Into(a, -1);
+                        EmitMove(dst, res, call.Type!);
+                        return;
+                    }
                     if (call.Func != null && SlimBindings.UseDirectLambdaCalls) EmitFuncCall(call, dst);
                     else EmitCall(call.Method!, call.Receiver, call.Args, call.Type == TVoid ? -1 : dst);
+                    if (call.After != null) foreach (var a in call.After) Into(a, -1);
                     return;
                 case NewExpr ne:
                     IntoNew(ne, dst);
@@ -1290,6 +1339,13 @@ namespace SlimCs
                 {
                     if (dst < 0) dst = Temp(type);
                     var from = ce.Operand.Type!;
+                    if (ce.To is ScriptClassType && IsRef(from) && from != TNull && !ce.To.IsAssignableFrom(from))
+                    {
+                        // to a script class: its objects are ScriptObjects (which class: not checked)
+                        if (typeof(ScriptObject).IsAssignableFrom(from) || from is ScriptClassType) EmitMove(dst, Any(ce.Operand), ce.To);
+                        else Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(typeof(ScriptObject)));
+                        return;
+                    }
                     if (IsRef(from) && from != TNull && UserConversion(from, ce.To, true) == null)
                     {
                         if (!IsRef(ce.To)) { Emit(Op.Unbox, dst, Any(ce.Operand), PoolIndex(ce.To)); return; }
@@ -1637,6 +1693,7 @@ namespace SlimCs
                 }
                 case EmptyStmt _:
                     return;
+                case TupleNamesStmt:
                 case EnumDeclStmt:
                     return;
                 case ClassDeclStmt cd:

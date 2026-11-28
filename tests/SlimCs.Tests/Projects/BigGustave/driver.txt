@@ -1,0 +1,58 @@
+// an n x n RGBA PNG (row filters None / Sub / Up / Average / Paeth in turn, zlib by DeflateStream), decoded by BigGustave
+int Paeth(int a, int b, int c)
+{
+    int p = a + b - c, pa = System.Math.Abs(p - a), pb = System.Math.Abs(p - b), pc = System.Math.Abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+void Chunk(System.IO.MemoryStream s, string type, byte[] data)
+{
+    var tb = System.Text.Encoding.ASCII.GetBytes(type);
+    s.WriteByte((byte)(data.Length >> 24)); s.WriteByte((byte)(data.Length >> 16)); s.WriteByte((byte)(data.Length >> 8)); s.WriteByte((byte)data.Length);
+    s.Write(tb, 0, 4);
+    s.Write(data, 0, data.Length);
+    uint crc = BigGustave.Crc32.Calculate(tb, data);
+    s.WriteByte((byte)(crc >> 24)); s.WriteByte((byte)(crc >> 16)); s.WriteByte((byte)(crc >> 8)); s.WriteByte((byte)crc);
+}
+int stride = n * 4;
+var raw = new byte[n * (stride + 1)];
+var prev = new byte[stride];
+var cur = new byte[stride];
+for (int y = 0; y < n; y++)
+{
+    for (int x = 0; x < n; x++)
+    {
+        int i = x * 4;
+        cur[i] = (byte)(x * 3 + y); cur[i + 1] = (byte)(y * 5 - x); cur[i + 2] = (byte)((x ^ y) & 0xF0); cur[i + 3] = (byte)(255 - (x & 15));
+    }
+    int ft = y % 5, o = y * (stride + 1);
+    raw[o] = (byte)ft;
+    for (int i = 0; i < stride; i++)
+    {
+        int a = i >= 4 ? cur[i - 4] : 0, b = prev[i], c = i >= 4 ? prev[i - 4] : 0;
+        int pred = ft == 0 ? 0 : ft == 1 ? a : ft == 2 ? b : ft == 3 ? (a + b) / 2 : Paeth(a, b, c);
+        raw[o + 1 + i] = (byte)(cur[i] - pred);
+    }
+    var t = prev; prev = cur; cur = t;
+}
+var z = new System.IO.MemoryStream();
+z.WriteByte(0x78); z.WriteByte(0x9C);
+using (var ds = new System.IO.Compression.DeflateStream(z, System.IO.Compression.CompressionLevel.Fastest, true)) ds.Write(raw, 0, raw.Length);
+uint s1 = 1, s2 = 0;
+for (int i = 0; i < raw.Length; i++) { s1 = (s1 + raw[i]) % 65521; s2 = (s2 + s1) % 65521; }
+uint adler = (s2 << 16) | s1;
+z.WriteByte((byte)(adler >> 24)); z.WriteByte((byte)(adler >> 16)); z.WriteByte((byte)(adler >> 8)); z.WriteByte((byte)adler);
+var ihdr = new byte[] { (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n, (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n, 8, 6, 0, 0, 0 };
+var png = new System.IO.MemoryStream();
+png.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, 0, 8);
+Chunk(png, "IHDR", ihdr);
+Chunk(png, "IDAT", z.ToArray());
+Chunk(png, "IEND", new byte[0]);
+var img = BigGustave.Png.Open(png.ToArray());
+long sum = img.Width * 1000L + img.Height;
+for (int y = 0; y < img.Height; y++)
+    for (int x = 0; x < img.Width; x++)
+    {
+        var px = img.GetPixel(x, y);
+        sum += px.R + px.G * 3 + px.B * 5 + px.A * 7;
+    }
+return sum;

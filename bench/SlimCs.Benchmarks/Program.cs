@@ -7,11 +7,39 @@ using SlimCs;
 [assembly: SlimCsExport(typeof(System.Math))]
 [assembly: SlimCsExport(typeof(SlimCs.Workloads.TreeNode))]
 
-if (args.Length > 0 && args[0] == "quick") { Quick.Run(); return; }
+if (args.Length > 0 && args[0] == "quick") { if (args.Length > 1) Quick.Only = args[1]; Quick.Run(); return; }
+if (args.Length > 1 && args[0] == "dump") { Dump.Run(System.IO.File.ReadAllText(args[1])); return; }
 #if SLIMCS_PROF
 if (args.Length > 0 && args[0] == "prof") { ProfRun.Run(); return; }
 #endif
 BenchmarkSwitcher.FromAssembly(typeof(LoopBench).Assembly).Run(args);
+
+/// <summary>`dotnet run -c Release -- dump file.cs`: the bytecode of a script (parameter int n, result long), one op per line.</summary>
+static class Dump
+{
+    public static void Run(string src)
+    {
+        const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+        var prog = (ScriptProgram)typeof(SlimScript).GetMethod("CompileProgram", F)!.Invoke(null, new object[] { src, "n", typeof(int), typeof(long) })!;
+        var code = (int[])typeof(ScriptProgram).GetField("_code", F)!.GetValue(prog)!;
+        var op = typeof(SlimScript).Assembly.GetType("SlimCs.Op")!;
+        var names = (string[])op.GetField("Names")!.GetValue(null)!;
+        var ar = (byte[])op.GetField("Arity")!.GetValue(null)!;
+        var en = (string[])op.GetField("ExtNames")!.GetValue(null)!;
+        var ea = (byte[])op.GetField("ExtArity")!.GetValue(null)!;
+        for (int i = 0; i < code.Length;)
+        {
+            int o = code[i];
+            if (o < 0 || o >= names.Length) { Console.WriteLine($"{i,6}: ? {o}"); i++; continue; }
+            string nm = names[o]; int n = ar[o];
+            if (nm == "Ext") { nm = "Ext." + en[code[i + 1]]; n = 1 + ea[code[i + 1]]; }
+            else if (nm == "CallW") n = 3 + code[i + 3];
+            else if (nm == "CallD" || nm == "CallR") n = 2 + code[i + 2];
+            Console.WriteLine($"{i,6}: {nm,-14} {string.Join(" ", code[(i + 1)..Math.Min(code.Length, i + 1 + n)])}");
+            i += 1 + n;
+        }
+    }
+}
 
 /// <summary>Seconds-long Stopwatch check for day-to-day work: `dotnet run -c Release -- quick`.</summary>
 static class Quick
@@ -81,11 +109,16 @@ static class Quick
         Work("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, n => SlimCs.Workloads.MiniJsonBench.Native(n), 2000);
         // QoiSharp encode + decode of a 256x256 RGBA image (QoiBench.g.cs)
         Work("Qoi", SlimCs.Workloads.QoiBench.Script, n => SlimCs.Workloads.QoiBench.Native(n), 256);
+        // BigGustave: build then decode a 128x128 RGBA PNG (PngBench.g.cs)
+        Work("Png", SlimCs.Workloads.PngBench.Script, n => SlimCs.Workloads.PngBench.Native(n), 128);
     }
 
     // a Workloads.cs program: compile, check the script's result equals the native one, then time both
+    public static string? Only; // `quick Png`: only the Workloads.cs programs of that name
+
     static void Work<T>(string name, string script, Func<int, T> native, int n)
     {
+        if (Only != null && name != Only) return;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var f = SlimScript.Compile<int, T>("n", script);
         double ms = sw.Elapsed.TotalMilliseconds;
@@ -242,7 +275,7 @@ static class ProfRun
         var bth = SlimScript.Compile<int, long>("n", SlimCs.Workloads.BinaryTrees.ScriptHost); One("BinTreesHost", () => bth(12));
         var asr = SlimScript.Compile<int, long>("n", SlimCs.Workloads.AStar.Script); One("AStar", () => asr(40));
         foreach (var (name, src, n) in new[] { ("QSort", SlimCs.Workloads.QuickSort.Script, 200000), ("Crc32", SlimCs.Workloads.Crc32.Script, 1000000),
-                     ("Fnv", SlimCs.Workloads.Fnv.Script, 100000), ("Sieve", SlimCs.Workloads.Sieve.Script, 2000000), ("Dict", SlimCs.Workloads.DictCount.Script, 200000), ("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, 2000), ("Qoi", SlimCs.Workloads.QoiBench.Script, 256) })
+                     ("Fnv", SlimCs.Workloads.Fnv.Script, 100000), ("Sieve", SlimCs.Workloads.Sieve.Script, 2000000), ("Dict", SlimCs.Workloads.DictCount.Script, 200000), ("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, 2000), ("Qoi", SlimCs.Workloads.QoiBench.Script, 256), ("Png", SlimCs.Workloads.PngBench.Script, 128) })
         {
             var f = SlimScript.Compile<int, long>("n", src); One(name, () => f(n));
         }

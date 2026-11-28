@@ -17,7 +17,7 @@ namespace SlimCs
     }
     internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; }
     internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
-    internal sealed class CallExpr : Expr { public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
+    internal sealed class CallExpr : Expr { public List<Expr>? Before, After; /* out / ref arguments of a script function: the cells (Compiler.ExpandRefArgs) */ public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
     internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; public System.Reflection.MethodInfo? Factory; /* new string(...): StringCtors (IL2CPP cannot invoke string constructors) */
         // `{ A = 1 }` / `{ 1, 2 }` / `{ ["k"] = v }`: assignments and Add calls on Hole (the new object)
         public List<Expr>? Init; public HoleExpr? Hole;
@@ -41,6 +41,10 @@ namespace SlimCs
     /// <summary>Start, after checking that Start (and Len, -1: the rest) lie in N elements (Op.SpanChk): ArgumentOutOfRangeException.</summary>
     internal sealed class SpanCheckExpr : Expr { public Expr Start = null!, Len = null!, N = null!; }
     internal sealed class SpanIndexExpr : Expr { public Expr Index = null!, Off = null!, Len = null!; }
+    /// <summary>`x ?? throw e` / `c ? a : throw e`: throws (typed as null: it converts to any reference type).</summary>
+    internal sealed class ThrowExpr : Expr { public Expr Value = null!; }
+    /// <summary>`(a, b)`: a ValueTuple built as zeroed struct + Item stores (no ValueTuple.Create: IL2CPP strips it).</summary>
+    internal sealed class TupleExpr : Expr { public List<Expr> Elems = new List<Expr>(); public NewExpr? New; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
     internal sealed class IndexExpr : Expr
     {
@@ -88,6 +92,8 @@ namespace SlimCs
     internal sealed class BlockStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     /// <summary>Statements that belong to the enclosing list (a namespace's body): the parser splices them in.</summary>
     /// <summary>`enum E { ... }`: E is int (the parser turned E.A into constants).</summary>
+    /// <summary>Tuple element names of the script ((int x, int y)): x is Item1 on every ValueTuple (Index -1: ambiguous).</summary>
+    internal sealed class TupleNamesStmt : Stmt { public Dictionary<string, int> Names = new Dictionary<string, int>(); }
     internal sealed class EnumDeclStmt : Stmt { public string Name = ""; public string? AliasOf; /* `class E : SomeException { E(m) : base(m) { } }`: E is that host type */ }
     internal sealed class SpliceStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     internal sealed class ExprStmt : Stmt { public Expr E = null!; public bool IsResult; /* may be the last one a run evaluates: its value is the script's result */ }

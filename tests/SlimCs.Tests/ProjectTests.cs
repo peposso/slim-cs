@@ -65,5 +65,25 @@ return enc.Length * 1000L + bad + dec.Width + dec.Height;
             var f = SlimScript.Compile<byte[], string>("d", Src("QoiSharp/QoiSharp.cs") + "\nstring m = \"\";\ntry { QoiSharp.QoiDecoder.Decode(d); } catch (QoiSharp.Exceptions.QoiDecodingException e) { m = e.Message; }\nreturn m;");
             Assert.Equal("Invalid file magic", f(new byte[30]));
         }
+    
+        // the BigGustave decoder (every file but the encoder's two) plus tools/png_driver.cs.txt (copied as driver.txt)
+        static string BigGustave()
+        {
+            var dir = Path.Combine(System.AppContext.BaseDirectory, "Projects", "BigGustave");
+            var files = new List<string>(Directory.GetFiles(dir, "*.cs"));
+            files.Sort(System.StringComparer.Ordinal);
+            var sb = new System.Text.StringBuilder();
+            foreach (var f in files)
+                if (Path.GetFileName(f) != "PngBuilder.cs" && Path.GetFileName(f) != "PngStreamWriteHelper.cs") sb.Append(File.ReadAllText(f)).Append('\n');
+            return sb.ToString();
+        }
+
+        [Fact]
+        public void BigGustave_DecodesFilteredPng()
+        {
+            _ = typeof(System.IO.Compression.DeflateStream); // load the assembly (SlimCs finds types in loaded assemblies only)
+            var f = SlimScript.Compile<int, long>("n", BigGustave() + File.ReadAllText(Path.Combine(System.AppContext.BaseDirectory, "Projects", "BigGustave", "driver.txt")));
+            Assert.Equal(41463936L, f(128)); // the native result (bench Png)
+        }
     }
 }

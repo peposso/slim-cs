@@ -12,6 +12,8 @@ namespace SlimCs
             if ((uint)start > (uint)end || (uint)end > (uint)n) throw new ArgumentOutOfRangeException(nameof(end));
             return end - start;
         }
+        /// <summary>e.HasFlag(f) of a script enum (an int).</summary>
+        public static bool HasFlag(int e, int f) => (e & f) == f;
         public static string Slice(string s, int start, int end) => s.Substring(start, Len(start, end, s.Length));
         public static byte[] Slice(byte[] a, int start, int end) { var r = new byte[Len(start, end, a.Length)]; Buffer.BlockCopy(a, start, r, 0, r.Length); return r; }
         public static char[] Slice(char[] a, int start, int end) { var r = new char[Len(start, end, a.Length)]; Array.Copy(a, start, r, 0, r.Length); return r; }

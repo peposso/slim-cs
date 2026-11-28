@@ -57,7 +57,7 @@ namespace SlimCs
                 e = best;
                 for (int k = 0; k < na.ElemTypeName.Length; k += 2) e = e.MakeArrayType();
             }
-            if (na.Size != null && !ImplicitlyConvertible(Bind(na.Size), TInt)) throw new SlimCsException("配列の長さは int でなければなりません", na.Size.Pos);
+            if (na.Size != null && !ImplicitlyConvertible(Bind(na.Size), TInt) && !(Bind(na.Size) is var szt && (szt == TLong || szt == TUInt || szt == TULong))) throw new SlimCsException("配列の長さは int でなければなりません", na.Size.Pos);
             if (na.Size is LitExpr { Value: int n } && na.Init != null && n != na.Init.Count)
                 throw new SlimCsException($"配列の長さ {n} と要素の数 {na.Init.Count} が違います", na.Pos);
             if (na.Init != null)

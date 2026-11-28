@@ -721,3 +721,39 @@ A bytecode dump of QoiSharp (reflection over ScriptProgram._code with Op.Names /
 | IL2CPP Win x64 | 10.5 ms | 8.1 ms (-23%) |
 
 On IL2CPP Win x64, Span also gained -14%. The other rows moved within the ±15-20% build placement noise.
+
+## BigGustave (PNG decoder, unmodified OSS) as a script (2026-11-29)
+
+BigGustave (public domain, tests/SlimCs.Tests/Projects/BigGustave) is the decoder side: every file except the encoder's
+PngBuilder.cs and PngStreamWriteHelper.cs (that helper derives from System.IO.Stream, which a script class cannot).
+The driver (tools/png_driver.cs.txt) builds a 128x128 RGBA PNG whose rows use all five filters, with zlib from
+DeflateStream and the library's Crc32; then `Png.Open` decodes it and the driver sums the pixels through GetPixel.
+
+| | native | SlimCs | ratio |
+|---|---|---|---|
+| CoreCLR | 1.06 ms | 7.4 ms | 7.0x |
+| IL2CPP Win x64 | 1.37 ms | 9.5 ms | 7.0x |
+| IL2CPP Android | 3.59 ms | 35.2 ms | 9.8x |
+
+Inflate runs on the host (DeflateStream), so the ratio sits between MiniJson's and Qoi's.
+
+Language support added:
+- tuples: `(int x, int y)` types are ValueTuple; element names map to ItemN script-wide; `var (a, b) = ...`.
+  A tuple literal is a zeroed struct plus Item stores, because IL2CPP strips ValueTuple.Create.
+- `readonly struct` as a class (immutable, so sharing cannot be told from copying)
+- constructor overloads with `: this(...)`; several constructors share the field initializers in a hidden `..init`
+- overloads that differ only by script class types (compared unerased)
+- `out` / `ref` parameters of script functions: a `SlimCs.Ref<T>` cell per call, copied back after the call
+- throw expressions, static constructors, object initializers on script classes, bare `default`, local `const`
+- `unchecked` / `checked` (no-ops), attributes (skipped), `override` (a plain method)
+- interfaces as stub classes: usable only as null, with no dispatch
+- `HasFlag` on script enums, `long` array lengths, functions with up to 12 parameters
+
+Fixes:
+- casts to a script class: `IsInstanceOfType` cannot check a ScriptClassType, so they compile to a move (or a cast to
+  ScriptObject)
+- the namespace / type caches now rebuild when more assemblies load; before, `System.IO.Compression` loaded later was
+  never found
+
+Android also moved Loop / Fib / Float by +19-28%. Today's changes do not touch those rows, and the Android script
+compares with the last run, not ABBA, so this is likely code-placement noise; the Win ABBA run did not show it.

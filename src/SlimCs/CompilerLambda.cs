@@ -273,8 +273,8 @@ namespace SlimCs
             info.HostTier = tier;
         }
 
-        static readonly Type[] FuncTypes = { typeof(Func<>), typeof(Func<,>), typeof(Func<,,>), typeof(Func<,,,>), typeof(Func<,,,,>), typeof(Func<,,,,,>), typeof(Func<,,,,,,>), typeof(Func<,,,,,,,>), typeof(Func<,,,,,,,,>) };
-        static readonly Type[] ActionTypes = { typeof(Action), typeof(Action<>), typeof(Action<,>), typeof(Action<,,>), typeof(Action<,,,>), typeof(Action<,,,,>), typeof(Action<,,,,,>), typeof(Action<,,,,,,>), typeof(Action<,,,,,,,>) };
+        static readonly Type[] FuncTypes = { typeof(Func<>), typeof(Func<,>), typeof(Func<,,>), typeof(Func<,,,>), typeof(Func<,,,,>), typeof(Func<,,,,,>), typeof(Func<,,,,,,>), typeof(Func<,,,,,,,>), typeof(Func<,,,,,,,,>), typeof(Func<,,,,,,,,,>), typeof(Func<,,,,,,,,,,>), typeof(Func<,,,,,,,,,,,>), typeof(Func<,,,,,,,,,,,,>) };
+        static readonly Type[] ActionTypes = { typeof(Action), typeof(Action<>), typeof(Action<,>), typeof(Action<,,>), typeof(Action<,,,>), typeof(Action<,,,,>), typeof(Action<,,,,,>), typeof(Action<,,,,,,>), typeof(Action<,,,,,,,>), typeof(Action<,,,,,,,,>), typeof(Action<,,,,,,,,,>), typeof(Action<,,,,,,,,,,>), typeof(Action<,,,,,,,,,,,>) };
 
         /// <summary>
         /// Local functions of a statement list: declares a delegate-typed local for each and creates its delegate now, so the
@@ -284,7 +284,7 @@ namespace SlimCs
         void HoistFunctions(List<Stmt> stmts)
         {
             bool any = false;
-            foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt || s is EnumDeclStmt) { any = true; break; }
+            foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt || s is EnumDeclStmt || s is TupleNamesStmt) { any = true; break; }
             if (!any) return;
             // the types in the signatures may need the usings written above the functions
             foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
@@ -322,6 +322,39 @@ namespace SlimCs
             c.Args.Clear(); c.Args.AddRange(args);
         }
 
+        int _cellCount;
+
+        /// <summary>out / ref arguments of a script function: a new cell per call (Before), then the value copied back (After).</summary>
+        void ExpandRefArgs(CallExpr c, Type?[] refAt)
+        {
+            for (int k = 0; k < c.Args.Count && k < refAt.Length; k++)
+            {
+                var et = refAt[k];
+                if (et == null) continue;
+                if (!(c.Args[k] is RefArgExpr ra) || ra.Mod == "in") throw new SlimCsException($"引数 {k + 1} には out / ref が必要です", c.Args[k].Pos);
+                if (_val != _localVal || _ref != _localRef) throw new SlimCsException("ここでは out / ref の引数は使えません (呼び出しを文にします)", ra.Pos);
+                if (ra.Operand == null)
+                {
+                    var dt = ra.DeclVar ? et : ra.DeclType ?? ResolveTypeOrThrow(ra.DeclTypeName!, ra.Pos);
+                    Declare(ra.DeclName!, dt, ra.Pos);
+                    ra.Operand = new NameExpr { Pos = ra.Pos, Name = ra.DeclName! };
+                }
+                string cell = "`c" + _cellCount++;
+                var cellType = typeof(Ref<>).MakeGenericType(ScriptTypes.Erase(et));
+                Declare(cell, cellType, ra.Pos);
+                var mk = new NewExpr { Pos = ra.Pos, TypeName = "SlimCs.Ref<" + ScriptTypes.Erase(et).FullName + ">" };
+                (c.Before ??= new List<Expr>()).Add(new AssignExpr { Pos = ra.Pos, Op = "=", Target = new NameExpr { Pos = ra.Pos, Name = cell }, Value = mk });
+                var val = new MemberExpr { Pos = ra.Pos, Target = new NameExpr { Pos = ra.Pos, Name = cell }, Name = "Value" };
+                if (ra.Mod == "ref") c.Before.Add(new AssignExpr { Pos = ra.Pos, Op = "=", Target = val, Value = ra.Operand });
+                Expr back = new MemberExpr { Pos = ra.Pos, Target = new NameExpr { Pos = ra.Pos, Name = cell }, Name = "Value" };
+                if (et is ScriptClassType) back = new CastExpr { Pos = ra.Pos, To = et, Operand = back };
+                (c.After ??= new List<Expr>()).Add(new AssignExpr { Pos = ra.Pos, Op = "=", Target = ra.Operand, Value = back });
+                c.Args[k] = new NameExpr { Pos = ra.Pos, Name = cell };
+            }
+            if (c.Before != null) foreach (var b in c.Before) Bind(b);
+            if (c.After != null) foreach (var a in c.After) Bind(a);
+        }
+
         /// <summary>Per parameter: is it the x`a of a span parameter (x`a, x`o, x`n)?</summary>
         static bool[]? SpanParams(LambdaExpr lam)
         {
@@ -356,7 +389,7 @@ namespace SlimCs
                 {
                     var at = args[i] is SpanExpr sa ? Bind(sa.Arr) : ats[i];
                     if (at == ps[i]) score++;
-                    else if (!ImplicitlyConvertible(at, ps[i])) ok = false;
+                    else if (!ImplicitlyConvertible(at, ps[i]) && !ConstFits(args[i], ps[i])) ok = false;
                 }
                 if (ok && score > bestScore) { best = n; bestScore = score; }
             }
@@ -382,13 +415,16 @@ namespace SlimCs
                 // an overload: declared as Name`k, calls pick one by their argument types (Compiler.PickScriptOverload)
                 if (!_overloads.TryGetValue(fd.Name, out var ovs)) _overloads[fd.Name] = ovs = new List<string> { fd.Name };
                 foreach (var o in ovs)
-                    if (_locals[o].Func!.DelegateType == dt)
+                    if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(_locals[o].Func!.DelegateType.GetMethod("Invoke")!.GetParameters(), q => q.ParameterType), args.GetRange(0, n)))
                         throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
             fd.Info.SpanAt = SpanParams(lam);
+            for (int i = 0; i < n; i++)
+                if (lam.Params[i].Name.EndsWith("`r") && lam.Params[i].TypeName is string rtn && rtn.StartsWith("SlimCs.Ref<"))
+                    (fd.Info.RefAt ??= new Type?[n])[i] = ResolveTypeOrThrow(rtn.Substring(11, rtn.Length - 12), lam.Params[i].Pos);
             if (lam.Defaults != null)
             {
                 fd.Info.Defaults = new Expr?[n];
@@ -522,6 +558,7 @@ namespace SlimCs
 
         void DeclareClasses(List<Stmt> stmts)
         {
+            foreach (var s in stmts) if (s is TupleNamesStmt tn) foreach (var kv in tn.Names) _tupleNames[kv.Key] = kv.Value;
             foreach (var s in stmts) if (s is EnumDeclStmt ed) { if (ed.AliasOf != null) _typeAliases[ed.Name] = ed.AliasOf; else _enumNames.Add(ed.Name); }
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
@@ -567,13 +604,15 @@ namespace SlimCs
                         if (st.Fields.ContainsKey(name) || st.Props.ContainsKey(name)) throw new SlimCsException($"メンバー '{name}' は既にあります", pos);
                         st.Props[name] = new ScriptProp { Name = name, Type = t0 ?? ResolveTypeOrThrow(tn!, pos), Get = get, Set = set };
                     }
-                    st.InlineCtor = SimpleCtor(cd, st);
+                    int nCtors = 0;
+                    foreach (var (mn, _) in cd.Methods) if (mn == ".ctor") nCtors++;
+                    st.InlineCtor = nCtors == 1 ? SimpleCtor(cd, st) : null; // overloaded: the call picks one
                     st.Methods = new Delegate?[cd.Methods.Count];
                     for (int i = 0; i < cd.Methods.Count; i++)
                     {
-                        if (st.MethodIndex.ContainsKey(cd.Methods[i].Name) || st.Fields.ContainsKey(cd.Methods[i].Name))
+                        if (st.Fields.ContainsKey(cd.Methods[i].Name))
                             throw new SlimCsException($"メンバー '{cd.Methods[i].Name}' は既にあります", cd.Methods[i].Func.Pos);
-                        st.MethodIndex[cd.Methods[i].Name] = i;
+                        if (!st.MethodIndex.ContainsKey(cd.Methods[i].Name)) st.MethodIndex[cd.Methods[i].Name] = i; // overloads: Compiler.PickScriptOverload
                     }
                 }
         }

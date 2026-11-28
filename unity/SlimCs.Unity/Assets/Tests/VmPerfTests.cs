@@ -463,6 +463,14 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(VmPerfTests.SpanNative(100000), f(100000));
                 return () => _sinkL = f(100000);
             },
+            // PngBench.g.cs: BigGustave (unmodified decoder) decoding a 128x128 RGBA PNG built with all five row filters
+            ["Png.Native"] = () => () => _sinkL = SlimCs.Workloads.PngBench.Native(128),
+            ["Png.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.PngBench.Script);
+                Assert.AreEqual(SlimCs.Workloads.PngBench.Native(128), f(128));
+                return () => _sinkL = f(128);
+            },
             // QoiBench.g.cs: QoiSharp (unmodified) encoding then decoding a 256x256 RGBA image
             ["Qoi.Native"] = () => () => _sinkL = SlimCs.Workloads.QoiBench.Native(256),
             ["Qoi.SlimCs"] = () =>

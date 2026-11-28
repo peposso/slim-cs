@@ -285,3 +285,31 @@ public class IndexStepTests
     [InlineData("var a = new int[] { 1, 2, 3 }; int p = 0; p = a[p++]; p", 1)]
     public void Step(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>Constructs BigGustave needed.</summary>
+public class OssConstruct2Tests
+{
+    [Theory]
+    [InlineData("(int x, int y) P(int a) => (a, a * 2); var p = P(3); p.x * 10 + p.y", 36)]
+    [InlineData("(byte, int) Q() => ((byte)7, 2); var (a, b) = Q(); a * 10 + b", 72)]
+    [InlineData("using System.Collections.Generic; var l = new List<(string k, int v)>(); l.Add((\"a\", 5)); l[0].v", 5)]
+    [InlineData("readonly struct S { public int A { get; } public S(int a) { A = a; } } var s = new S(4); s.A", 4)]
+    [InlineData("class P { public int V; public P() : this(5) { } public P(int v) { V = v; } public P(int a, int b) { V = a * b; } } new P().V * 100 + new P(2).V * 10 + new P(2, 3).V", 526)]
+    [InlineData("class P { public int V = 1; public int W; public P() { W = 2; } public P(int w) { W = w; } } var a = new P(); var b = new P(7); a.V + a.W * 10 + b.V * 100 + b.W * 1000", 7121)]
+    [InlineData("bool T(int a, out int r) { r = a * 2; return a > 0; } int z = 0; if (T(4, out var q)) z = q; T(1, out z); z * 100 + q", 208)]
+    [InlineData("void Inc(ref int x) { x++; } int v = 5; Inc(ref v); Inc(ref v); v", 7)]
+    [InlineData("class C { public int A { get; set; } public int B { get; set; } } var c = new C { A = 2, B = 3 }; c.A * 10 + c.B", 23)]
+    [InlineData("static class K { public static readonly int[] T; static K() { T = new int[3]; for (int i = 0; i < 3; i++) T[i] = i * i; } } K.T[2]", 4)]
+    [InlineData("int H(int x) { unchecked { return x * 3; } } const int k = 2; H(k) + unchecked(k + 1)", 9)]
+    [InlineData("[System.Flags] enum F { A = 1, B = 2 } var f = F.A | F.B; f.HasFlag(F.B) ? 1 : 0", 1)]
+    [InlineData("interface IV { int Get(); } int U(IV v) => v == null ? 3 : 0; U(null)", 3)]
+    public void Construct(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+
+    [Fact]
+    public void ThrowExpression()
+    {
+        var f = SlimScript.Compile<string, string>("s", "string r = s ?? throw new ArgumentNullException(\"s\"); return r;");
+        Assert.Equal("a", f("a"));
+        Assert.Throws<System.ArgumentNullException>(() => f(null!));
+    }
+}

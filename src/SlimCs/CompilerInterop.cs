@@ -64,12 +64,14 @@ namespace SlimCs
 
         static readonly Dictionary<string, Type?> TypeCache = new Dictionary<string, Type?>();
         static HashSet<string>? _namespaces;
+        static int _namespacesAsms, _typeCacheAsms; // the assembly count _namespaces was built from (rebuilt when more are loaded)
 
         static Type? FindType(string fullName)
         {
             lock (TypeCache)
             {
-                if (TypeCache.TryGetValue(fullName, out var t)) return t;
+                if (TypeCache.TryGetValue(fullName, out var t) && (t != null || AppDomain.CurrentDomain.GetAssemblies().Length == _typeCacheAsms)) return t;
+                _typeCacheAsms = AppDomain.CurrentDomain.GetAssemblies().Length; // a miss is retried once more assemblies are loaded
                 t = Type.GetType(fullName);
                 if (t == null)
                     foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
@@ -88,8 +90,10 @@ namespace SlimCs
         {
             lock (TypeCache)
             {
-                if (_namespaces == null)
+                var asms = AppDomain.CurrentDomain.GetAssemblies();
+                if (_namespaces == null || (_namespacesAsms != asms.Length && !_namespaces.Contains(ns)))
                 {
+                    _namespacesAsms = asms.Length;
                     _namespaces = new HashSet<string>();
                     foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
                     {
@@ -191,9 +195,17 @@ namespace SlimCs
 
         static Member? MemberOf(Expr e) => e is NameExpr n ? n.M : e is MemberExpr m ? m.M : null;
 
+        readonly Dictionary<string, int> _tupleNames = new Dictionary<string, int>();
+
         Type BindMember(MemberExpr m)
         {
             var tt = Bind(m.Target);
+            // t.x of a tuple (int x, int y): Item1
+            if (tt.IsGenericType && tt.FullName!.StartsWith("System.ValueTuple`") && _tupleNames.TryGetValue(m.Name, out int ti))
+            {
+                if (ti < 0) throw new SlimCsException($"タプルの要素名 '{m.Name}' は位置が一つに決まりません", m.Pos);
+                m.Name = "Item" + ti;
+            }
             var tm = MemberOf(m.Target);
             if (tt == TNamespace)
             {
@@ -554,6 +566,12 @@ namespace SlimCs
 
         Type BindCall(CallExpr c)
         {
+            if (c.Callee is MemberExpr { Name: "HasFlag" } hf && c.Args.Count == 1 && Bind(hf.Target) == TInt)
+            {
+                // a script enum is an int: ScriptRanges.HasFlag(e, f)
+                c.Args.Insert(0, hf.Target);
+                c.Callee = new MemberExpr { Pos = hf.Pos, Target = new NameExpr { Pos = hf.Pos, Name = "SlimCs.ScriptRanges" }, Name = "HasFlag" };
+            }
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodIndex.ContainsKey(sm.Name))
             {
@@ -572,6 +590,7 @@ namespace SlimCs
                 // invoking a delegate value: d(args) == d.Invoke(args)
                 if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) on.Name = PickScriptOverload(ovs, c.Args, c.Pos);
                 if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
+                if (c.Before == null && c.Callee is NameExpr rn && _locals.TryGetValue(rn.Name, out var rl) && rl.Func?.RefAt is Type?[] refAt) ExpandRefArgs(c, refAt);
                 if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
                     for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) c.Args.Add(defs[i]!); // default arguments
                 if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)
@@ -603,7 +622,7 @@ namespace SlimCs
                     {
                         // script classes in the signature: the delegate only knows ScriptObject
                         for (int i = 0; i < sig.Length; i++)
-                            if (!ImplicitlyConvertible(Bind(c.Args[i]), sig[i]))
+                            if (!ImplicitlyConvertible(Bind(c.Args[i]), sig[i]) && !ConstFits(c.Args[i], sig[i]))
                                 throw new SlimCsException($"引数 {i + 1} は {Name(sig[i])} でなければなりません ({Name(Bind(c.Args[i]))} を渡しました)", c.Args[i].Pos);
                         return c.Type = c.Func.SigRet!;
                     }
@@ -766,14 +785,15 @@ namespace SlimCs
             if (t is ScriptClassType sct)
             {
                 // NewObj + a call of its constructor function with the new object first
-                if (n.Init != null) throw new SlimCsException("スクリプトのクラスにオブジェクト初期化子は使えません", n.Pos);
                 var hole = new HoleExpr { Pos = n.Pos, Type = t };
                 var call = new CallExpr { Pos = n.Pos, Callee = new NameExpr { Pos = n.Pos, Name = sct.Name + "..ctor" } };
                 call.Args.Add(hole);
                 call.Args.AddRange(n.Args);
                 n.ScriptCtor = call;
                 Bind(call);
-                return n.Type = t;
+                n.Type = t;
+                BindInitializer(n); // `{ A = 1 }`: stores into the new object after the constructor
+                return t;
             }
             if ((IsStruct(t) || IsBoxed(t)) && n.Args.Count == 0) { n.Type = t; BindInitializer(n); return t; } // zero-init
             if (t == typeof(string))
@@ -1330,7 +1350,7 @@ namespace SlimCs
 
         void IntoNew(NewExpr n, int dst)
         {
-            if (n.ScriptCtor is CallExpr sc && ((ScriptClassType)n.Type!).Class.InlineCtor is { } inline)
+            if (n.ScriptCtor is CallExpr sc && n.Init == null && ((ScriptClassType)n.Type!).Class.InlineCtor is { } inline)
             {
                 // the constructor expanded: arguments (in order), NewObj, the field stores
                 var info = sc.Func!;
@@ -1368,6 +1388,7 @@ namespace SlimCs
                 hole.Slot = Temp(n.Type!);
                 Emit(Op.NewObj, hole.Slot, PoolIndex(((ScriptClassType)n.Type!).Class));
                 Into(call, -1);
+                if (n.Init != null) { n.Hole!.Slot = hole.Slot; foreach (var x in n.Init) Into(x, -1); }
                 if (dst >= 0) EmitMove(dst, hole.Slot, n.Type!);
                 return;
             }
