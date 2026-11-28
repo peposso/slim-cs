@@ -25,6 +25,10 @@ add('CallW', 3, '((delegate*<byte*, object?[], int*, void>)(void*)((ulong)(uint)
 add('CallD', 2, 'System.Runtime.CompilerServices.Unsafe.As<Invoker>(pool[ip[1]])!.Invoke(s, refs, ip + 3); ip += 3 + ip[2]; continue;')
 # object <-> raw pointer in a value slot (IL2CPP method-pointer calls take objects as pointers)
 add('RefToPtr', 2, 'System.Runtime.CompilerServices.Unsafe.Write(s + ip[1], System.Runtime.CompilerServices.Unsafe.As<object?, System.IntPtr>(ref refs[ip[2]]));')
+# the receiver of a method-pointer call: as RefToPtr, but null throws NullReferenceException (the callee would crash)
+add('RecvPtr', 2, 'if (refs[ip[2]] == null) VmHelpers.ThrowNull(s, (int)(ip - code)); System.Runtime.CompilerServices.Unsafe.Write(s + ip[1], System.Runtime.CompilerServices.Unsafe.As<object?, System.IntPtr>(ref refs[ip[2]]));')
+# the same for a receiver that is already a raw pointer (the object result of the previous call: sb.Append(a).Append(b))
+add('ChkPtr', 1, 'if (*(long*)(s + ip[1]) == 0) VmHelpers.ThrowNull(s, (int)(ip - code));')
 add('PtrToRef', 2, 'refs[ip[1]] = System.Runtime.CompilerServices.Unsafe.As<System.IntPtr, object?>(ref *(System.IntPtr*)(s + ip[2]));')
 add('CallR', 2, 'Interop.Invoke((CallSite)pool[ip[1]]!, s, refs, ip + 3); ip += 3 + ip[2]; continue;')
 add('ZeroBytes', 2, 'System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(s + ip[1], 0, (uint)ip[2]);')
@@ -280,7 +284,7 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
 PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'LdOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
-        'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'PtrToRef', 'RefEq', 'RefNe',
+        'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'RecvPtr', 'ChkPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',
         'ToStrI32', 'ToStrI64', 'ToStrF32', 'ToStrF64', 'ToStrBool', 'ToStrChar', 'ToStrU32', 'ToStrU64',
         'IsInst', 'AsRef', 'IsNotNull', 'CloneBox'}

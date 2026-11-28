@@ -612,3 +612,8 @@ nested objects / arrays, numbers). Findings:
   adds CallD's virtual Invoke and a RefToPtr op per reference argument / receiver. A discarded object result
   (`sb.Append(c);`) no longer gets its PtrToRef op.
 - MiniJson ptr now 3.1-3.2x native on Win IL2CPP (CoreCLR 3.7x).
+- Receivers of method-pointer calls: `RecvPtr` (RefToPtr + null check → NullReferenceException instead of a native crash);
+  a receiver that is the object result of the previous pointer call (`sb.Append(a).Append(b)`) skips the
+  PtrToRef / RefToPtr round trip (`ChkPtr` on the raw pointer). Checked on Win IL2CPP ([CHECK] line of the perf player).
+  MiniJson ptr 52 → 50 ms (its own code has few chains). run-perf.ps1 / run-android.ps1 now flag missing AotHints as [NG]
+  (run-perf exits 2): such a row measured a slow fallback.

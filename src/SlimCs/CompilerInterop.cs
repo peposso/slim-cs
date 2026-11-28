@@ -1178,7 +1178,11 @@ namespace SlimCs
                 int k = hasRet ? 1 : 0;
                 if (recvType != null)
                 {
-                    if (!recvType.IsValueType) { int t = Temp(TLong); Emit(Op.RefToPtr, t, ops[k]); ops[k] = t; }
+                    if (!recvType.IsValueType)
+                    {
+                        if (receiver is CallExpr && LastPtrToRef(ops[k]) is int raw) { Emit(Op.ChkPtr, raw); ops[k] = raw; } // chained call
+                        else { int t = Temp(TLong); Emit(Op.RecvPtr, t, ops[k]); ops[k] = t; }
+                    }
                     k++;
                 }
                 var ps = method.GetParameters();
@@ -1229,6 +1233,19 @@ namespace SlimCs
             _lastInc = _lastMov = -1;
             if (lambdaSkip >= 0) { _code[lambdaSkip] = _code.Count; _barrier = _code.Count; }
             if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
+        }
+
+        /// <summary>
+        /// The instruction just emitted is `PtrToRef refSlot, raw` (an object result of a method-pointer call) and nothing
+        /// jumps between: it is dropped and the raw pointer slot returned, for a receiver that is that result.
+        /// </summary>
+        int? LastPtrToRef(int refSlot)
+        {
+            int at = _code.Count - 3;
+            if (at < _barrier || at < 0 || _code[at] != Op.PtrToRef || _code[at + 1] != refSlot) return null;
+            int raw = _code[at + 2];
+            _code.RemoveRange(at, 3);
+            return raw;
         }
 
         /// <summary>Value kind of a CallL operand: 1 four bytes, 2 eight bytes, 3 reference, 16 + n a struct of n bytes.</summary>

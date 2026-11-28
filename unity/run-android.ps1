@@ -81,6 +81,9 @@ for ($round = 0; $round -lt $Rounds; $round++) {
     }
     $log | Set-Content (Join-Path $results 'player-android.log')
     $log | Select-String '\[NG\]' | ForEach-Object { Write-Warning $_.Line }
+    # a call without a pre-compiled invoker falls back to a slow path: the numbers are not what users get
+    $log | Select-String 'missing AotHint: (.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique |
+        ForEach-Object { Write-Warning "[NG] missing AotHint (slow fallback measured): $_" }
     foreach ($m in ($log | Select-String '\[PERF\] (\S+) median=([\d.]+)ms')) {
         $k = $m.Matches[0].Groups[1].Value
         if (-not $samples.ContainsKey($k)) { $samples[$k] = [System.Collections.Generic.List[double]]::new() }

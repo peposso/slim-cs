@@ -87,12 +87,18 @@ function Export-VmCpp {
     Write-Warning 'Vm_Exec not found in il2cppOutput'
 }
 
+$script:MissingHints = @()
+
 function Invoke-Player([string] $dir, [string] $log) {
     $p = Start-Process (Join-Path $dir 'test.exe') -ArgumentList (@('-batchmode', '-nographics', '-logFile', "`"$log`"") + $(if ($Only) { @('-perfFilter', $Only) } else { @() })) -PassThru -Wait
     $r = @{}
     foreach ($m in (Get-Content $log | Select-String '^\[PERF\] (\S+) median=([\d.]+)ms')) {
         $r[$m.Matches[0].Groups[1].Value] = [double]$m.Matches[0].Groups[2].Value
     }
+    # a call without a pre-compiled invoker falls back to a slow path: the numbers are not what users get, say so loudly
+    $hints = @(Get-Content $log | Select-String 'missing AotHint: (.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+    foreach ($h in $hints) { Write-Warning "[NG] missing AotHint (slow fallback measured): $h" }
+    if ($hints.Count -gt 0) { $script:MissingHints += $hints }
     if ($p.ExitCode -ne 0) {
         Get-Content $log | Select-String '^\[NG\]' | ForEach-Object { Write-Warning $_.Line }
         Write-Warning "player reported failures: $dir (log: $log)"
@@ -163,6 +169,10 @@ if ($Mode -eq 'rutt') {
     }
     $rows | Format-Table -AutoSize | Out-String | Write-Output
     Write-Host "rounds=$Rounds  history: $history"
+    if ($script:MissingHints.Count -gt 0) {
+        Write-Warning ("measured with slow fallbacks (missing AotHints): " + (($script:MissingHints | Sort-Object -Unique) -join ', '))
+        exit 2
+    }
     exit 0
 }
 

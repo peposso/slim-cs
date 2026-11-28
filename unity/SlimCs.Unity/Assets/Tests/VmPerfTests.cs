@@ -206,6 +206,24 @@ namespace SlimCs.PerfTests
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
         }
 
+        static bool _nullChecked;
+        /// <summary>Method-pointer call on a null receiver: NullReferenceException, not a crash (RecvPtr / ChkPtr).</summary>
+        static void CheckNullReceiver()
+        {
+            if (_nullChecked) return; _nullChecked = true;
+            bool old = SlimBindings.UseIl2CppMethodPointers;
+            SlimBindings.UseIl2CppMethodPointers = true;
+            try
+            {
+                var f = SlimScript.Compile<string, int>("t", "t.Trim().Length");
+                var g = SlimScript.Compile<int, int>("n", "var sb = new System.Text.StringBuilder(); sb.Append(n).Append(',').Append(n + 1); sb.ToString().Length");
+                string r;
+                try { f(null); r = "no exception"; } catch (System.NullReferenceException) { r = "NullReferenceException"; } catch (System.Exception e) { r = e.GetType().Name; }
+                UnityEngine.Debug.Log($"[CHECK] null receiver: {r}; chained Append: {g(12)} (expect 5)");
+            }
+            finally { SlimBindings.UseIl2CppMethodPointers = old; }
+        }
+
         static bool _offLogged;
         static void LogOffsets()
         {
@@ -229,6 +247,7 @@ namespace SlimCs.PerfTests
         {
             UnityEngine.Debug.Log("[SlimCs] IsIl2Cpp=" + SlimBindings.IsIl2Cpp);
             LogOffsets();
+            CheckNullReceiver();
             bool def = SlimBindings.UseIl2CppMethodPointers;
             SlimBindings.UseIl2CppMethodPointers = false;
             try { return Map[name](); }

@@ -24,6 +24,8 @@ namespace SlimCs
                         case Op.CallW: *(int*)(s - 24) = (int)(ip - code); ((delegate*<byte*, object?[], int*, void>)(void*)((ulong)(uint)ip[1] | ((ulong)(uint)ip[2] << 32)))(s, refs, ip + 4); ip += 4 + ip[3]; continue;
                         case Op.CallD: *(int*)(s - 24) = (int)(ip - code); System.Runtime.CompilerServices.Unsafe.As<Invoker>(pool[ip[1]])!.Invoke(s, refs, ip + 3); ip += 3 + ip[2]; continue;
                         case Op.RefToPtr: System.Runtime.CompilerServices.Unsafe.Write(s + ip[1], System.Runtime.CompilerServices.Unsafe.As<object?, System.IntPtr>(ref refs[ip[2]])); ip += 3; continue;
+                        case Op.RecvPtr: if (refs[ip[2]] == null) VmHelpers.ThrowNull(s, (int)(ip - code)); System.Runtime.CompilerServices.Unsafe.Write(s + ip[1], System.Runtime.CompilerServices.Unsafe.As<object?, System.IntPtr>(ref refs[ip[2]])); ip += 3; continue;
+                        case Op.ChkPtr: if (*(long*)(s + ip[1]) == 0) VmHelpers.ThrowNull(s, (int)(ip - code)); ip += 2; continue;
                         case Op.PtrToRef: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<System.IntPtr, object?>(ref *(System.IntPtr*)(s + ip[2])); ip += 3; continue;
                         case Op.CallR: *(int*)(s - 24) = (int)(ip - code); Interop.Invoke((CallSite)pool[ip[1]]!, s, refs, ip + 3); ip += 3 + ip[2]; continue;
                         case Op.ZeroBytes: System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(s + ip[1], 0, (uint)ip[2]); ip += 3; continue;
@@ -302,6 +304,8 @@ namespace SlimCs
                             case Op.CallW: *(int*)(s - 24) = (int)(ip - code); ((delegate*<byte*, object?[], int*, void>)(void*)((ulong)(uint)ip[1] | ((ulong)(uint)ip[2] << 32)))(s, refs, ip + 4); ip += 4 + ip[3]; continue;
                             case Op.CallD: *(int*)(s - 24) = (int)(ip - code); System.Runtime.CompilerServices.Unsafe.As<Invoker>(pool[ip[1]])!.Invoke(s, refs, ip + 3); ip += 3 + ip[2]; continue;
                             case Op.RefToPtr: System.Runtime.CompilerServices.Unsafe.Write(s + ip[1], System.Runtime.CompilerServices.Unsafe.As<object?, System.IntPtr>(ref refs[ip[2]])); ip += 3; continue;
+                            case Op.RecvPtr: if (refs[ip[2]] == null) VmHelpers.ThrowNull(s, (int)(ip - code)); System.Runtime.CompilerServices.Unsafe.Write(s + ip[1], System.Runtime.CompilerServices.Unsafe.As<object?, System.IntPtr>(ref refs[ip[2]])); ip += 3; continue;
+                            case Op.ChkPtr: if (*(long*)(s + ip[1]) == 0) VmHelpers.ThrowNull(s, (int)(ip - code)); ip += 2; continue;
                             case Op.PtrToRef: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<System.IntPtr, object?>(ref *(System.IntPtr*)(s + ip[2])); ip += 3; continue;
                             case Op.CallR: *(int*)(s - 24) = (int)(ip - code); Interop.Invoke((CallSite)pool[ip[1]]!, s, refs, ip + 3); ip += 3 + ip[2]; continue;
                             case Op.ZeroBytes: System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(s + ip[1], 0, (uint)ip[2]); ip += 3; continue;
