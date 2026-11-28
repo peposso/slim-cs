@@ -9,6 +9,8 @@ namespace SlimCs
     /// runs on the enclosing frame, so captured locals are plain slots (captured by reference, like one shared closure).
     /// Its parameters / locals / temps sit in a frame region no outer code uses.
     /// </summary>
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed class LambdaInfo
     {
         public Type DelegateType = null!;
@@ -46,8 +48,10 @@ namespace SlimCs
             // reuse a saved-region object: every one of this lambda has the same sizes (a recursive function would
             // otherwise allocate two arrays per call)
             var sv = _nFree > 0 ? _free[--_nFree]! : new LamSaved { V = new byte[ValSize], R = new object?[RefSize] };
-            new ReadOnlySpan<byte>(s + ValBase, ValSize).CopyTo(sv.V);
-            Array.Copy(refs, RefBase, sv.R, 0, RefSize);
+            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(v, s + ValBase, (uint)ValSize);
+            // a few references: a plain loop (Array.Copy has a fixed cost of type checks on IL2CPP); many: Array.Copy (bulk)
+            if (RefSize > SmallRefs) Array.Copy(refs, RefBase, sv.R, 0, RefSize);
+            else { var to = sv.R; for (int i = 0; i < to.Length; i++) Unsafe.As<RefSlot[]>(to)[i].V = refs[RefBase + i]; }
             return sv;
         }
 
@@ -55,13 +59,22 @@ namespace SlimCs
         public unsafe void Restore(LamSaved sv, byte* s, object?[] refs)
         {
             if (*(int*)(s - 12) > 0) --*(int*)(s - 12);
-            sv.V.AsSpan().CopyTo(new Span<byte>(s + ValBase, ValSize));
-            Array.Copy(sv.R, 0, refs, RefBase, RefSize);
-            Array.Clear(sv.R, 0, RefSize); // do not keep the objects alive from the pool
+            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(s + ValBase, v, (uint)ValSize);
+            if (RefSize <= SmallRefs)
+            {
+                var from = sv.R;
+                for (int i = 0; i < from.Length; i++) { Unsafe.As<RefSlot[]>(refs)[RefBase + i].V = from[i]; Unsafe.As<RefSlot[]>(from)[i].V = null; }
+            }
+            else
+            {
+                Array.Copy(sv.R, 0, refs, RefBase, RefSize);
+                Array.Clear(sv.R, 0, RefSize); // do not keep the objects alive from the pool
+            }
             if (_nFree == _free.Length) Array.Resize(ref _free, _free.Length * 2);
             _free[_nFree++] = sv;
         }
 
+        const int SmallRefs = 4;
         LamSaved?[] _free = new LamSaved?[4]; // saved-region objects to reuse (Save / Restore)
         int _nFree;
 

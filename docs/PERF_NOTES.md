@@ -557,3 +557,13 @@ struct and class field offsets (SlimBindings.OffsetOf / ClassFieldOffset, List `
 fallback outside Unity. For a class field it includes the object header, taken off by calibrating on a one-field class.
 Win IL2CPP check (all equal to the probes): Vector3.y 4, .z 8, Bounds.m_Extents 12, List._size 8, ._version 12,
 Dictionary._count 16, ScriptObject.V0 56.
+
+## Recursive calls: cheaper region save / restore
+
+LambdaInfo.Save / Restore (each recursive CallF / RetF copies the callee's frame region aside and back):
+values by Unsafe.CopyBlockUnaligned instead of Span.CopyTo; references by a plain RefSlot loop when the region has at
+most 4 (Array.Copy / Array.Clear have a fixed cost of type checks on IL2CPP), Array.Copy above that (an element loop
+was 20% slower on BinTrees: two barriered stores per element). Null / bounds checks off for LambdaInfo.
+Win IL2CPP, 3 rounds: BinTrees 189 → 151 ms, BinTreesHost 181 → 141 ms; QSort 55-64 → 46-55 ms (this row moves ±15%
+between builds by itself). Next step: save only the slots live across the call (compile-time liveness) instead of
+the whole region.
