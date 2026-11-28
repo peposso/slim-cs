@@ -27,19 +27,23 @@ namespace SlimCs.PerfTests
         static int _sinkI;
         static long _sinkL;
 
-        static (Dictionary<int, int>, List<int>) ForeachData()
+        static (Dictionary<long, int>, List<short>) ForeachData()
         {
-            var d = new Dictionary<int, int>(); var l = new List<int>();
-            for (int i = 0; i < 100000; i++) { d[i] = i & 7; l.Add(i & 3); }
+            var d = new Dictionary<long, int>(); var l = new List<short>();
+            for (int i = 0; i < 100000; i++) { d[i] = i & 7; l.Add((short)(i & 3)); }
             return (d, l);
         }
 
-        static Action ForeachScript(bool structEnum)
+        static Action ForeachScript(bool structEnum, bool ptr)
         {
             var (d, l) = ForeachData();
             SlimBindings.UseStructEnumerators = structEnum;
-            var f = SlimScript.Compile<Dictionary<int, int>, List<int>, long>("d", "l", "long s = 0; foreach (var kv in d) s += kv.Value; foreach (var x in l) s += x; s");
+            bool oldPtr = SlimBindings.UseIl2CppMethodPointers;
+            SlimBindings.UseIl2CppMethodPointers = ptr;
+            var f = SlimScript.Compile<Dictionary<long, int>, List<short>, long>("d", "l", "long s = 0; foreach (var kv in d) s += kv.Value; foreach (var x in l) s += x; s");
             SlimBindings.UseStructEnumerators = true;
+            SlimBindings.UseIl2CppMethodPointers = oldPtr;
+            UnityEngine.Debug.Log($"[ENUM] struct={structEnum} ptr={ptr}: {SlimBindings.LastEnumAdapter}");
             long expect = 0; foreach (var kv in d) expect += kv.Value; foreach (var x in l) expect += x;
             Assert.AreEqual(expect, f(d, l));
             return () => _sinkL = f(d, l);
@@ -410,14 +414,16 @@ namespace SlimCs.PerfTests
                 return () => _sinkL = DynamicBench.Run(10000);
             },
 #endif
-            // foreach over host collections (100k Dictionary<int, int> + 100k List<int>): the struct enumerator in place vs IEnumerator<T>
+            // foreach over host collections (100k Dictionary<long, int> + 100k List<short>: not in SlimCs built-in hints, used by the player here): the struct enumerator in place vs IEnumerator<T>
             ["Foreach.Native"] = () =>
             {
                 var (d, l) = ForeachData();
                 return () => { long s = 0; foreach (var kv in d) s += kv.Value; foreach (var x in l) s += x; _sinkL = s; };
             },
-            ["Foreach.SlimCs"] = () => ForeachScript(true),
-            ["Foreach.SlimCsIface"] = () => ForeachScript(false),
+            ["Probe.Fgs"] = () => { UnityEngine.Debug.Log(FgsProbe.Run()); return () => { }; },
+            ["Foreach.SlimCs"] = () => ForeachScript(true, false),          // the adapter (StructEnum, hinted for these types)
+            ["Foreach.SlimCsIface"] = () => ForeachScript(false, false),    // IEnumerator<T>
+            ["Foreach.SlimCsPtr"] = () => ForeachScript(true, true),        // the player's own MoveNext / Current by method pointer
 
             // delegate call overhead: many short calls
             ["Call.Native"] = () =>

@@ -434,9 +434,16 @@ namespace SlimCs
                 && SlimBindings.UseStructEnumerators)
             {
                 var begin = typeof(EnumBegin<,>).MakeGenericType(ct, ge.ReturnType).GetMethod("Make")!.Invoke(null, new object[] { ge })!;
-                adapter = Activator.CreateInstance(typeof(StructEnum<,>).MakeGenericType(ge.ReturnType, t), begin)!;
+                var se = typeof(StructEnum<,>).MakeGenericType(ge.ReturnType, t);
+                var plain = (EnumAdapter)Activator.CreateInstance(se, begin)!;
+                if (!SlimBindings.UseIl2CppMethodPointers) adapter = plain; // a JIT compiles every instantiation
+                // IL2CPP: the player's own MoveNext / Current by method pointer; else the adapter if it was pre-compiled
+                // (AotHint); else IEnumerator<T> (an adapter running fully shared is slower than the interface calls)
+                else adapter = NativeEnums.Create(plain, ge.ReturnType, t)
+                    ?? (Il2CppCode.HasOwnCode(se.GetMethod("Move")!) ? plain : (EnumAdapter)Activator.CreateInstance(typeof(IfaceEnum<>).MakeGenericType(t))!);
             }
             else adapter = Activator.CreateInstance(typeof(IfaceEnum<>).MakeGenericType(t))!;
+            SlimBindings.LastEnumAdapter = adapter.GetType().Name;
             int reader = PoolIndex(adapter);
             int n = _hidden++;
             var e = Declare("$e" + n, typeof(object), fe.Pos);

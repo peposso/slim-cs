@@ -27,6 +27,8 @@ namespace SlimCs
         public static bool UseDelegateInvokers = true;
         /// <summary>foreach over a collection whose GetEnumerator() returns a struct: that enumerator in place (true) or IEnumerator&lt;T&gt;.</summary>
         public static bool UseStructEnumerators = true;
+        /// <summary>Diagnostics: the adapter type the last compiled foreach over a collection chose.</summary>
+        public static string? LastEnumAdapter;
 
         /// <summary>
         /// A call of a delegate value that is a lambda of the running script executes the lambda's code directly in the VM

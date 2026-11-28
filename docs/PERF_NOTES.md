@@ -499,3 +499,22 @@ IL2CPP Win x64, 100k Dictionary<int, int> + 100k List<int> (native 0.6 ms):
 - CoreCLR measured the struct path slower (Dictionary 21-23 vs 18-20 ns per element): MakeGenericType'd code starts at tier 0,
   the interface path runs precompiled BCL code. Do not judge this on CoreCLR.
 - `SlimBindings.UseStructEnumerators = false` selects IEnumerator<T>.
+
+### foreach on IL2CPP: pick the path at compile time (2026-11-28)
+
+Which code IL2CPP has can be seen at run time: an instantiation it did not compile runs the fully shared body, and **all such
+instantiations of a method share one MethodInfo::methodPointer** (Assets/Tests/FgsProbe.cs, row Probe.Fgs:
+Dictionary<S1,S1>/<S2,S1>/<int,S2>.Enumerator.MoveNext one pointer; Dictionary<int,int> used by the player its own).
+`Il2CppCode.HasOwnCode(m)` compares m's pointer with the same method over a private sentinel struct.
+
+With SlimBindings.UseIl2CppMethodPointers, foreach over a struct enumerator picks:
+1. NativeEnum<TR>: the player's own MoveNext / get_Current called by method pointer (`delegate* unmanaged[Cdecl]`, this =
+   the box's payload, + MethodInfo*), TR = PtrInvokers.RetType shape (built-in hints for the shapes). No generic adapter code.
+2. StructEnum<TEnum, T> when it has its own code (AotHint / built-in hints).
+3. IfaceEnum<T>.
+
+IL2CPP Win x64, Dictionary<long, int> + List<short> (100k each, used by the player, not in the built-in hints; native 0.81 ms):
+StructEnum (shared) 12.1 ms, IfaceEnum (shared) 9.2 ms, **NativeEnum 3.2 ms**. With built-in-hinted types all three ~2.7-2.9 ms.
+
+Pitfall: a managed function pointer (`delegate*<...>`) on IL2CPP is a MethodInfo* (the generated call reads the code pointer
+out of it): calling a raw code pointer that way crashed the player. Use `delegate* unmanaged[Cdecl]` (as PtrInvokers).
