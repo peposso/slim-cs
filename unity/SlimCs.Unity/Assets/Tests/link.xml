@@ -1,0 +1,4 @@
+<!-- the `dynamic` probe (DynamicProbe.cs, SLIMCS_API_NETFX=1 builds only): keep the C# runtime binder whole -->
+<linker>
+  <assembly fullname="Microsoft.CSharp" preserve="all"/>
+</linker>

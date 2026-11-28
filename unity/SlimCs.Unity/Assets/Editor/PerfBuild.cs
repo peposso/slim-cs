@@ -7,6 +7,9 @@ using UnityEditor.SceneManagement;
 // Entry points for the command line (see unity/run-perf.ps1). No namespace so -executeMethod stays short.
 public static class PerfBuild
 {
+    // SLIMCS_API_NETFX=1: .NET Framework API level (Microsoft.CSharp, for the `dynamic` probe: Assets/Tests/DynamicProbe.cs)
+    static ApiCompatibilityLevel Api => System.Environment.GetEnvironmentVariable("SLIMCS_API_NETFX") == "1" ? ApiCompatibilityLevel.NET_Unity_4_8 : ApiCompatibilityLevel.NET_Standard;
+
     static readonly NamedBuildTarget Target = NamedBuildTarget.Standalone;
 
     /// <summary>Fastest IL2CPP settings for measuring. Persisted to ProjectSettings.</summary>
@@ -17,7 +20,7 @@ public static class PerfBuild
         PlayerSettings.SetIl2CppCompilerConfiguration(Target, Il2CppCompilerConfiguration.Release);
         PlayerSettings.SetIl2CppCodeGeneration(Target, Il2CppCodeGeneration.OptimizeSpeed);
         PlayerSettings.SetManagedStrippingLevel(Target, ManagedStrippingLevel.Minimal);
-        PlayerSettings.SetApiCompatibilityLevel(Target, ApiCompatibilityLevel.NET_Standard);
+        PlayerSettings.SetApiCompatibilityLevel(Target, Api);
         PlayerSettings.SetScriptingDefineSymbols(Target, "");
         PlayerSettings.runInBackground = true;
         PlayerSettings.fullScreenMode = UnityEngine.FullScreenMode.Windowed;
@@ -80,7 +83,7 @@ public static class PerfBuild
         PlayerSettings.SetIl2CppCompilerConfiguration(t, Il2CppCompilerConfiguration.Release);
         PlayerSettings.SetIl2CppCodeGeneration(t, Il2CppCodeGeneration.OptimizeSpeed);
         PlayerSettings.SetManagedStrippingLevel(t, ManagedStrippingLevel.Minimal);
-        PlayerSettings.SetApiCompatibilityLevel(t, ApiCompatibilityLevel.NET_Standard);
+        PlayerSettings.SetApiCompatibilityLevel(t, Api);
         PlayerSettings.SetApplicationIdentifier(t, "com.slimcs.perf");
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
         PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;

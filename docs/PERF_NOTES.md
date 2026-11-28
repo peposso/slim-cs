@@ -406,3 +406,17 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
 - DivU32 / RemU32 / ShrU32 / LtU32 / LeU32 / U32ToI64 moved from Ext into the hot switch: Crc32 IL2CPP -23%, CoreCLR 6.7x → 4.1x.
 - J{Lt,Le,Gt,Ge,Eq,Ne}I64 compare-and-jump: Sieve -11% ops, IL2CPP -21%.
 - Switch: 238 cases (Vm_Exec 0x3588 bytes), layout still top. MiniRay / NBody / QSort unchanged within noise.
+
+## C# `dynamic` on IL2CPP (2026-11-28, Win x64, Unity 6000.3)
+
+Probe: Assets/Tests/DynamicProbe.cs (a DynamicObject + ExpandoObject), row `Dynamic.Dyn`, built with
+`$env:SLIMCS_API_NETFX='1'; ./unity/run-perf.ps1 -Full -Only Dynamic.Dyn` (PerfBuild switches to API level .NET Framework;
+Assets/Tests/link.xml keeps Microsoft.CSharp whole, it only exists in those builds).
+
+- API level .NET Standard: `dynamic` does not compile (no Microsoft.CSharp).
+- .NET Framework level: get member / set member / invoke member **work** (the binder's expression trees run on the
+  System.Linq.Expressions interpreter). About 1.2 µs per dynamic operation (40000 operations in 46 ms).
+- **Implicit conversion of a dynamic result** (`int hp = d.Damage(1)`, `(string)d.Name`) **fails**: NullReferenceException in
+  CSharpConvertBinder → RuntimeBinder.BindCore (→ ExpressionTreeRewriter.VisitBoundLambda when stripping is off). The IL2CPP
+  build log warns that generic methods of Microsoft.CSharp could not be generated ("cannot be expanded ... with 0 instantiations").
+  Workaround: take the result as `object` (dynamic → object needs no binder), then a plain cast: `object o = d.Damage(1); int hp = (int)o;`.

@@ -374,6 +374,16 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.DictCount.Native(200000), f(200000));
                 return () => _sinkL = f(200000);
             },
+#if NET_4_6 || NET_UNITY_4_8
+            // C# dynamic (DynamicProbe.cs): only with API Compatibility Level = .NET Framework
+            ["Dynamic.Dyn"] = () =>
+            {
+                long expect = 0;
+                for (int i = 0; i < 10000; i++) expect += 100 - (i & 7) + 5;
+                Assert.AreEqual(expect + 3, DynamicBench.Run(10000));
+                return () => _sinkL = DynamicBench.Run(10000);
+            },
+#endif
             // delegate call overhead: many short calls
             ["Call.Native"] = () =>
             {
