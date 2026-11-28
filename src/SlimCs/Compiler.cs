@@ -482,6 +482,8 @@ namespace SlimCs
             _code.Add(ExtOp(op)); _code.Add(a); _code.Add(b); _code.Add(c);
         }
 
+        void Emit(int op, int a, int b, int c, int d) { _code.Add(ExtOp(op)); _code.Add(a); _code.Add(b); _code.Add(c); _code.Add(d); }
+
         int _lastAdd = -1; // position of the last `AddI32 v v step` / `AddI32Imm v v n` (for the loop back-edge peephole)
 
         /// <summary>The fused `v += step; if (v op limit) goto` for a compare-and-jump op, or -1.</summary>
@@ -1415,6 +1417,23 @@ namespace SlimCs
                 Emit(b.Op == "+" ? Op.Concat : b.Op == "==" ? Op.StrEq : Op.StrNe, dst, l, r);
                 return;
             }
+            if ((ot == TFloat || ot == TDouble) && (b.Op == "+" || b.Op == "-"))
+            {
+                // a*b + c, c + a*b, a*b - c, c - a*b: one op (no FMA: same rounding as Mul then Add)
+                bool f = ot == TFloat;
+                if (IsPlainMul(b.Left, ot, out var m))
+                {
+                    int ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot), c = AnyAs(b.Right, ot);
+                    Emit(b.Op == "+" ? (f ? Op.MulAddF32 : Op.MulAddF64) : (f ? Op.MulSubF32 : Op.MulSubF64), dst, ma, mb, c);
+                    return;
+                }
+                if (IsPlainMul(b.Right, ot, out m))
+                {
+                    int c = AnyAs(b.Left, ot), ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot);
+                    Emit(b.Op == "+" ? (f ? Op.MulAddF32 : Op.MulAddF64) : (f ? Op.SubMulF32 : Op.SubMulF64), dst, ma, mb, c);
+                    return;
+                }
+            }
             var k = KindOf(ot);
             if (k == Kind.I32 && (b.Op == "+" || b.Op == "-"))
             {
@@ -1478,6 +1497,14 @@ namespace SlimCs
                     if (when) { Jump(b.Left, true, target); Jump(b.Right, true, target); }
                     else { var skip = new Label(); Jump(b.Left, true, skip); Jump(b.Right, false, target); Mark(skip); }
                     return;
+                // x == null / x != null: one null-test branch instead of ConstRef + RefEq + JmpIf
+                case BinaryExpr b when b.OpType == typeof(object) && (b.Op == "==" || b.Op == "!=") && b.Lifted == null && b.OpMethod == null
+                                       && (b.Right is LitExpr { Value: null } || b.Left is LitExpr { Value: null }):
+                {
+                    var x = b.Right is LitExpr { Value: null } ? b.Left : b.Right;
+                    EmitJump((b.Op == "==") == when ? Op.JmpNull : Op.JmpNotNull, target, Any(x));
+                    return;
+                }
                 case BinaryExpr b when b.OpType == TInt && IsCompare(b.Op) && b.Lifted == null && b.OpMethod == null:
                 {
                     string op = when ? b.Op : Negate(b.Op);
@@ -1498,6 +1525,12 @@ namespace SlimCs
             }
             int s = Any(cond);
             EmitJump(when ? Op.JmpIf : Op.JmpIfNot, target, s);
+        }
+
+        static bool IsPlainMul(Expr e, Type ot, out BinaryExpr m)
+        {
+            m = (e as BinaryExpr)!;
+            return m != null && m.Op == "*" && m.OpType == ot && m.Type == ot && m.Lifted == null && m.OpMethod == null;
         }
 
         static bool IsCompare(string op) => op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=";

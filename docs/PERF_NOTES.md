@@ -356,3 +356,14 @@ IL2CPP Win x64, 5 rounds. Before the merge -> after (with the SlotOf fix below):
 - BinTrees: ConstRef>RefEq>JmpIfNot 5.4% each (`x == null` should be one JRefNull/JRefNotNull), JmpIf>CallF 10.7%.
 - AStar: JNeI32Imm>Const4 4.5%, MulI32Imm>AddI32Imm 2.9% (`y*W+x` index).
 - IL2CPP C++ (Vm_Exec.cpp): the op bodies are lean (no checks). Mov12 reloads `ip[1]`/`ip[2]` for its second store, because MSVC cannot rule out the store aliasing the code → read operands into locals once in multi-store ops.
+
+### Fusions from the opcode profile (2026-11-28)
+
+- `x == null` / `!= null` in a condition → JmpNull / JmpNotNull (was ConstRef + RefEq + JmpIf). BinTrees -11% ops.
+- `a*b ± c`, `c - a*b` (float/double) → MulAdd / MulSub / SubMul (no FMA: same rounding, checksums unchanged). MiniRay -16% ops, NBody -17%.
+- Fast declared-function call: result `Mov` + `Jmp end` → MovJmp4 / MovJmp / MovJmp12 / MovJmpRef.
+- Mov2 / Mov4x2 / Mov12 read their operands into locals once (no ip[] reload after the first store).
+- IL2CPP Win x64 (ABBA, 3 rounds): MiniRay -11.7%, Fannkuch -12.8%, Fib -12.2%, Call -10%, NBody -9.4%, BinTrees -3.6%. Layout still top.
+  Linq +24% / TryLoop +29% use none of the new ops: code placement noise (see the Android ±10-16% note); recheck next run.
+- Not done: arguments evaluated straight into the callee's parameter slots (slots are only known by fixup after the body compiles; an argument that calls the same function would clobber them).
+- Vector3.SlimCs / Ctor rows fail on IL2CPP in both prev and cur ("Vector3 に 'zero' がありません"): pre-existing, unrelated.

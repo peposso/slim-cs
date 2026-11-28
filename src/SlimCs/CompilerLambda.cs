@@ -358,13 +358,22 @@ namespace SlimCs
             }
             _code.Add(Op.CallGo); Fix(info, 0); Fix(info, 1);
             _barrier = _code.Count; // the callee returns here
-            if (hasRet)
+            int rop = hasRet ? MoveOp(ret) : -1;
+            int fused = rop == Op.Mov4 ? Op.MovJmp4 : rop == Op.Mov ? Op.MovJmp : rop == Op.Mov12 ? Op.MovJmp12 : rop == Op.MovRef ? Op.MovJmpRef : -1;
+            if (fused >= 0)
             {
-                int mop = MoveOp(ret);
-                _code.Add(mop); _code.Add(dst); Fix(info, 3);
-                if (mop == Op.MovBytes) _code.Add(SlimBindings.SizeOf(ret));
+                // Mov dst result + Jmp end in one op
+                _code.Add(fused); _code.Add(dst); Fix(info, 3); end.Patches.Add(_code.Count); _code.Add(0);
             }
-            EmitJump(Op.Jmp, end);
+            else
+            {
+                if (hasRet)
+                {
+                    _code.Add(rop); _code.Add(dst); Fix(info, 3);
+                    if (rop == Op.MovBytes) _code.Add(SlimBindings.SizeOf(ret));
+                }
+                EmitJump(Op.Jmp, end);
+            }
 
             Mark(slow);
             _code.Add(Op.CallF); _code.Add(PoolIndex(info)); _code.Add(hasRet ? KindCode(ret) : 0); _code.Add(hasRet ? dst : 0); _code.Add(ps.Length);

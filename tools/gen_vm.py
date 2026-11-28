@@ -31,9 +31,10 @@ add('Jmp', 1, 'ip = code + ip[1]; continue;')
 add('JmpIf', 2, f'if ({r("int",1)} != 0) {{ ip = code + ip[2]; continue; }}')
 add('JmpIfNot', 2, f'if ({r("int",1)} == 0) {{ ip = code + ip[2]; continue; }}')
 add('Mov', 2, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]);')
-add('Mov2', 4, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(long*)(s + ip[3]) = *(long*)(s + ip[4]);')
+# multi-store ops read their operands once: MSVC reloads ip[] after a store (it may alias the code)
+add('Mov2', 4, '{ byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(long*)d1 = *(long*)a1; }')
 add('Mov4', 2, '*(int*)(s + ip[1]) = *(int*)(s + ip[2]);')
-add('Mov4x2', 4, '*(int*)(s + ip[1]) = *(int*)(s + ip[2]); *(int*)(s + ip[3]) = *(int*)(s + ip[4]);')
+add('Mov4x2', 4, '{ byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(int*)d0 = *(int*)a0; *(int*)d1 = *(int*)a1; }')
 add('Const4', 2, '*(int*)(s + ip[1]) = ip[2];')
 # narrow struct fields (bool: 1 byte, char: 2 bytes) <-> int slots
 add('LdU8', 2, '*(int*)(s + ip[1]) = *(s + ip[2]);')
@@ -187,7 +188,18 @@ for n, ld, st in [('4', '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref p);', 
 add('LdFldS', 4, '{ ' + FLD.format(2, 3) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); }')
 add('StFldS', 4, '{ ' + FLD.format(1, 2) + U + '.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); }')
 # 12-byte structs (Vector3): one instruction instead of a block copy
-add('Mov12', 2, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(int*)(s + ip[1] + 8) = *(int*)(s + ip[2] + 8);')
+add('Mov12', 2, '{ byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); }')
+# function call result: Mov dst result; Jmp end (the fast path of EmitFuncCall)
+add('MovJmp4', 3, '*(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;')
+add('MovJmp', 3, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;')
+add('MovJmp12', 3, '{ byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); ip = code + ip[3]; continue; }')
+add('MovJmpRef', 3, 'refs[ip[1]] = refs[ip[2]]; ip = code + ip[3]; continue;')
+# a*b + c, a*b - c, c - a*b (no FMA: two roundings, as C#): dst a b c
+for k in ['F32', 'F64']:
+    t_ = K[k]
+    add('MulAdd' + k, 4, f'{r(t_,1)} = {r(t_,2)} * {r(t_,3)} + {r(t_,4)};')
+    add('MulSub' + k, 4, f'{r(t_,1)} = {r(t_,2)} * {r(t_,3)} - {r(t_,4)};')
+    add('SubMul' + k, 4, f'{r(t_,1)} = {r(t_,4)} - {r(t_,2)} * {r(t_,3)};')
 # strings: s[i] and s.Length without a call
 add('LdChar', 3, '{ var str = ' + U + '.As<string>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (str == null || i >= (uint)str.Length) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str[(int)i]; }')
 add('StrLen', 2, '{ var str = ' + U + '.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; }')
@@ -206,7 +218,7 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
-PURE = {'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
+PURE = {'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
         'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',

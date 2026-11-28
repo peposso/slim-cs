@@ -33,9 +33,9 @@ namespace SlimCs
                         case Op.JmpIf: if (*(int*)(s + ip[1]) != 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                         case Op.JmpIfNot: if (*(int*)(s + ip[1]) == 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                         case Op.Mov: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip += 3; continue;
-                        case Op.Mov2: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(long*)(s + ip[3]) = *(long*)(s + ip[4]); ip += 5; continue;
+                        case Op.Mov2: { byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(long*)d1 = *(long*)a1; } ip += 5; continue;
                         case Op.Mov4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip += 3; continue;
-                        case Op.Mov4x2: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); *(int*)(s + ip[3]) = *(int*)(s + ip[4]); ip += 5; continue;
+                        case Op.Mov4x2: { byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(int*)d0 = *(int*)a0; *(int*)d1 = *(int*)a1; } ip += 5; continue;
                         case Op.Const4: *(int*)(s + ip[1]) = ip[2]; ip += 3; continue;
                         case Op.LdU8: *(int*)(s + ip[1]) = *(s + ip[2]); ip += 3; continue;
                         case Op.StU8: *(s + ip[1]) = (byte)*(int*)(s + ip[2]); ip += 3; continue;
@@ -215,7 +215,17 @@ namespace SlimCs
                         case Op.StFldRef: { var o = refs[ip[1]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[2]); System.Runtime.CompilerServices.Unsafe.As<byte, object?>(ref p) = refs[ip[3]]; } ip += 4; continue;
                         case Op.LdFldS: { var o = refs[ip[2]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[3]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); } ip += 5; continue;
                         case Op.StFldS: { var o = refs[ip[1]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[2]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); } ip += 5; continue;
-                        case Op.Mov12: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(int*)(s + ip[1] + 8) = *(int*)(s + ip[2] + 8); ip += 3; continue;
+                        case Op.Mov12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); } ip += 3; continue;
+                        case Op.MovJmp4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;
+                        case Op.MovJmp: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;
+                        case Op.MovJmp12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); ip = code + ip[3]; continue; }
+                        case Op.MovJmpRef: refs[ip[1]] = refs[ip[2]]; ip = code + ip[3]; continue;
+                        case Op.MulAddF32: *(float*)(s + ip[1]) = *(float*)(s + ip[2]) * *(float*)(s + ip[3]) + *(float*)(s + ip[4]); ip += 5; continue;
+                        case Op.MulSubF32: *(float*)(s + ip[1]) = *(float*)(s + ip[2]) * *(float*)(s + ip[3]) - *(float*)(s + ip[4]); ip += 5; continue;
+                        case Op.SubMulF32: *(float*)(s + ip[1]) = *(float*)(s + ip[4]) - *(float*)(s + ip[2]) * *(float*)(s + ip[3]); ip += 5; continue;
+                        case Op.MulAddF64: *(double*)(s + ip[1]) = *(double*)(s + ip[2]) * *(double*)(s + ip[3]) + *(double*)(s + ip[4]); ip += 5; continue;
+                        case Op.MulSubF64: *(double*)(s + ip[1]) = *(double*)(s + ip[2]) * *(double*)(s + ip[3]) - *(double*)(s + ip[4]); ip += 5; continue;
+                        case Op.SubMulF64: *(double*)(s + ip[1]) = *(double*)(s + ip[4]) - *(double*)(s + ip[2]) * *(double*)(s + ip[3]); ip += 5; continue;
                         case Op.LdChar: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (str == null || i >= (uint)str.Length) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str[(int)i]; } ip += 4; continue;
                         case Op.StrLen: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; } ip += 3; continue;
                         default: VmHelpers.BadOpcode(*ip); return;
@@ -256,9 +266,9 @@ namespace SlimCs
                             case Op.JmpIf: if (*(int*)(s + ip[1]) != 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                             case Op.JmpIfNot: if (*(int*)(s + ip[1]) == 0) { ip = code + ip[2]; continue; } ip += 3; continue;
                             case Op.Mov: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip += 3; continue;
-                            case Op.Mov2: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(long*)(s + ip[3]) = *(long*)(s + ip[4]); ip += 5; continue;
+                            case Op.Mov2: { byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(long*)d1 = *(long*)a1; } ip += 5; continue;
                             case Op.Mov4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip += 3; continue;
-                            case Op.Mov4x2: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); *(int*)(s + ip[3]) = *(int*)(s + ip[4]); ip += 5; continue;
+                            case Op.Mov4x2: { byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(int*)d0 = *(int*)a0; *(int*)d1 = *(int*)a1; } ip += 5; continue;
                             case Op.Const4: *(int*)(s + ip[1]) = ip[2]; ip += 3; continue;
                             case Op.LdU8: *(int*)(s + ip[1]) = *(s + ip[2]); ip += 3; continue;
                             case Op.StU8: *(s + ip[1]) = (byte)*(int*)(s + ip[2]); ip += 3; continue;
@@ -442,7 +452,17 @@ namespace SlimCs
                             case Op.StFldRef: { var o = refs[ip[1]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[2]); System.Runtime.CompilerServices.Unsafe.As<byte, object?>(ref p) = refs[ip[3]]; } ip += 4; continue;
                             case Op.LdFldS: { var o = refs[ip[2]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[3]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); } ip += 5; continue;
                             case Op.StFldS: { var o = refs[ip[1]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[2]); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); } ip += 5; continue;
-                            case Op.Mov12: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); *(int*)(s + ip[1] + 8) = *(int*)(s + ip[2] + 8); ip += 3; continue;
+                            case Op.Mov12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); } ip += 3; continue;
+                            case Op.MovJmp4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;
+                            case Op.MovJmp: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;
+                            case Op.MovJmp12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); ip = code + ip[3]; continue; }
+                            case Op.MovJmpRef: refs[ip[1]] = refs[ip[2]]; ip = code + ip[3]; continue;
+                            case Op.MulAddF32: *(float*)(s + ip[1]) = *(float*)(s + ip[2]) * *(float*)(s + ip[3]) + *(float*)(s + ip[4]); ip += 5; continue;
+                            case Op.MulSubF32: *(float*)(s + ip[1]) = *(float*)(s + ip[2]) * *(float*)(s + ip[3]) - *(float*)(s + ip[4]); ip += 5; continue;
+                            case Op.SubMulF32: *(float*)(s + ip[1]) = *(float*)(s + ip[4]) - *(float*)(s + ip[2]) * *(float*)(s + ip[3]); ip += 5; continue;
+                            case Op.MulAddF64: *(double*)(s + ip[1]) = *(double*)(s + ip[2]) * *(double*)(s + ip[3]) + *(double*)(s + ip[4]); ip += 5; continue;
+                            case Op.MulSubF64: *(double*)(s + ip[1]) = *(double*)(s + ip[2]) * *(double*)(s + ip[3]) - *(double*)(s + ip[4]); ip += 5; continue;
+                            case Op.SubMulF64: *(double*)(s + ip[1]) = *(double*)(s + ip[4]) - *(double*)(s + ip[2]) * *(double*)(s + ip[3]); ip += 5; continue;
                             case Op.LdChar: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (str == null || i >= (uint)str.Length) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str[(int)i]; } ip += 4; continue;
                             case Op.StrLen: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; } ip += 3; continue;
                             default: VmHelpers.BadOpcode(*ip); return;
