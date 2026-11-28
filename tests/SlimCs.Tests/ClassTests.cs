@@ -424,6 +424,8 @@ public class RecycleTests
     // an argument new T(..) in a call site's box; a recursive run of the site makes its own; x++ through operator ++
     [InlineData("int Depth(P p, int d) => d == 0 ? p.Get() : Depth(new P(p.A, p.O + 1), d - 1) * 10 + p.Get(); int F() { var a = new int[] { 1, 2, 3, 4, 5 }; int s = 0; for (int k = 0; k < 2; k++) s += Depth(new P(a, k), 2); return s; } return F();", 753)]
     [InlineData("struct Q { public int[] A; public int O; public static Q operator ++(Q q) { var r = new Q(); r.A = q.A; r.O = q.O + 1; return r; } } int F() { var a = new int[] { 5, 6, 7 }; var q = new Q(); q.A = a; var keep = q; int s = 0; for (int i = 0; i < 3; i++) { s = s * 10 + q.A[q.O]; q++; } return s * 10 + keep.O; } return F();", 5670)]
+    // o.A[o.O + x] of a byte[] field: one op (LdOFElemU8); its range / null checks
+    [InlineData("class B { public byte[] A; public int O; public int At(int i) => A[O + i]; } int F() { var b = new B(); b.A = new byte[] { 1, 2, 3, 250 }; b.O = 1; int s = b.At(2) + b.At(0) * 1000; try { b.At(3); } catch (System.IndexOutOfRangeException) { s += 7; } b.A = null; try { b.At(0); } catch (System.NullReferenceException) { s += 70; } return s; } return F();", 2327)]
     public void Recycle(string src, int expected) => Assert.Equal(expected, SlimScript.Run(P + src));
 }
 

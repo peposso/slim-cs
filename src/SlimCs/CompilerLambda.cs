@@ -927,6 +927,8 @@ namespace SlimCs
             CondExpr c => Inlinable(c.Cond, ps) && Inlinable(c.Then, ps) && Inlinable(c.Else, ps),
             CastExpr c => Inlinable(c.Operand, ps),
             IndexExpr ix => Inlinable(ix.Target, ps) && ix.Args.TrueForAll(a => Inlinable(a, ps)),
+            // new T(a, b) { F = v }: FakePtr's operator + (the constructor runs once, as in the call)
+            NewExpr ne => ne.Args.TrueForAll(a => Inlinable(a, ps)) && (ne.Init == null || ne.Init.TrueForAll(x => x is AssignExpr { Op: "=", Target: MemberExpr { Target: HoleExpr } } ia && Inlinable(ia.Value, ps))),
             _ => false,
         };
 

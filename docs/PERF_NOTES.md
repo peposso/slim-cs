@@ -934,3 +934,13 @@ FakePtr を値として持っても減らせるのはこれだけ (Stb の時間
 - 追記: 引数に直接書いた `F(new T(..))` は、その呼び出し場所専用の box で作り、呼び出しのあとスロットに戻す。
   F は、ラムダを持たないスクリプトの関数に限る (デリゲートやホストのメソッドは box を保持しうる)。
   Stb の残りの `new` は、ほぼデリゲート (`idct_block_kernel(new FakePtr ..)`, `resample(..)`) の引数なので、これでは減らない。
+
+## LdOFElemU8 と、`new T(..) { F = v }` を返す式本体のインライン展開
+
+- `LdOFElemU8 dst obj refField intField x` = `o.A[o.O + x]`。A は byte[]、O は int で、どちらも同じスクリプトオブジェクトのインラインフィールド (FakePtr<byte> のインデクサ)。
+  LdOFRef → AddOF4 → LdElemU8 の 3 命令が 1 命令になる。もう一方の項に副作用がない場合だけ使う。Stb の命令数 −6.1%。
+- 式本体のインライン展開 (Inlinable) で、引数と初期化子の値が展開可能な `new T(..) { F = v }` も対象にした。
+  これまでは NewExpr があるだけで対象外になり、`Vec3 operator +(..) => new Vec3(..)` や FakePtr の `operator +` が毎回関数呼び出しになっていた。
+  命令数: MiniRay −34.8%、Stb は合計で −8.1%。
+- IL2CPP Win (変更前のビルドとの ABBA、3 回): MiniRay 195.2 → 150.1 ms (−23%)、Stb 17.92 → 15.74 ms (−12%)、Png 7.86 → 5.92 ms (−25%)、Qoi 9.88 → 8.13 ms (−18%)。
+  - QSort −13% と NBody +7% は、命令数が変わっていないのでノイズ。

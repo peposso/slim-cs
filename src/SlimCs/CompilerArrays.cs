@@ -168,6 +168,17 @@ namespace SlimCs
             if (ix.ScriptGet != null) { Into(ix.ScriptGet, dst); return; }
             var t = ix.Type!;
             if (dst < 0) dst = Temp(t);
+            // o.A[o.O + x] (A a byte[] and O an int, inline fields of one script object; x without effects): one op
+            if (ix.Elem == TByte && ix.Target is MemberExpr { M: { Kind: MemberKind.ScriptField, SField: { IsRef: true, Inline: true } af }, Target: NameExpr an } && an.Local != null
+                && ix.Args[0] is BinaryExpr { Op: "+", OpMethod: null, Lifted: null } ab && ab.OpType == TInt)
+                foreach (var (fe, other) in new[] { (ab.Left, ab.Right), (ab.Right, ab.Left) })
+                    if (fe is MemberExpr { M: { Kind: MemberKind.ScriptField, SField: { IsRef: false, Inline: true } of }, Target: NameExpr on } && on.Name == an.Name && of.Type == TInt
+                        && Bind(other) == TInt && NoEffects(other))
+                    {
+                        int obj = Any(an), xo = AnyAs(other, TInt);
+                        _code.Add(Op.LdOFElemU8); _code.Add(dst); _code.Add(obj); _code.Add(af.Offset); _code.Add(of.Offset); _code.Add(xo); _lastInc = _lastMov = -1;
+                        return;
+                    }
             if (ix.Elem != null)
             {
                 var (arr, idx) = ArrIdx(ix, dst);
