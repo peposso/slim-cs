@@ -206,10 +206,29 @@ namespace SlimCs.PerfTests
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
         }
 
+        static bool _offLogged;
+        static void LogOffsets()
+        {
+            if (_offLogged) return; _offLogged = true;
+            const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+            var sb = typeof(SlimBindings);
+            var uo = sb.GetMethod("UnityFieldOffset", all); var ps = sb.GetMethod("ProbeOffset", all); var pc = sb.GetMethod("ProbeClassField", all);
+            void One(System.Type t, string name)
+            {
+                var f = t.GetField(name, all); if (f == null) { UnityEngine.Debug.Log($"[OFFSET] {t.Name}.{name} missing"); return; }
+                object probe = t.IsValueType ? ps.Invoke(null, new object[] { t, f }) : pc.Invoke(null, new object[] { t, f });
+                UnityEngine.Debug.Log($"[OFFSET] {t.Name}.{name} unity={uo.Invoke(null, new object[] { f })} probe={probe}");
+            }
+            One(typeof(UnityEngine.Vector3), "y"); One(typeof(UnityEngine.Vector3), "z"); One(typeof(UnityEngine.Bounds), "m_Extents");
+            One(typeof(System.Collections.Generic.List<int>), "_size"); One(typeof(System.Collections.Generic.List<int>), "_version");
+            One(typeof(System.Collections.Generic.Dictionary<int, int>), "_count"); One(typeof(SlimCs.ScriptObject), "V0");
+        }
+
         // rows compile without method pointers unless they ask (Ptr / WithPtr...): comparable with earlier results
         public static Action Get(string name)
         {
             UnityEngine.Debug.Log("[SlimCs] IsIl2Cpp=" + SlimBindings.IsIl2Cpp);
+            LogOffsets();
             bool def = SlimBindings.UseIl2CppMethodPointers;
             SlimBindings.UseIl2CppMethodPointers = false;
             try { return Map[name](); }

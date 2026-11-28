@@ -129,6 +129,33 @@ namespace SlimCs
             }
         }
 
+        /// <summary>
+        /// Unity's UnsafeUtility.GetFieldOffset(FieldInfo) through reflection (exact on every Unity version / runtime); null
+        /// outside Unity. For a class field it counts the object header: HeaderBytes (measured on a one-field class) is taken off.
+        /// </summary>
+        static readonly Func<FieldInfo, int>? UnityOffset = FindUnityOffset();
+        sealed class OneField { public long A = 0; }
+        static readonly int HeaderBytes = UnityOffset == null ? 0 : UnityOffset(typeof(OneField).GetField(nameof(OneField.A))!);
+
+        static Func<FieldInfo, int>? FindUnityOffset()
+        {
+            try
+            {
+                var u = Type.GetType("Unity.Collections.LowLevel.Unsafe.UnsafeUtility, UnityEngine.CoreModule");
+                var m = u?.GetMethod("GetFieldOffset", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(FieldInfo) }, null);
+                return m == null || m.ReturnType != typeof(int) ? null : (Func<FieldInfo, int>)m.CreateDelegate(typeof(Func<FieldInfo, int>));
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Unity's offset of f from the first byte of its struct / the first field of its object, or -1.</summary>
+        internal static int UnityFieldOffset(FieldInfo f)
+        {
+            if (UnityOffset == null || f.IsStatic) return -1;
+            try { int o = UnityOffset(f); if (!f.DeclaringType!.IsValueType) o -= HeaderBytes; return o >= 0 ? o : -1; }
+            catch (Exception) { return -1; }
+        }
+
         internal static int OffsetOf(Type t, FieldInfo f)
         {
             if (Layouts.TryGetValue(t, out var l) && l.Offsets.TryGetValue(f.Name, out var o)) return o;
@@ -136,7 +163,8 @@ namespace SlimCs
             {
                 if (!Offsets.TryGetValue(f, out int at))
                 {
-                    at = ProbeOffset(t, f);
+                    at = UnityFieldOffset(f);
+                    if (at < 0) at = ProbeOffset(t, f);
                     if (at < 0) at = (int)Marshal.OffsetOf(t, f.Name);
                     Offsets[f] = at;
                 }
@@ -188,7 +216,12 @@ namespace SlimCs
         {
             lock (ClassOffsets)
             {
-                if (!ClassOffsets.TryGetValue(f, out int at)) ClassOffsets[f] = at = ProbeClassField(concrete, f);
+                if (!ClassOffsets.TryGetValue(f, out int at))
+                {
+                    at = UnityFieldOffset(f);
+                    if (at < 0) at = ProbeClassField(concrete, f);
+                    ClassOffsets[f] = at;
+                }
                 return at;
             }
         }

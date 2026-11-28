@@ -549,3 +549,11 @@ comparable; the `*Ptr` rows show what the default now gives (Dict Win 7.9 ms / A
 (ArgumentOutOfRangeException like List). Other element sizes (bool, short, structs) keep the call.
 ListFor (`for (i < l.Count) s += l[i]`, 100k ints): Win IL2CPP 1.68 → 0.93 ms (with or without pointers; native 0.12),
 Android 5.44 / 4.20 (ptr) → 3.62 ms. Probe works on both (same Unity class library field names).
+
+## Field offsets from UnsafeUtility.GetFieldOffset
+
+In Unity, `UnsafeUtility.GetFieldOffset(FieldInfo)` is found by reflection (UnityEngine.CoreModule) and used first for
+struct and class field offsets (SlimBindings.OffsetOf / ClassFieldOffset, List `_items`); the byte probes remain the
+fallback outside Unity. For a class field it includes the object header, taken off by calibrating on a one-field class.
+Win IL2CPP check (all equal to the probes): Vector3.y 4, .z 8, Bounds.m_Extents 12, List._size 8, ._version 12,
+Dictionary._count 16, ScriptObject.V0 56.
