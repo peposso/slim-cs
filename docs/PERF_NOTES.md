@@ -826,3 +826,17 @@ nested up to 3 deep:
 CoreCLR: Stb 19.8 -> 17.6 ms. IL2CPP Win, cur vs prev, two runs: Stb -8%, QSort -21%. But Sieve +28% and Float
 +31% moved too, with byte-identical bytecode (no calls). That is the known build code-placement noise, so the op counts
 are the measure here.
+
+## virtual / override / abstract (2026-11-29)
+
+A call `x.M(...)`, where M is virtual in x's static class or a base, branches on the object's class with
+`JTypeEq obj class target`:
+- The script's classes are all known when it compiles, so each class deriving from the static class gets its nearest
+  declaration of M ahead of time.
+- Each override is a branch with a direct call of it (CallF, or inlined).
+- Classes that use the declared method jump to the declared method's direct call.
+- Any other class (one a different compile declared) goes through its method table: `ScriptType.VirtualOf`, then the
+  delegate. Today a script cannot derive from another compile's class, so no test reaches this path.
+- A virtual method that nothing overrides compiles as a plain call.
+- An abstract method's body throws NotSupportedException.
+- On IL2CPP Win every row still runs; the timings moved within the build placement noise.

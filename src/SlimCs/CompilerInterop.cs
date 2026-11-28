@@ -586,6 +586,7 @@ namespace SlimCs
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
                 c.Callee = new NameExpr { Pos = sm.Pos, Name = owner.Name + "." + sm.Name };
+                if (!(sm.Target is NameExpr { Name: "base" })) VirtualCall(c, smt.Class, owner, sm.Name);
             }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
                 && !IsMarker(Bind(pm.Target)) && FindExtensions(pm.Name) is { Count: > 0 } pext)

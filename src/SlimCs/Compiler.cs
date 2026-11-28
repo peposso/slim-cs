@@ -875,6 +875,7 @@ namespace SlimCs
                 case CallExpr ce2:
                 {
                     var ct = BindCall(ce2);
+                    if (ce2.Branches != null) { foreach (var (_, bc) in ce2.Branches) Bind(bc); Bind(ce2.Fallback!); }
                     // struct arguments are copies (a method's receiver is not)
                     var cp = (ce2.Callee as NameExpr)?.Local?.Func?.CopyParam;
                     for (int i = ce2.HasThis ? 1 : 0; i < ce2.Args.Count; i++)
@@ -1344,6 +1345,9 @@ namespace SlimCs
                     Emit(n);
                     return;
                 }
+                case CallExpr call when call.Branches != null:
+                    EmitVirtualCall(call, dst);
+                    return;
                 case CallExpr call:
                     if (call.Before != null) foreach (var b in call.Before) Into(b, -1);
                     if (call.After != null && dst >= 0 && call.Type != TVoid)

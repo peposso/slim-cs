@@ -720,8 +720,10 @@ namespace SlimCs
                 if (t.Text == "(") depth++;
                 else if (t.Text == ")" && --depth == 0) break;
             }
-            return IsPunct(k + 1, "{") || IsPunct(k + 1, "=>");
+            return IsPunct(k + 1, "{") || IsPunct(k + 1, "=>") || _abstractMember && IsPunct(k + 1, ";");
         }
+
+        bool _abstractMember; // reading an abstract method: `R M(...);` (its body throws: an override runs instead)
 
         /// <summary>`T name = value`: calls that leave the parameter out pass value (see Compiler.FillDefaults).</summary>
         void ParamDefault(LambdaExpr lam, string name)
@@ -776,6 +778,13 @@ namespace SlimCs
             Expect(")");
             lam.ClassCtx = Ctx();
             if (Accept("=>")) { lam.BodyStart = _p; lam.Body = Expression(); Expect(";"); }
+            else if (_abstractMember && Is(";"))
+            {
+                var at = Next().Pos;
+                var nse = new NewExpr { Pos = at, TypeName = "System.NotSupportedException" };
+                nse.Args.Add(new LitExpr { Pos = at, Value = "abstract method " + fd.Name, Type = typeof(string) });
+                lam.Block = new BlockStmt { Pos = at, Body = { new ThrowStmt { Pos = at, Value = nse } } };
+            }
             else
             {
                 int bs = _p; lam.Block = Block();
@@ -814,7 +823,7 @@ namespace SlimCs
             return new EnumDeclStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
         }
 
-        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override" }; // override: of object (ToString, Equals): a script method script calls see
+        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new" }; // override: of object (ToString, Equals): a script method script calls see
 
         /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
         Stmt ClassDecl()
@@ -998,10 +1007,12 @@ namespace SlimCs
                         continue;
                     }
                     SkipAttributes();
-                    bool isStatic = false, isConst = false;
+                    bool isStatic = false, isConst = false, isVirtual = false;
                     while (Cur.Kind == Tk.Ident && (Modifiers.Contains(Cur.Text) || Cur.Text == "static" || Cur.Text == "const"))
                     {
                         var mt = Next();
+                        if (mt.Text == "virtual" || mt.Text == "override" || mt.Text == "abstract") isVirtual = true;
+                        if (mt.Text == "abstract") _abstractMember = true;
                         if (mt.Text == "static" || mt.Text == "const") isStatic = true;
                         if (mt.Text == "const") isConst = true;
                     }
@@ -1061,7 +1072,9 @@ namespace SlimCs
                     }
                     if (IsFuncDecl())
                     {
-                        var fd = FuncDecl2();
+                        FuncDeclStmt fd;
+                        try { fd = FuncDecl2(); } finally { _abstractMember = false; }
+                        fd.IsVirtual = isVirtual;
                         members.Add(fd.Name);
                         cd.Methods.Add((fd.Name, fd));
                         continue;

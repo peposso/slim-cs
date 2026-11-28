@@ -369,3 +369,15 @@ public class BlockInlineTests
     [InlineData("class C { int v = 3; public int Get() { if (v > 2) return v * 2; return v; } } var c = new C(); c.Get() + c.Get()", 12)]
     public void Inline(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>virtual / override / abstract: calls go by the object's class.</summary>
+public class VirtualTests
+{
+    [Theory]
+    [InlineData("class A { public virtual int F() => 1; } class B : A { public override int F() => 2; } A x = new B(); A y = new A(); x.F() * 10 + y.F()", 21)]
+    [InlineData("class A { public virtual int F() => 1; public int G() => F() * 10; } class B : A { public override int F() => 3; } new B().G() + new A().G()", 40)]
+    [InlineData("abstract class S { public abstract int Area(); public int Twice() => Area() * 2; } class Q : S { int s = 3; public override int Area() => s * s; } class R : S { public override int Area() => 5; } int t = 0; foreach (var v in new S[] { new Q(), new R() }) t = t * 100 + v.Twice(); t", 1810)]
+    [InlineData("class A { public virtual int F() => 1; } class B : A { public override int F() => 2; } class C : B { } A x = new C(); x.F()", 2)]
+    [InlineData("class A { public virtual void Add(List<int> l) { l.Add(1); } } class B : A { public override void Add(List<int> l) { l.Add(2); } } var l = new List<int>(); A a = new B(); a.Add(l); new A().Add(l); l[0] * 10 + l[1]", 21)]
+    public void Virtual(string src, int expected) => Assert.Equal(expected, SlimScript.Run("using System.Collections.Generic;\n" + src));
+}

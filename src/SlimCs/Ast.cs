@@ -17,7 +17,13 @@ namespace SlimCs
     }
     internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; public CallExpr? ScriptSet; /* x[i] = v of a script indexer: set_Item(x, i, v) */ }
     internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
-    internal sealed class CallExpr : Expr { public bool HasThis; /* Args[0] is a method's receiver (not copied) */ public List<Expr>? Before, After; /* out / ref arguments of a script function: the cells (Compiler.ExpandRefArgs) */ public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func; }
+    internal sealed class CallExpr : Expr
+    {
+        // a virtual call: by the receiver's class (Op.JTypeEq) to each override (Branches), the declared method for the
+        // classes known to use it (Known), else Fallback (the method table of a class this compile does not know)
+        public List<(ScriptType Class, CallExpr Call)>? Branches; public List<ScriptType>? Known; public CallExpr? Fallback; public HoleExpr? Recv;
+        public bool HasThis; /* Args[0] is a method's receiver (not copied) */ public List<Expr>? Before, After; /* out / ref arguments of a script function: the cells (Compiler.ExpandRefArgs) */ public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func;
+    }
     internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; public System.Reflection.MethodInfo? Factory; /* new string(...): StringCtors (IL2CPP cannot invoke string constructors) */
         // `{ A = 1 }` / `{ 1, 2 }` / `{ ["k"] = v }`: assignments and Add calls on Hole (the new object)
         public List<Expr>? Init; public HoleExpr? Hole;
@@ -127,6 +133,7 @@ namespace SlimCs
     internal sealed class FuncDeclStmt : Stmt
     {
         public bool IsExtension; // `static R M(this T x, ...)`: x.M(...) calls it (Compiler._scriptExt)
+        public bool IsVirtual;   // virtual / override / abstract: calls go by the object's class (Compiler.VirtualCall)
         public string Name = ""; public bool IsVoid; public Type? ReturnType; public string? ReturnTypeName;
         public LambdaExpr Lambda = null!;
         public LambdaInfo? Info; public int Patch; // set when hoisted: Patch is the code index of MkLambda's cache operand

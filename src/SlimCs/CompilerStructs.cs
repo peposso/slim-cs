@@ -134,6 +134,82 @@ namespace SlimCs
             return set;
         }
 
+        /// <summary>
+        /// recv.M(...) where M is virtual in the receiver's static class st (or a base): per class this compile knows that
+        /// derives from st, the nearest declaration of M; the classes whose one is not owner's get a branch.
+        /// </summary>
+        void VirtualCall(CallExpr c, ScriptType st, ScriptType owner, string m)
+        {
+            bool isVirtual = false;
+            for (var t = st; t != null; t = t.Base) if (t.Virtuals.Contains(m)) { isVirtual = true; break; }
+            if (!isVirtual) return;
+            var branches = new List<(ScriptType, CallExpr)>();
+            var known = new List<ScriptType>();
+            var impls = new Dictionary<ScriptType, List<ScriptType>>();
+            foreach (var k in _classList)
+            {
+                bool derived = false;
+                for (var t = k; t != null; t = t.Base) if (ReferenceEquals(t, st)) { derived = true; break; }
+                if (!derived) continue;
+                var impl = k.MethodOwner(m)!;
+                if (ReferenceEquals(impl, owner)) { known.Add(k); continue; }
+                if (!impls.TryGetValue(impl, out var ks)) impls[impl] = ks = new List<ScriptType>();
+                ks.Add(k);
+            }
+            if (impls.Count == 0) return; // nothing overrides it here
+            c.Recv = new HoleExpr { Pos = c.Pos, Type = c.Args[0].Type ?? Bind(c.Args[0]) };
+            foreach (var (impl, ks) in impls)
+                foreach (var k in ks)
+                {
+                    var bc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = new NameExpr { Pos = c.Pos, Name = impl.Name + "." + m } };
+                    bc.Args.Add(new HoleExpr { Pos = c.Pos, Type = k.StaticType });
+                    for (int i = 1; i < c.Args.Count; i++) bc.Args.Add(c.Args[i]);
+                    branches.Add((k, bc));
+                }
+            // a class another compile declared: its method table (a delegate of the declared method's type)
+            var fb = new CallExpr { Pos = c.Pos, Callee = new CastExpr { Pos = c.Pos, To = _locals[owner.Name + "." + m].Type, Operand = new CallExpr { Pos = c.Pos,
+                Callee = new MemberExpr { Pos = c.Pos, Target = new NameExpr { Pos = c.Pos, Name = "SlimCs.ScriptType" }, Name = "VirtualOf" },
+                Args = { c.Recv, new LitExpr { Pos = c.Pos, Value = m, Type = typeof(string) } } } } };
+            fb.Args.Add(c.Recv);
+            for (int i = 1; i < c.Args.Count; i++) fb.Args.Add(c.Args[i]);
+            c.Branches = branches; c.Known = known; c.Fallback = fb;
+        }
+
+        /// <summary>A virtual call: the receiver once, then the class tests and one call per branch.</summary>
+        void EmitVirtualCall(CallExpr call, int dst)
+        {
+            var t = call.Type!;
+            if (t != TVoid && dst < 0) dst = Temp(t);
+            int recv = Any(call.Args[0]);
+            call.Recv!.Slot = recv;
+            var end = new Label();
+            var labels = new List<Label>();
+            foreach (var (k, bc) in call.Branches!)
+            {
+                var l = new Label(); labels.Add(l);
+                ((HoleExpr)bc.Args[0]).Slot = recv;
+                EmitJump(Op.JTypeEq, l, recv, PoolIndex(k));
+            }
+            var direct = new Label();
+            foreach (var k in call.Known!) EmitJump(Op.JTypeEq, direct, recv, PoolIndex(k));
+            Into(call.Fallback!, t == TVoid ? -1 : dst);
+            EmitJump(Op.Jmp, end);
+            Mark(direct);
+            var branches = call.Branches; call.Branches = null; // the declared method: the call itself, receiver in the slot
+            var saved = call.Args[0];
+            call.Args[0] = new HoleExpr { Pos = call.Pos, Type = call.Recv.Type, Slot = recv };
+            Into(call, t == TVoid ? -1 : dst);
+            call.Args[0] = saved; call.Branches = branches;
+            EmitJump(Op.Jmp, end);
+            for (int i = 0; i < branches.Count; i++)
+            {
+                Mark(labels[i]);
+                Into(branches[i].Call, t == TVoid ? -1 : dst);
+                EmitJump(Op.Jmp, end);
+            }
+            Mark(end);
+        }
+
         HashSet<string> _mutating = new HashSet<string>();    // the script's methods that change `this`
         HashSet<string> _inPlace = new HashSet<string>();     // names changed in place in the function being compiled
     }

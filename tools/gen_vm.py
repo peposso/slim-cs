@@ -147,6 +147,8 @@ add('Unbox', 3, 'VmHelpers.Unbox(refs[ip[2]], (System.Type)pool[ip[3]]!, s, refs
 add('IsInst', 3, '*(int*)(s + ip[1]) = ((System.Type)pool[ip[3]]!).IsInstanceOfType(refs[ip[2]]) ? 1 : 0;')
 add('AsRef', 3, '{ var o = refs[ip[2]]; refs[ip[1]] = ((System.Type)pool[ip[3]]!).IsInstanceOfType(o) ? o : null; }')
 add('JmpNull', 2, 'if (refs[ip[1]] == null) { ip = code + ip[2]; continue; }')
+# JTypeEq obj classPool target: jump when obj is a script object of exactly that class (virtual calls)
+add('JTypeEq', 3, '{ var o = ' + U + '.As<ScriptObject>(refs[ip[1]]); if (o != null && (object)o.Type == pool[ip[2]]) { ip = code + ip[3]; continue; } }')
 add('JmpNotNull', 2, 'if (refs[ip[1]] != null) { ip = code + ip[2]; continue; }')
 add('ToStrRef', 2, 'refs[ip[1]] = VmHelpers.ToStr(refs[ip[2]]);')
 

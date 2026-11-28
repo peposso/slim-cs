@@ -725,6 +725,7 @@ namespace SlimCs
                     foreach (var (mn, _) in cd.Methods) if (mn == ".ctor") nCtors++;
                     st.InlineCtor = nCtors == 1 && st.Base == null ? SimpleCtor(cd, st) : null; // overloaded: the call picks one
                     st.Methods = new Delegate?[cd.Methods.Count];
+                    foreach (var (mn, mf) in cd.Methods) if (mf.IsVirtual) st.Virtuals.Add(mn);
                     for (int i = 0; i < cd.Methods.Count; i++)
                     {
                         if (st.Fields.ContainsKey(cd.Methods[i].Name))

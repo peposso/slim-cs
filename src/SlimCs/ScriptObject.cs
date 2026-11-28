@@ -30,6 +30,17 @@ namespace SlimCs
         internal ScriptType? Base; // a script base class (its fields first, at the same places)
         internal int InlineValUsed, InlineRefsUsed; // inline bytes / references the fields took (a derived class goes on after them)
 
+        internal readonly HashSet<string> Virtuals = new HashSet<string>(); // methods declared virtual / override / abstract here
+
+        /// <summary>The method of o's class (or a base) of that name: a virtual call to a class another compile declared.</summary>
+        public static Delegate VirtualOf(object? o, string name)
+        {
+            var so = (ScriptObject)o!;
+            for (var t = so.Type; t != null; t = t.Base)
+                if (t.MethodIndex.TryGetValue(name, out int i)) return t.Methods[i] ?? throw new SlimCsException($"{t.Name}.{name} はまだ登録されていません", -1);
+            throw new SlimCsException($"{so.Type.Name} にメソッド '{name}' はありません", -1);
+        }
+
         /// <summary>The class (this or a base) that declares method name, or null.</summary>
         internal ScriptType? MethodOwner(string name)
         {
