@@ -578,17 +578,41 @@ namespace SlimCs
                     _classes[cd.Name] = cd.Type;
                     _classList.Add(cd.Type.Class);
                 }
+            var decls = new Dictionary<string, ClassDeclStmt>();
+            foreach (var s in stmts) if (s is ClassDeclStmt c0) decls[c0.Name] = c0;
             foreach (var s in stmts)
-                if (s is ClassDeclStmt cd)
+                if (s is ClassDeclStmt cb && cb.BaseClass != null)
                 {
+                    if (!_classes.TryGetValue(cb.BaseClass, out var bt)) throw new SlimCsException($"基底クラス '{cb.BaseClass}' がありません", cb.Pos);
+                    cb.Type!.Class.Base = bt.Class;
+                }
+            var laid = new HashSet<ClassDeclStmt>();
+            foreach (var s in stmts)
+                if (s is ClassDeclStmt cd) LayOut(cd, decls, laid);
+        }
+
+        void LayOut(ClassDeclStmt cd, Dictionary<string, ClassDeclStmt> decls, HashSet<ClassDeclStmt> laid)
+        {
+                {
+                    if (!laid.Add(cd)) return;
                     var st = cd.Type!.Class;
-                    if (st.Methods.Length > 0) continue; // laid out already
+                    if (st.Methods.Length > 0) return; // laid out already
                     // the first fields go into the object itself (ScriptObject.R0..R3 / V0..V3), the rest into RX / VX
                     int val = 0, refs = 0, valX = 0, refsX = 0;
+                    if (st.Base != null)
+                    {
+                        // the base's fields first, at the same places (a derived object passes as a base one)
+                        if (decls.TryGetValue(cd.BaseClass!, out var bd)) LayOut(bd, decls, laid);
+                        var bs = st.Base;
+                        foreach (var kv in bs.Fields) st.Fields[kv.Key] = kv.Value;
+                        foreach (var kv in bs.Props) st.Props[kv.Key] = kv.Value;
+                        if (bs.StructFields != null) st.StructFields = new List<(ScriptField, ScriptType)>(bs.StructFields);
+                        val = bs.InlineValUsed; refs = bs.InlineRefsUsed; valX = bs.ValBytes; refsX = bs.RefCount;
+                    }
                     foreach (var (tn, t0, name, pos) in cd.Fields)
                     {
                         var t = t0 ?? ResolveTypeOrThrow(tn!, pos);
-                        if (st.Fields.ContainsKey(name)) throw new SlimCsException($"フィールド '{name}' は既にあります", pos);
+                        if (st.Fields.ContainsKey(name)) throw new SlimCsException(st.Base?.Fields.ContainsKey(name) == true ? $"フィールド '{name}' は基底クラスにあります" : $"フィールド '{name}' は既にあります", pos);
                         var rt = ScriptTypes.Erase(t);
                         if (!IsSupported(rt)) throw new SlimCsException($"型 '{t}' は使えません", pos);
                         var f = new ScriptField { Name = name, Type = t, Runtime = rt, IsRef = IsRef(t) };
@@ -606,15 +630,15 @@ namespace SlimCs
                         }
                         st.Fields[name] = f;
                     }
-                    st.ValBytes = valX; st.RefCount = refsX;
+                    st.ValBytes = valX; st.RefCount = refsX; st.InlineValUsed = val; st.InlineRefsUsed = refs;
                     foreach (var (tn, t0, name, get, set, pos) in cd.Props)
                     {
-                        if (st.Fields.ContainsKey(name) || st.Props.ContainsKey(name)) throw new SlimCsException($"メンバー '{name}' は既にあります", pos);
+                        if (st.Fields.ContainsKey(name) || st.Props.ContainsKey(name) && !(st.Base?.Props.ContainsKey(name) == true)) throw new SlimCsException($"メンバー '{name}' は既にあります", pos);
                         st.Props[name] = new ScriptProp { Name = name, Type = t0 ?? ResolveTypeOrThrow(tn!, pos), Get = get, Set = set };
                     }
                     int nCtors = 0;
                     foreach (var (mn, _) in cd.Methods) if (mn == ".ctor") nCtors++;
-                    st.InlineCtor = nCtors == 1 ? SimpleCtor(cd, st) : null; // overloaded: the call picks one
+                    st.InlineCtor = nCtors == 1 && st.Base == null ? SimpleCtor(cd, st) : null; // overloaded: the call picks one
                     st.Methods = new Delegate?[cd.Methods.Count];
                     for (int i = 0; i < cd.Methods.Count; i++)
                     {

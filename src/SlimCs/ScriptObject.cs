@@ -27,6 +27,16 @@ namespace SlimCs
 
         public override string ToString() => Name;
 
+        internal ScriptType? Base; // a script base class (its fields first, at the same places)
+        internal int InlineValUsed, InlineRefsUsed; // inline bytes / references the fields took (a derived class goes on after them)
+
+        /// <summary>The class (this or a base) that declares method name, or null.</summary>
+        internal ScriptType? MethodOwner(string name)
+        {
+            for (var t = this; t != null; t = t.Base) if (t.MethodIndex.ContainsKey(name)) return t;
+            return null;
+        }
+
         /// <summary>A script struct: a box per variable / field / element, copied (CloneStruct) where C# copies a value.</summary>
         internal bool IsStruct;
         /// <summary>Fields whose type is a script struct: a new object gets zero boxes there, a copy copies them too.</summary>
@@ -244,7 +254,11 @@ namespace SlimCs
         public override bool Equals(object? o) => ReferenceEquals(this, o);
         public override bool Equals(Type? o) => ReferenceEquals(this, o);
         public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
-        public override bool IsAssignableFrom(Type? c) => ReferenceEquals(this, c);
+        public override bool IsAssignableFrom(Type? c)
+        {
+            for (var k = (c as ScriptClassType)?.Class; k != null; k = k.Base) if (ReferenceEquals(Class, k)) return true; // a derived class too
+            return false;
+        }
         public override string ToString() => Class.Name;
         public override Type MakeArrayType() => _array ??= new ScriptArrayType(this);
     }

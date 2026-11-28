@@ -569,7 +569,7 @@ namespace SlimCs
         {
             // x.M(...) of a script extension method (when x's type has no member M)
             if (c.Callee is MemberExpr em && _scriptExt.TryGetValue(em.Name, out var extFn) && Bind(em.Target) is Type ett && !IsMarker(ett)
-                && !(ett is ScriptClassType esc && esc.Class.MethodIndex.ContainsKey(em.Name)) && (ett is ScriptClassType || ett.GetMember(em.Name).Length == 0))
+                && !(ett is ScriptClassType esc && esc.Class.MethodOwner(em.Name) != null) && (ett is ScriptClassType || ett.GetMember(em.Name).Length == 0))
             {
                 c.Args.Insert(0, em.Target);
                 c.Callee = new NameExpr { Pos = em.Pos, Name = extFn };
@@ -581,11 +581,11 @@ namespace SlimCs
                 c.Callee = new MemberExpr { Pos = hf.Pos, Target = new NameExpr { Pos = hf.Pos, Name = "SlimCs.ScriptRanges" }, Name = "HasFlag" };
             }
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
-            if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodIndex.ContainsKey(sm.Name))
+            if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodOwner(sm.Name) is ScriptType owner)
             {
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
-                c.Callee = new NameExpr { Pos = sm.Pos, Name = smt.Name + "." + sm.Name };
+                c.Callee = new NameExpr { Pos = sm.Pos, Name = owner.Name + "." + sm.Name };
             }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
                 && !IsMarker(Bind(pm.Target)) && FindExtensions(pm.Name) is { Count: > 0 } pext)

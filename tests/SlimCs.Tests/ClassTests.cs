@@ -339,3 +339,15 @@ public class StructTests
     [InlineData("struct P { public int[] A; public int O; public P(int[] a, int o) { A = a; O = o; } public int Get() { return A[O++]; } } var p = new P(new int[] { 4, 5, 6 }, 0); var q = p; p.Get(); p.Get() * 100 + q.Get() * 10 + p.O", 542)]
     public void Value(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>Script class inheritance (fields and methods; calls are not virtual).</summary>
+public class InheritTests
+{
+    [Theory]
+    [InlineData("class A { protected int x = 1; public int Get() { return x * 10; } } class B : A { public int y = 2; public int Sum() { return Get() + y; } } new B().Sum()", 12)]
+    [InlineData("class A { public int V; public A(int v) { V = v; } } class B : A { public int W; public B(int v) : base(v * 2) { W = V + 1; } } var b = new B(3); b.V * 10 + b.W", 67)]
+    [InlineData("class B : A { public int Two() => One() * 2; } class A { public int One() => 1; public static int K() => 5; } new B().Two() + A.K()", 7)]
+    [InlineData("class A { public int V = 4; } class B : A { } int F(A a) => a.V; F(new B())", 4)]
+    [InlineData("class A { public static int S(int x) => x + 1; } class B : A { public int G() => S(2); } new B().G()", 3)]
+    public void Inherit(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}

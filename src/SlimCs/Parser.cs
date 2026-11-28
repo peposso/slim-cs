@@ -38,12 +38,49 @@ namespace SlimCs
         {
             public HashSet<string> Classes = new HashSet<string>();
             public HashSet<string> Structs = new HashSet<string>(); // mutable structs (`struct S`, rewritten to class)
+            public Dictionary<string, string> Base = new Dictionary<string, string>(); // class -> its first base type name
+            // per class: its member names (instance / static), read off the tokens (a derived class sees its base's)
+            public Dictionary<string, (HashSet<string> Inst, HashSet<string> Static)> Members = new Dictionary<string, (HashSet<string>, HashSet<string>)>();
             public HashSet<string> Namespaces = new HashSet<string>(); // every part of a declared namespace (N.Json is Json)
             public Dictionary<string, Dictionary<string, int>> Enums = new Dictionary<string, Dictionary<string, int>>();
         }
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<Token>, ScanInfo> Scans = new System.Runtime.CompilerServices.ConditionalWeakTable<List<Token>, ScanInfo>();
         ScanInfo? _scan;
         ScanInfo ScanOf => _scan ??= Scans.TryGetValue(_t, out var s) ? s : new ScanInfo();
+
+        /// <summary>The member names of the class declared at t[i] ("class"): names before ( = ; , { =&gt; at its top level.</summary>
+        static void ScanMembers(List<Token> t, int i, ScanInfo s)
+        {
+            int open = i + 2;
+            while (open < t.Count && t[open].Text != "{") open++;
+            var inst = new HashSet<string>(); var stat = new HashSet<string>();
+            s.Members[t[i + 1].Text] = (inst, stat);
+            int depth = 0, paren = 0;
+            bool isStatic = false;
+            for (int k = open; k < t.Count; k++)
+            {
+                var x = t[k];
+                if (x.Kind == Tk.Punct)
+                {
+                    if (x.Text == "{") { depth++; if (depth > 1 && paren == 0) isStatic = isStatic; continue; }
+                    if (x.Text == "}") { if (--depth == 0) return; if (depth == 1) isStatic = false; continue; }
+                    if (x.Text == "(" || x.Text == "[") { paren++; continue; }
+                    if (x.Text == ")" || x.Text == "]") { paren--; continue; }
+                    if (x.Text == ";" && depth == 1 && paren == 0) isStatic = false;
+                    continue;
+                }
+                if (depth != 1 || paren != 0) continue;
+                if (x.Kind == Tk.Ident && (x.Text == "static" || x.Text == "const")) { isStatic = true; continue; }
+                if (x.Kind != Tk.Ident || k + 1 >= t.Count) continue;
+                var nx = t[k + 1];
+                if (!(nx.Kind == Tk.Punct && (nx.Text == "(" || nx.Text == "=" || nx.Text == ";" || nx.Text == "," || nx.Text == "{" || nx.Text == "=>"))) continue;
+                var pv = t[k - 1];
+                bool typeBefore = pv.Kind == Tk.Keyword || pv.Kind == Tk.Ident && pv.Text != "class" && pv.Text != "struct" && pv.Text != "enum" && pv.Text != "new" && pv.Text != "return"
+                    || pv.Kind == Tk.Punct && (pv.Text == ">" || pv.Text == "]" || pv.Text == "?" || pv.Text == ",");
+                if (!typeBefore || x.Text == t[i + 1].Text) continue; // (a constructor)
+                (isStatic ? stat : inst).Add(x.Text);
+            }
+        }
 
         static ScanInfo Scan(List<Token> t)
         {
@@ -85,7 +122,12 @@ namespace SlimCs
             for (int i = 0; i + 1 < t.Count; i++)
             {
                 if (t[i].Kind != Tk.Ident || t[i + 1].Kind != Tk.Ident) continue;
-                if (t[i].Text == "class") s.Classes.Add(t[i + 1].Text);
+                if (t[i].Text == "class")
+                {
+                    s.Classes.Add(t[i + 1].Text);
+                    if (i + 3 < t.Count && t[i + 2].Text == ":" && t[i + 3].Kind == Tk.Ident) s.Base[t[i + 1].Text] = t[i + 3].Text;
+                    ScanMembers(t, i, s);
+                }
                 else if (t[i].Text == "namespace")
                     for (int k = i + 1; k < t.Count && t[k].Kind == Tk.Ident; k += 2)
                     {
@@ -721,6 +763,7 @@ namespace SlimCs
             var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text, IsStruct = ScanOf.Structs.Contains(nameTok.Text) };
             if (Accept(":"))
                 do { TypeRef(out var bt, out var bn); cd.Bases.Add(bn ?? bt?.FullName ?? ""); } while (Accept(","));
+            if (cd.Bases.Count > 0 && ScanOf.Classes.Contains(cd.Bases[0])) cd.BaseClass = cd.Bases[0];
             if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception") && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd);
             Expect("{");
             int start = _p;
@@ -731,6 +774,14 @@ namespace SlimCs
             {
                 // pass 1: the member names (a method may use a field declared below it)
                 var members = new HashSet<string>();
+                // a base class's members: bare names in this class's methods reach them too
+                var seen = new HashSet<string>();
+                for (var b = cd.BaseClass; b != null && seen.Add(b); b = ScanOf.Base.TryGetValue(b, out var bb) && ScanOf.Classes.Contains(bb) ? bb : null)
+                    if (ScanOf.Members.TryGetValue(b, out var bm))
+                    {
+                        members.UnionWith(bm.Inst);
+                        foreach (var sn in bm.Static) if (!_statics.ContainsKey(sn)) _statics[sn] = b + "." + sn;
+                    }
                 ClassMembers(cd, members, collectOnly: true);
                 // pass 2: parse again with the names known (bare names become this.X / Class.X)
                 _p = start;
@@ -820,12 +871,14 @@ namespace SlimCs
             var inits = new List<Stmt>();
             var ctors = new List<FuncDeclStmt>(); // overloads: Compiler.PickScriptOverload
             var chained = new HashSet<FuncDeclStmt>(); // `: this(...)`: the other constructor runs the field initializers
+            var baseChained = new HashSet<FuncDeclStmt>(); // `: base(...)`
             var oldMembers = _members; var oldDeclared = _declared;
             try
             {
                 while (!Accept("}"))
                 {
                     if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                    SkipAttributes();
                     if (TypeDeclAt() is int tk && tk >= 0)
                     {
                         // a nested class / enum: a top-level one (its name stays as it is)
@@ -875,8 +928,9 @@ namespace SlimCs
                         if (Accept(":"))
                         {
                             var kw = Next();
-                            if (kw.Text != "this") throw new SlimCsException("スクリプトのクラスのコンストラクタは : this(...) だけ呼べます", kw.Pos);
-                            chain = new CallExpr { Pos = kw.Pos, Callee = Nm(cd.Name + "..ctor", kw.Pos) };
+                            if (kw.Text != "this" && !(kw.Text == "base" && cd.BaseClass != null)) throw new SlimCsException("スクリプトのクラスのコンストラクタは : this(...) / : base(...) だけ呼べます", kw.Pos);
+                            chain = new CallExpr { Pos = kw.Pos, HasThis = true, Callee = Nm((kw.Text == "base" ? cd.BaseClass : cd.Name) + "..ctor", kw.Pos) };
+                            if (kw.Text == "base") baseChained.Add(ctor);
                             chain.Args.Add(Nm("this", kw.Pos));
                             var ca = new List<Expr>();
                             Arguments(ca);
@@ -891,7 +945,7 @@ namespace SlimCs
                             lam.Block = body;
                         }
                         else lam.Block = Block();
-                        if (chain != null) { ((BlockStmt)lam.Block).Body.Insert(0, new ExprStmt { Pos = chain.Pos, E = chain }); chained.Add(ctor); }
+                        if (chain != null) { ((BlockStmt)lam.Block).Body.Insert(0, new ExprStmt { Pos = chain.Pos, E = chain }); if (!baseChained.Contains(ctor)) chained.Add(ctor); }
                         AddPrologue(lam, prologue, true);
                         _spans = outerSpans; _cells = outerCells;
                         ctors.Add(ctor);
@@ -947,6 +1001,15 @@ namespace SlimCs
                 c0.Lambda = new LambdaExpr { Pos = cd.Pos, Block = new BlockStmt { Pos = cd.Pos } };
                 ctors.Add(c0);
             }
+            // a derived class: every constructor that names no other one calls the base's `base()` first (after the field initializers)
+            if (cd.BaseClass != null)
+                foreach (var c in ctors)
+                    if (!chained.Contains(c) && !baseChained.Contains(c))
+                    {
+                        var bc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = Nm(cd.BaseClass + "..ctor", c.Pos) };
+                        bc.Args.Add(Nm("this", c.Pos));
+                        ((BlockStmt)c.Lambda.Block!).Body.Insert(0, new ExprStmt { Pos = c.Pos, E = bc });
+                    }
             if (ctors.Count == 1) ((BlockStmt)ctors[0].Lambda.Block!).Body.InsertRange(0, inits);
             else if (inits.Count > 0)
             {

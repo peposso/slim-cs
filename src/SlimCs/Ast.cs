@@ -137,6 +137,7 @@ namespace SlimCs
     {
         public string Name = "";
         public bool IsStruct; // a mutable struct (value semantics: Compiler.StructValue)
+        public string? BaseClass; // a script base class (fields and methods inherited; calls are not virtual)
         public List<(string? TypeName, Type? Type, string Name, int Pos)> Fields = new List<(string?, Type?, string, int)>();
         public List<(string Name, FuncDeclStmt Func)> Methods = new List<(string, FuncDeclStmt)>(); // ".ctor" included
         public List<(string? TypeName, Type? Type, string Name, bool Get, bool Set, int Pos)> Props = new List<(string?, Type?, string, bool, bool, int)>(); // with accessor methods
