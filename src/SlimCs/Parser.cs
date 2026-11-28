@@ -131,14 +131,91 @@ namespace SlimCs
         HashSet<string>? _members, _declared;
         void Declared(string name) => _declared?.Add(name);
 
+        // ---- spans: a span variable s is the locals s`a (the array / string), s`o (start) and s`n (length) ----
+        HashSet<string>? _spans; // span variables in scope
+        int _spanTemps;
+
+        /// <summary>Span&lt;T&gt; / ReadOnlySpan&lt;T&gt;: the type of its s`a (ReadOnlySpan&lt;char&gt; is a string); else null.</summary>
+        static string? SpanArr(string? tn)
+        {
+            if (tn == null) return null;
+            if (tn.StartsWith("System.")) tn = tn.Substring(7);
+            if (!tn.EndsWith(">")) return null;
+            string? inner = tn.StartsWith("ReadOnlySpan<") ? tn.Substring(13, tn.Length - 14) : tn.StartsWith("Span<") ? tn.Substring(5, tn.Length - 6) : null;
+            if (inner == null) return null;
+            return tn[0] == 'R' && inner == "char" ? "string" : inner + "[]";
+        }
+        static NameExpr Nm(string n, int pos) => new NameExpr { Pos = pos, Name = n };
+        static LitExpr IntLit(int v, int pos) => new LitExpr { Pos = pos, Value = v, Type = typeof(int) };
+        static SpanExpr SpanVar(string name, int pos) => new SpanExpr { Pos = pos, Arr = Nm(name + "`a", pos), Off = Nm(name + "`o", pos), Len = Nm(name + "`n", pos) };
+        static Expr SpanLen(SpanExpr s) => s.Len ?? new BinaryExpr { Pos = s.Pos, Op = "-", Left = new MemberExpr { Pos = s.Pos, Target = s.Arr, Name = "Length" }, Right = s.Off };
+        static Expr Plus(Expr a, Expr b) => a is LitExpr { Value: 0 } ? b : b is LitExpr { Value: 0 } ? a : new BinaryExpr { Pos = a.Pos, Op = "+", Left = a, Right = b };
+        static Expr Minus(Expr a, Expr b) => b is LitExpr { Value: 0 } ? a : new BinaryExpr { Pos = a.Pos, Op = "-", Left = a, Right = b };
+        static SpanExpr AsSpanExpr(Expr e) => e as SpanExpr ?? new SpanExpr { Pos = e.Pos, Arr = e, Off = IntLit(0, e.Pos) };
+
+        /// <summary>`var s`a = ..., s`o = ..., s`n = ...` for span variable name with value v.</summary>
+        void SpanDeclVars(DeclStmt d, string name, Expr v, int pos)
+        {
+            var se = AsSpanExpr(v);
+            d.Vars.Add((name + "`a", se.Arr, pos));
+            d.Vars.Add((name + "`o", se.Off, pos));
+            d.Vars.Add((name + "`n", se.Len ?? Minus(new MemberExpr { Pos = pos, Target = Nm(name + "`a", pos), Name = "Length" }, Nm(name + "`o", pos)), pos));
+            (_spans ??= new HashSet<string>()).Add(name);
+            Declared(name);
+        }
+
+        /// <summary>A span parameter: three parameters, and (prologue) a length of -1 means "to the end".</summary>
+        bool SpanParam(LambdaExpr lam, string? ptn, Token id, List<Stmt> prologue)
+        {
+            var arr = SpanArr(ptn);
+            if (arr == null) return false;
+            lam.Params.Add((id.Text + "`a", arr, null, id.Pos));
+            lam.Params.Add((id.Text + "`o", "int", null, id.Pos));
+            lam.Params.Add((id.Text + "`n", "int", null, id.Pos));
+            (_spans ??= new HashSet<string>()).Add(id.Text);
+            Declared(id.Text);
+            prologue.Add(new IfStmt { Pos = id.Pos, Cond = new BinaryExpr { Pos = id.Pos, Op = "<", Left = Nm(id.Text + "`n", id.Pos), Right = IntLit(0, id.Pos) },
+                Then = new ExprStmt { Pos = id.Pos, E = new AssignExpr { Pos = id.Pos, Op = "=", Target = Nm(id.Text + "`n", id.Pos),
+                    Value = Minus(new MemberExpr { Pos = id.Pos, Target = Nm(id.Text + "`a", id.Pos), Name = "Length" }, Nm(id.Text + "`o", id.Pos)) } } });
+            return true;
+        }
+
+        /// <summary>Puts the span parameters' prologue in front of a function body (an `=> expr` body becomes a block).</summary>
+        static void AddPrologue(LambdaExpr lam, List<Stmt> prologue, bool isVoid)
+        {
+            if (prologue.Count == 0) return;
+            if (lam.Body != null)
+            {
+                var b = new BlockStmt { Pos = lam.Body.Pos };
+                b.Body.Add(isVoid ? new ExprStmt { Pos = lam.Body.Pos, E = lam.Body } : new ReturnStmt { Pos = lam.Body.Pos, Value = lam.Body });
+                lam.Block = b; lam.Body = null; lam.BodyStart = -1;
+            }
+            ((BlockStmt)lam.Block!).Body.InsertRange(0, prologue);
+        }
+
+        /// <summary>`s = value` of a span variable: through temps (the value may read s).</summary>
+        Stmt SpanAssign(SpanExpr t, Expr value, int pos)
+        {
+            string tmp = "`t" + _spanTemps++;
+            var d = new DeclStmt { Pos = pos };
+            SpanDeclVars(d, tmp, value, pos);
+            _spans!.Remove(tmp);
+            var b = new BlockStmt { Pos = pos };
+            b.Body.Add(d);
+            foreach (var (part, src) in new[] { (t.Arr, "`a"), (t.Off, "`o"), (t.Len!, "`n") })
+                b.Body.Add(new ExprStmt { Pos = pos, E = new AssignExpr { Pos = pos, Op = "=", Target = part, Value = Nm(tmp + src, pos) } });
+            return b;
+        }
+
         Stmt Statement(bool topLevel = false)
         {
             Enter();
             // a block (and for / foreach / try / using / switch) ends the scope of the names declared in it
-            var saved = _declared != null && (Is("{") || (Cur.Kind == Tk.Keyword && (Cur.Text == "for" || Cur.Text == "foreach" || Cur.Text == "try" || Cur.Text == "using" || Cur.Text == "switch")))
-                ? new HashSet<string>(_declared) : null;
+            bool scope = Is("{") || (Cur.Kind == Tk.Keyword && (Cur.Text == "for" || Cur.Text == "foreach" || Cur.Text == "try" || Cur.Text == "using" || Cur.Text == "switch"));
+            var saved = _declared != null && scope ? new HashSet<string>(_declared) : null;
+            var savedSpans = _spans != null && scope ? new HashSet<string>(_spans) : null;
             try { return Statement2(topLevel); }
-            finally { _depth--; if (saved != null) _declared = saved; }
+            finally { _depth--; if (saved != null) _declared = saved; if (savedSpans != null) _spans = savedSpans; }
         }
 
         Stmt Statement2(bool topLevel)
@@ -154,7 +231,8 @@ namespace SlimCs
                     while (!Is("}"))
                     {
                         if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
-                        b.Body.Add(Statement());
+                        var st = Statement();
+                        if (st is SpliceStmt sps) b.Body.AddRange(sps.Body); else b.Body.Add(st);
                     }
                     Next();
                     FoldUsings(b.Body);
@@ -348,6 +426,7 @@ namespace SlimCs
             }
             var e = Expression();
             EndStatement(topLevel);
+            if (e is AssignExpr { Op: "=", Target: SpanExpr st2 } sa) return SpanAssign(st2, sa.Value, pos);
             return new ExprStmt { Pos = pos, E = e };
         }
 
@@ -460,6 +539,14 @@ namespace SlimCs
 
         FuncDeclStmt FuncDecl2()
         {
+            var outerSpans = _spans;
+            _spans = null; // a local function cannot use the span variables around it (C# cannot capture them either)
+            try { return FuncDecl3(); }
+            finally { _spans = outerSpans; }
+        }
+
+        FuncDeclStmt FuncDecl3()
+        {
             if (Cur.Kind == Tk.Ident && Cur.Text == "static") Next();
             var fd = new FuncDeclStmt { Pos = Cur.Pos };
             if (Cur.Kind == Tk.Keyword && Cur.Text == "void") { Next(); fd.IsVoid = true; }
@@ -469,12 +556,14 @@ namespace SlimCs
             fd.Pos = name.Pos;
             var lam = fd.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
             Expect("(");
+            var prologue = new List<Stmt>();
             if (!Is(")"))
                 do
                 {
                     TypeRef(out var pt, out var ptn);
                     var id = Next();
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
+                    if (SpanParam(lam, ptn, id, prologue)) continue;
                     lam.Params.Add((id.Text, ptn, pt, id.Pos));
                     Declared(id.Text);
                     ParamDefault(lam, id.Text);
@@ -483,6 +572,7 @@ namespace SlimCs
             lam.ClassCtx = Ctx();
             if (Accept("=>")) { lam.BodyStart = _p; lam.Body = Expression(); Expect(";"); }
             else lam.Block = Block();
+            AddPrologue(lam, prologue, fd.IsVoid);
             return fd;
         }
 
@@ -924,6 +1014,19 @@ namespace SlimCs
             return na;
         }
 
+        /// <summary>At `var name = ...`: is the value a span (parsed ahead, then rewound)?</summary>
+        bool IsSpanVarInit()
+        {
+            if (!(Cur.Kind == Tk.Ident && IsPunct(1, "="))) return false;
+            int at = _p, depth = _depth;
+            int h = _hoisted.Count;
+            var sp = _spans != null ? new HashSet<string>(_spans) : null;
+            var dc = _declared != null ? new HashSet<string>(_declared) : null;
+            try { _p += 2; return Expression() is SpanExpr; }
+            catch (SlimCsException) { return false; }
+            finally { _p = at; _depth = depth; _spans = sp; _declared = dc; if (_hoisted.Count > h) _hoisted.RemoveRange(h, _hoisted.Count - h); }
+        }
+
         DeclStmt Declaration()
         {
             int pos = Cur.Pos;
@@ -934,6 +1037,19 @@ namespace SlimCs
                 d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(AcceptNullable() ? NullableOf(TypeKeyword(kw.Text)!) : TypeKeyword(kw.Text)!) };
             }
             else d = new DeclStmt { Pos = pos, DeclTypeName = GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
+            if (SpanArr(d.DeclTypeName) != null || (d.DeclType == null && d.DeclTypeName == null && IsSpanVarInit()))
+            {
+                // span variables: `var s`a = ..., s`o = ..., s`n = ...`
+                var sd = new DeclStmt { Pos = d.Pos };
+                do
+                {
+                    var name = Next();
+                    if (name.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", name.Pos);
+                    if (!Accept("=")) throw new SlimCsException("Span の変数には初期値が必要です", name.Pos);
+                    SpanDeclVars(sd, name.Text, Expression(), name.Pos);
+                } while (Accept(","));
+                return sd;
+            }
             do
             {
                 var name = Next();
@@ -959,7 +1075,7 @@ namespace SlimCs
             {
                 var op = Next();
                 int vpos = Cur.Pos;
-                if (!(left is NameExpr || left is MemberExpr || left is IndexExpr)) throw new SlimCsException("代入できない式です", vpos);
+                if (!(left is NameExpr || left is MemberExpr || left is IndexExpr || left is SpanExpr { Len: NameExpr } && op.Text == "=")) throw new SlimCsException("代入できない式です", vpos);
                 var value = Assignment();
                 return new AssignExpr { Pos = vpos, Op = op.Text, Target = left, Value = value };
             }
@@ -1349,6 +1465,21 @@ namespace SlimCs
                     var op = Next();
                     e = new UnaryExpr { Pos = op.Pos, Op = op.Text, Operand = e, Postfix = true };
                 }
+                else if (Cur.Text == "." && e is SpanExpr se)
+                {
+                    var dot = Next();
+                    if (Cur.Kind == Tk.Ident && Cur.Text == "Length" && !IsPunct(1, "(")) { Next(); e = SpanLen(se); }
+                    else if (Cur.Kind == Tk.Ident && Cur.Text == "Slice" && IsPunct(1, "("))
+                    {
+                        Next();
+                        var a = new List<Expr>();
+                        Arguments(a);
+                        if (a.Count < 1 || a.Count > 2) throw new SlimCsException("Slice の引数は 1 つか 2 つです", dot.Pos);
+                        e = new SpanExpr { Pos = dot.Pos, Arr = se.Arr, Off = Plus(se.Off, a[0]), Len = a.Count == 2 ? a[1] : se.Len == null ? null : Minus(se.Len, a[0]) };
+                    }
+                    else if (Cur.Kind == Tk.Ident && Cur.Text == "ToArray" && IsPunct(1, "(") && IsPunct(2, ")")) { _p += 3; e = se.Materialize(); }
+                    else e = MemberAfter(se.Materialize(), dot.Pos); // other members: of a copy
+                }
                 else if (Cur.Text == ".")
                 {
                     var dot = Next();
@@ -1364,6 +1495,25 @@ namespace SlimCs
                 else if (Cur.Text == "[")
                 {
                     var ix = new IndexExpr { Pos = Next().Pos, Target = e };
+                    if (e is SpanExpr sx)
+                    {
+                        if (IsRangeAhead())
+                        {
+                            // span[a..b]: a slice (no copy)
+                            Expr from = Is("..") ? IntLit(0, ix.Pos) : Expression();
+                            Expect("..");
+                            Expr? to = Is("]") ? null : Expression();
+                            Expect("]");
+                            e = new SpanExpr { Pos = ix.Pos, Arr = sx.Arr, Off = Plus(sx.Off, from), Len = to != null ? Minus(to, from) : sx.Len == null ? null : Minus(sx.Len, from) };
+                            continue;
+                        }
+                        var i = Expression();
+                        Expect("]");
+                        ix.Target = sx.Arr;
+                        ix.Args.Add(new SpanIndexExpr { Pos = i.Pos, Index = i, Off = sx.Off, Len = SpanLen(sx) });
+                        e = ix;
+                        continue;
+                    }
                     if (IsRangeAhead())
                     {
                         // x[a..b]: ScriptRanges.Slice(x, a, b)
@@ -1382,7 +1532,15 @@ namespace SlimCs
                 }
                 else if (Cur.Text == "(")
                 {
-                    if (e is MemberExpr sp && sp.Name == "AsSpan" && IsPunct(1, ")")) { Next(); Next(); e = sp.Target; continue; } // spans are arrays / strings
+                    if (e is MemberExpr sp && sp.Name == "AsSpan" && !(sp.Target is SpanExpr))
+                    {
+                        // x.AsSpan(), x.AsSpan(start), x.AsSpan(start, length): a span over x (no copy)
+                        var a = new List<Expr>();
+                        Arguments(a);
+                        if (a.Count > 2) throw new SlimCsException("AsSpan の引数は 2 つまでです", sp.Pos);
+                        e = new SpanExpr { Pos = sp.Pos, Arr = sp.Target, Off = a.Count > 0 ? a[0] : IntLit(0, sp.Pos), Len = a.Count > 1 ? a[1] : null };
+                        continue;
+                    }
                     var call = new CallExpr { Pos = Cur.Pos, Callee = e };
                     Arguments(call.Args);
                     call.Pos = _t[_p - 1].Pos; // errors of a call are reported at its `)` (as CsLite did)
@@ -1452,6 +1610,8 @@ namespace SlimCs
                     string nm = x is NameExpr nx ? nx.Name : x is MemberExpr mx ? mx.Name : throw new SlimCsException("nameof には名前が必要です", x.Pos);
                     return new LitExpr { Pos = tok.Pos, Value = nm, Type = typeof(string) };
                 }
+                case Tk.Ident when _spans != null && _spans.Contains(tok.Text):
+                    return SpanVar(tok.Text, tok.Pos);
                 case Tk.Ident when ScanOf.Namespaces.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)):
                     Next();
                     return Primary(); // a script namespace: N.Json is Json
@@ -1505,6 +1665,8 @@ namespace SlimCs
                     }
                     var n = new NewExpr { Pos = tnPos, TypeName = tn };
                     if (!Is("{")) Arguments(n.Args);
+                    if (SpanArr(tn) != null && (n.Args.Count == 1 || n.Args.Count == 3))
+                        return n.Args.Count == 1 ? AsSpanExpr(n.Args[0]) : new SpanExpr { Pos = tnPos, Arr = n.Args[0], Off = n.Args[1], Len = n.Args[2] };
                     if (Accept("{")) Initializer(n);
                     return n;
                 }

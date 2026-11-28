@@ -165,6 +165,7 @@ namespace SlimCs
                         case Op.MkLambda: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = refs[ip[3]] ?? (System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[3]].V = ((LambdaInfo)pool[ip[2]]!).Create(code, s, refs, pool)); ip += 4; continue;
                         case Op.CastRef: *(int*)(s - 24) = (int)(ip - code); System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = VmHelpers.CastRef(refs[ip[2]], (System.Type)pool[ip[3]]!); ip += 4; continue;
                         case Op.NewArr: *(int*)(s - 24) = (int)(ip - code); System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3])); ip += 4; continue;
+                        case Op.SpanIx: { uint k = (uint)*(int*)(s + ip[2]); if (k >= (uint)*(int*)(s + ip[4])) VmHelpers.ThrowSpanIndex(s, (int)(ip - code)); *(int*)(s + ip[1]) = *(int*)(s + ip[3]) + (int)k; } ip += 5; continue;
                         case Op.ArrLen: *(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length; ip += 3; continue;
                         case Op.LdElem4: { var a = System.Runtime.CompilerServices.Unsafe.As<int[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); *(int*)(s + ip[1]) = a[i]; } ip += 4; continue;
                         case Op.StElem4: { var a = System.Runtime.CompilerServices.Unsafe.As<int[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); a[i] = *(int*)(s + ip[3]); } ip += 4; continue;
@@ -449,6 +450,7 @@ namespace SlimCs
                             case Op.Throw: *(int*)(s - 24) = (int)(ip - code); VmHelpers.Throw(refs[ip[1]]); ip += 2; continue;
                             case Op.Rethrow: VmHelpers.Rethrow(refs[ip[1]]); ip += 2; continue;
                             case Op.NewArr: *(int*)(s - 24) = (int)(ip - code); System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3])); ip += 4; continue;
+                            case Op.SpanIx: { uint k = (uint)*(int*)(s + ip[2]); if (k >= (uint)*(int*)(s + ip[4])) VmHelpers.ThrowSpanIndex(s, (int)(ip - code)); *(int*)(s + ip[1]) = *(int*)(s + ip[3]) + (int)k; } ip += 5; continue;
                             case Op.ArrLen: *(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length; ip += 3; continue;
                             case Op.LdElem4: { var a = System.Runtime.CompilerServices.Unsafe.As<int[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); *(int*)(s + ip[1]) = a[i]; } ip += 4; continue;
                             case Op.StElem4: { var a = System.Runtime.CompilerServices.Unsafe.As<int[]>(refs[ip[1]]); uint i = (uint)*(int*)(s + ip[2]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); a[i] = *(int*)(s + ip[3]); } ip += 4; continue;

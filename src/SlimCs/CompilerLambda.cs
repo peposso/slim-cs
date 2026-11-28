@@ -303,23 +303,61 @@ namespace SlimCs
 
         readonly Dictionary<string, List<string>> _overloads = new Dictionary<string, List<string>>();
 
+        /// <summary>A span argument passes its array, start and length (-1: to the end) to the parameters x`a, x`o, x`n.</summary>
+        static void ExpandSpanArgs(CallExpr c, bool[] spanAt)
+        {
+            var args = new List<Expr>();
+            int k = 0;
+            for (int j = 0; j < spanAt.Length && k < c.Args.Count; k++)
+            {
+                var a = c.Args[k];
+                if (!spanAt[j]) { args.Add(a); j++; continue; }
+                var se = a as SpanExpr;
+                args.Add(se != null ? se.Arr : a);
+                args.Add(se != null ? se.Off : new LitExpr { Pos = a.Pos, Value = 0, Type = typeof(int) });
+                args.Add(se?.Len ?? new LitExpr { Pos = a.Pos, Value = -1, Type = typeof(int) });
+                j += 3;
+            }
+            for (; k < c.Args.Count; k++) args.Add(c.Args[k]);
+            c.Args.Clear(); c.Args.AddRange(args);
+        }
+
+        /// <summary>Per parameter: is it the x`a of a span parameter (x`a, x`o, x`n)?</summary>
+        static bool[]? SpanParams(LambdaExpr lam)
+        {
+            bool[]? r = null;
+            for (int i = 0; i + 2 < lam.Params.Count; i++)
+                if (lam.Params[i].Name.EndsWith("`a") && lam.Params[i + 1].Name.EndsWith("`o")) (r ??= new bool[lam.Params.Count])[i] = true;
+            return r;
+        }
+
         /// <summary>The overload of a script function whose parameters take the arguments (exact types first).</summary>
         string PickScriptOverload(List<string> names, List<Expr> args, int pos)
         {
             var ats = new Type[args.Count];
-            for (int i = 0; i < ats.Length; i++) ats[i] = Bind(args[i]);
+            for (int i = 0; i < ats.Length; i++) ats[i] = args[i] is SpanExpr ? TVoid : Bind(args[i]);
             string? best = null; int bestScore = -1;
             foreach (var n in names)
             {
                 var f = _locals[n].Func!;
                 var ps = f.SigParams ?? (f.DelegateType.GetMethod("Invoke")!.GetParameters() is var pi ? Array.ConvertAll(pi, p => p.ParameterType) : null)!;
+                if (f.SpanAt != null)
+                {
+                    // a span parameter takes one argument: compare with its array type
+                    var vis = new List<Type>();
+                    for (int j = 0; j < ps.Length; j++) { vis.Add(ps[j]); if (f.SpanAt[j]) j += 2; }
+                    ps = vis.ToArray();
+                }
                 int req = ps.Length;
-                if (f.Defaults != null) while (req > 0 && f.Defaults[req - 1] != null) req--;
+                if (f.Defaults != null && f.SpanAt == null) while (req > 0 && f.Defaults[req - 1] != null) req--;
                 if (ats.Length < req || ats.Length > ps.Length) continue;
                 int score = 0; bool ok = true;
                 for (int i = 0; i < ats.Length && ok; i++)
-                    if (ats[i] == ps[i]) score++;
-                    else if (!ImplicitlyConvertible(ats[i], ps[i])) ok = false;
+                {
+                    var at = args[i] is SpanExpr sa ? Bind(sa.Arr) : ats[i];
+                    if (at == ps[i]) score++;
+                    else if (!ImplicitlyConvertible(at, ps[i])) ok = false;
+                }
                 if (ok && score > bestScore) { best = n; bestScore = score; }
             }
             return best ?? throw new SlimCsException($"関数 '{names[0]}' に合うオーバーロードがありません", pos);
@@ -350,6 +388,7 @@ namespace SlimCs
             }
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0 };
+            fd.Info.SpanAt = SpanParams(lam);
             if (lam.Defaults != null)
             {
                 fd.Info.Defaults = new Expr?[n];

@@ -670,3 +670,23 @@ generates QoiBench.g.cs, and the result equals the native one on every platform.
   - qualified `N.Type` names
   - `enum E : byte`
   - functions with 5-8 parameters
+
+## Spans as (array, start, length) locals (2026-11-28)
+
+A `Span<T>` / `ReadOnlySpan<T>` variable or parameter `s` is lowered by the parser into the locals `s`a` (the array; a
+string for `ReadOnlySpan<char>`), `s`o` and `s`n`. Nothing exists at run time, so:
+
+- `.Slice`, `[a..b]`, `AsSpan(...)` and `.Length` are int arithmetic: no allocation.
+- `s[i]` is `SpanIx` (i checked against the length, plus the start) followed by the ordinary array op, so it costs one op
+  more than `a[i]`.
+- Writes reach the array.
+- A span parameter is three parameters; an array argument passes length -1, and the callee prologue turns that into the
+  rest of the array.
+- Where a value is needed (a host call, `foreach`, a return value), the span is copied with ScriptRanges.Slice.
+
+Measured on CoreCLR: `Sum(a.AsSpan(k, 16))` against `Sum(a[k..(k + 16)])`, 1M calls, each summing 16 bytes in the script:
+
+| | time | allocated |
+|---|---|---|
+| span | 97.7 ms | 0 MB |
+| copy | 142.9 ms | 40 MB |

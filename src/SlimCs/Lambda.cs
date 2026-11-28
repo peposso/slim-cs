@@ -16,6 +16,7 @@ namespace SlimCs
         public Type DelegateType = null!;
         // the static signature when it has script classes (the delegate type has them erased to ScriptObject)
         public Type[]? SigParams; public Type? SigRet;
+        public bool[]? SpanAt; // per parameter: the first of a span's three (Compiler.ExpandSpanArgs)
         public Expr?[]? Defaults; // per parameter: the default value (null: required)
         public LambdaExpr? InlineLam; // `=> expr` that only reads its parameters: calls compile a copy of it in place
         public int Entry;

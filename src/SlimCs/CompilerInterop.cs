@@ -571,6 +571,7 @@ namespace SlimCs
             {
                 // invoking a delegate value: d(args) == d.Invoke(args)
                 if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) on.Name = PickScriptOverload(ovs, c.Args, c.Pos);
+                if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
                 if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
                     for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) c.Args.Add(defs[i]!); // default arguments
                 if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)

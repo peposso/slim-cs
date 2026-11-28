@@ -23,6 +23,22 @@ namespace SlimCs
         public List<Expr>? Init; public HoleExpr? Hole;
         public CallExpr? ScriptCtor; // a script class: the call of its constructor function (first argument: the new object)
     }
+    /// <summary>A span: Arr (an array or a string) from Off for Len elements (null: to the end). A span variable s is the
+    /// locals s`a / s`o / s`n (Parser.SpanVar); where an array is needed the span is copied (Materialize).</summary>
+    internal sealed class SpanExpr : Expr
+    {
+        public Expr Arr = null!, Off = null!; public Expr? Len; Expr? _copy;
+        public Expr Materialize()
+        {
+            if (_copy != null) return _copy;
+            var c = new CallExpr { Pos = Pos, Callee = new MemberExpr { Pos = Pos, Target = new NameExpr { Pos = Pos, Name = "SlimCs.ScriptRanges" }, Name = "Slice" } };
+            c.Args.Add(Arr); c.Args.Add(Off);
+            c.Args.Add(Len == null ? new LitExpr { Pos = Pos, Value = int.MaxValue, Type = typeof(int) } : new BinaryExpr { Pos = Pos, Op = "+", Left = Off, Right = Len });
+            return _copy = c;
+        }
+    }
+    /// <summary>The array index of span element Index: Off + Index after checking Index against Len (Op.SpanIx).</summary>
+    internal sealed class SpanIndexExpr : Expr { public Expr Index = null!, Off = null!, Len = null!; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
     internal sealed class IndexExpr : Expr
     {

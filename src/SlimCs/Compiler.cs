@@ -840,6 +840,12 @@ namespace SlimCs
                     return BindNew(ne);
                 case IndexExpr ix:
                     return BindIndex(ix);
+                case SpanExpr se:
+                    return se.Type = Bind(se.Materialize()); // a span where a value is needed: a copy
+                case SpanIndexExpr si:
+                    if (!ImplicitlyConvertible(Bind(si.Index), TInt)) throw new SlimCsException("Span の添字は int にしてください", si.Pos);
+                    Bind(si.Off); Bind(si.Len);
+                    return si.Type = TInt;
                 case LambdaExpr lam:
                     return lam.Type = lam.DelegateType ??= NaturalLambdaType(lam);
                 case RefArgExpr ra:
@@ -1192,6 +1198,17 @@ namespace SlimCs
                 case MemberExpr me:
                     IntoMember(me, dst);
                     return;
+                case SpanExpr se:
+                    Into(se.Materialize(), dst);
+                    return;
+                case SpanIndexExpr si:
+                {
+                    // SpanIx dst i off len: dst = off + i after (uint)i < (uint)len
+                    int i = AnyAs(si.Index, TInt), o = AnyAs(si.Off, TInt), n = AnyAs(si.Len, TInt);
+                    Emit(Op.SpanIx, dst, i, o);
+                    Emit(n);
+                    return;
+                }
                 case CallExpr call:
                     if (call.Func != null && SlimBindings.UseDirectLambdaCalls) EmitFuncCall(call, dst);
                     else EmitCall(call.Method!, call.Receiver, call.Args, call.Type == TVoid ? -1 : dst);

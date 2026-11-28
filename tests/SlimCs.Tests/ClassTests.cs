@@ -225,3 +225,31 @@ public class OssConstructTests
         Assert.Equal("boom", SlimScript.Run(src));
     }
 }
+
+/// <summary>Spans are (array or string, start, length) locals: slicing does not copy, writes reach the array.</summary>
+public class SpanTests
+{
+    [Theory]
+    [InlineData("var a = new int[] { 1, 2, 3, 4, 5 }; Span<int> s = a; s[1] = 20; a[1]", 20)]
+    [InlineData("var a = new int[] { 1, 2, 3, 4, 5 }; var s = a.AsSpan(1, 3); s[0] = 9; a[1] * 10 + s.Length", 93)]
+    [InlineData("var a = new int[] { 1, 2, 3, 4, 5 }; var s = a.AsSpan().Slice(2); s.Length * 10 + s[0]", 33)]
+    [InlineData("var a = new int[] { 1, 2, 3, 4, 5 }; Span<int> s = a; var t = s[1..4]; t[2] = 7; a[3] * 10 + t.Length", 73)]
+    [InlineData("var a = new int[] { 1, 2, 3, 4, 5 }; Span<int> s = a; s = s.Slice(1); s = s.Slice(1); s[0] * 10 + s.Length", 33)]
+    [InlineData("var a = new int[] { 1, 2, 3, 4, 5 }; Span<int> s = a; s[1] += 5; s[1]++; a[1]", 8)]
+    [InlineData("int Sum(ReadOnlySpan<int> v) { int t = 0; for (int i = 0; i < v.Length; i++) t += v[i]; return t; } var a = new int[] { 1, 2, 3, 4, 5 }; Sum(a) * 100 + Sum(a.AsSpan(3))", 1509)]
+    [InlineData("void Fill(Span<byte> d, byte v) { for (int i = 0; i < d.Length; i++) d[i] = v; } var a = new byte[6]; Fill(a.AsSpan(2, 3), 7); a[1] + a[2] + a[4] * 10 + a[5]", 77)]
+    [InlineData("int H(ReadOnlySpan<char> c) => c[0] + c.Length; H(\"ab\".AsSpan()) * 1000 + H(\"xyz\".AsSpan(1))", 99123)]
+    [InlineData("int L(ReadOnlySpan<int> v) => v.Length; int L2(ReadOnlySpan<int> v) => L(v.Slice(1)); L2(new int[] { 1, 2, 3 })", 2)]
+    [InlineData("var a = new int[] { 1, 2, 3 }; var c = a.AsSpan(1).ToArray(); c[0] = 50; a[1] * 10 + c.Length", 22)]
+    [InlineData("var a = new int[] { 1, 2, 3 }; Span<int> s = a; int t = 0; foreach (var x in s) t += x; t", 6)]
+    public void Span(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+
+    [Fact]
+    public void SpanIndex_OutOfSliceThrows()
+    {
+        var f = SlimScript.Compile<int, int>("i", "var a = new int[] { 1, 2, 3, 4, 5 }; var s = a.AsSpan(1, 2); return s[i];");
+        Assert.Equal(3, f(1));
+        Assert.Throws<System.IndexOutOfRangeException>(() => f(2));
+        Assert.Throws<System.IndexOutOfRangeException>(() => f(-1));
+    }
+}
