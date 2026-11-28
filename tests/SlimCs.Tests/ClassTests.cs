@@ -356,3 +356,16 @@ public class InheritTests
     [InlineData("class A { public static int S(int x) => x + 1; } class B : A { public int G() => S(2); } new B().G()", 3)]
     public void Inherit(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
+
+/// <summary>Small `{ ... }` functions compiled in place at their calls.</summary>
+public class BlockInlineTests
+{
+    [Theory]
+    [InlineData("int Clamp(int v, int lo, int hi) { if (v < lo) return lo; if (v > hi) return hi; return v; } Clamp(5, 0, 3) * 100 + Clamp(-2, 0, 3) * 10 + Clamp(2, 0, 3)", 302)]
+    [InlineData("int Sum(int n) { int t = 0; while (n > 0) { t += n; n--; } return t; } int n = 4; Sum(n) * 10 + n", 104)]
+    [InlineData("int A(int x) { int y = x * 2; return y + 1; } int B(int x) { int y = A(x); return y * 10; } int y = 7; B(y) + y", 157)]
+    [InlineData("int k = 0; void Bump(int by) { if (by == 0) return; k += by; } Bump(2); Bump(0); Bump(3); k", 5)]
+    [InlineData("int F(int x) { return x + 1; } int t = 0; for (int i = 0; i < 3; i++) t += F(i) * F(i + 1); t", 20)]
+    [InlineData("class C { int v = 3; public int Get() { if (v > 2) return v * 2; return v; } } var c = new C(); c.Get() + c.Get()", 12)]
+    public void Inline(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}

@@ -1962,6 +1962,13 @@ namespace SlimCs
                     EmitJump(Op.Jmp, _loops[li].Continue);
                     return;
                 }
+                case ReturnStmt r when _inlineRet is { } ir && ir.LamDepth == _lamDepth:
+                    // in an inlined body: the result into the call's slot, then past the body
+                    if (r.Value != null && ir.Dst >= 0) IntoAs(StructValue(r.Value, ir.Ret), ir.Dst, ir.Ret);
+                    else if (r.Value != null) Into(r.Value, -1);
+                    EndStatement();
+                    EmitJump(Op.Jmp, ir.End);
+                    return;
                 case ReturnStmt r:
                     if (InferTop)
                     {

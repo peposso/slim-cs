@@ -776,7 +776,12 @@ namespace SlimCs
             Expect(")");
             lam.ClassCtx = Ctx();
             if (Accept("=>")) { lam.BodyStart = _p; lam.Body = Expression(); Expect(";"); }
-            else { int bs = _p; lam.Block = Block(); if (!fd.IsVoid && prologue.Count == 0) SingleReturn(lam, bs); }
+            else
+            {
+                int bs = _p; lam.Block = Block();
+                if (!fd.IsVoid && prologue.Count == 0) SingleReturn(lam, bs);
+                if (lam.Block != null && prologue.Count == 0) { lam.BlockStart = bs; lam.BlockEnd = _p; }
+            }
             AddPrologue(lam, prologue, fd.IsVoid);
             return fd;
         }
@@ -1296,6 +1301,11 @@ namespace SlimCs
         }.Lambda();
 
         /// <summary>A fresh copy of a function's `=> expr` body (the AST of one use is bound in place: it cannot be shared).</summary>
+        internal static BlockStmt ReparseBlock(LambdaExpr lam) => (BlockStmt)new Parser(lam.Tokens!)
+        {
+            _p = lam.BlockStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
+        }.Statement();
+
         internal static Expr ReparseBody(LambdaExpr lam) => new Parser(lam.Tokens!)
         {
             _p = lam.BodyStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null, _statics = lam.ClassCtx?.Statics,

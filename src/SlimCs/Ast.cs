@@ -76,6 +76,7 @@ namespace SlimCs
         public List<Token>? Tokens; public int TokenStart; // for re-parsing (return type inference)
         public (HashSet<string> Members, HashSet<string> Declared, Dictionary<string, string>? Statics)? ClassCtx; // inside a script class method (re-parsing keeps the this.X rewrite)
         public Dictionary<string, Expr>? Defaults; // parameter default values by name
+        public int BlockStart = -1, BlockEnd = -1; // `{ ... }` body: its tokens (a fresh copy for inlining: Parser.ReparseBlock)
         public int BodyStart = -1; // `=> expr` body: its first token (a fresh copy of the expression for inlining: Parser.ReparseBody)
     }
     internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; }

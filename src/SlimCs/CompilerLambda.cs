@@ -460,6 +460,7 @@ namespace SlimCs
                 foreach (var p in lam.Params) names.Add(p.Name);
                 if (Inlinable(lam.Body, names)) fd.Info.InlineLam = lam;
             }
+            if (fd.Info.InlineLam == null && BlockInlinable(fd)) fd.Info.InlineBlock = lam;
             fd.Patch = _code.Count + 3;
             Emit(Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled
             _lastInc = _lastMov = -1;
@@ -495,6 +496,79 @@ namespace SlimCs
         /// </summary>
         LambdaInfo? _curFn; int _curBaseVal, _curBaseRef; // the function whose body is being compiled, and where its region starts
 
+        const int InlineTokens = 80, InlineDepth = 3;
+        int _inlineDepth;
+        (Label End, int Dst, Type Ret, int LamDepth)? _inlineRet; // `return` of the inlined body being compiled
+
+        /// <summary>A small body with only plain statements (no lambdas, try, foreach, switch, nested functions, calls of itself).</summary>
+        static bool BlockInlinable(FuncDeclStmt fd)
+        {
+            var lam = fd.Lambda;
+            if (lam.BlockStart < 0 || lam.BlockEnd - lam.BlockStart > InlineTokens || lam.Block == null) return false;
+            foreach (var p in lam.Params) if (p.Name.Contains("`")) return false; // span / out parameters
+            string self = fd.Name.Substring(fd.Name.LastIndexOf('.') + 1);
+            bool ok = true;
+            Walk(lam.Block, x =>
+            {
+                switch (x)
+                {
+                    case LambdaExpr: case FuncDeclStmt: case TryStmt: case ForeachStmt: case SwitchStmt: case ClassDeclStmt: case UsingStmt: case SpanExpr: case RefArgExpr: ok = false; break;
+                    case CallExpr c when c.Callee is NameExpr cn && (cn.Name == fd.Name || cn.Name == self): ok = false; break;
+                    case CallExpr c when c.Callee is MemberExpr cm && cm.Name == self: ok = false; break;
+                }
+            });
+            return ok;
+        }
+
+        /// <summary>The body of a call in place (its parameters: the argument slots, or locals when the body writes them).</summary>
+        bool InlineBlockCall(CallExpr call, LambdaInfo info, System.Reflection.ParameterInfo[] ps, int[] srcs, Type ret, int dst)
+        {
+            var lam = info.InlineBlock!;
+            if (_inlineDepth >= InlineDepth || call.Before != null) return false;
+            var body = Parser.ReparseBlock(lam);
+            // names the body reads that are none of its own: a caller's local of that name would capture them
+            var own = new HashSet<string>();
+            var written = new HashSet<string>();
+            foreach (var p in lam.Params) own.Add(p.Name);
+            Walk(body, x =>
+            {
+                if (x is DeclStmt d) foreach (var v in d.Vars) own.Add(v.Name);
+                if (x is AssignExpr { Target: NameExpr an }) written.Add(an.Name);
+                if (x is UnaryExpr { Op: "++" or "--", Operand: NameExpr un }) written.Add(un.Name);
+            });
+            bool clash = false;
+            Walk(body, x =>
+            {
+                if (!(x is NameExpr n) || own.Contains(n.Name) || n.Name == "this") return;
+                if (_locals.TryGetValue(n.Name, out var l)) { if (_lamDepth > 0 && l.LamDepth == _lamDepth) clash = true; }
+                else if (!_globals.ContainsKey(n.Name) && ResolveType(n.Name) == null && !IsNamespace(n.Name)) clash = true; // declared later (a static below): call it
+            });
+            if (clash) return false;
+            // the body's locals go above the temps in use (the caller's expression keeps them)
+            var saved = (_localVal, _localRef, _val, _ref);
+            _localVal = _val; _localRef = _ref;
+            int mark = PushScope();
+            for (int i = 0; i < ps.Length; i++)
+            {
+                var pt = info.SigParams?[i] ?? ps[i].ParameterType;
+                if (!written.Contains(lam.Params[i].Name)) { Alias(lam.Params[i].Name, pt, srcs[i]); continue; }
+                var l = Declare(lam.Params[i].Name, pt, call.Pos);
+                EmitMove(l.Slot, srcs[i], pt);
+            }
+            EndStatement();
+            var savedRet = _inlineRet;
+            var end = new Label();
+            _inlineRet = (end, dst, ret, _lamDepth);
+            _inlineDepth++;
+            try { Statement(body); }
+            finally { _inlineDepth--; _inlineRet = savedRet; }
+            Mark(end);
+            _lastInc = _lastMov = -1;
+            PopScope(mark);
+            (_localVal, _localRef, _val, _ref) = saved;
+            return true;
+        }
+
         void EmitFuncCall(CallExpr call, int dst)
         {
             var info = call.Func!;
@@ -505,6 +579,7 @@ namespace SlimCs
             for (int i = 0; i < ps.Length; i++) srcs[i] = AnyAs(call.Args[i], info.SigParams?[i] ?? ps[i].ParameterType);
             bool hasRet = ret != TVoid;
             if (hasRet && dst < 0) dst = Temp(ret);
+            if (info.InlineBlock != null && InlineBlockCall(call, info, ps, srcs, ret, hasRet ? dst : -1)) return;
             if (info.InlineLam is LambdaExpr il && hasRet)
             {
                 // the body in place: the parameters are other names for the argument slots (the body only reads them)

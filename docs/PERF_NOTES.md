@@ -804,3 +804,25 @@ Language support added:
 
 **IL2CPP**: Mono's System.Type throws "Derived classes must provide an implementation" for members a TypeDelegator
 leaves out. ScriptArrayType now implements `GetArrayRank`.
+
+## Small block-bodied functions inline (2026-11-29)
+
+A function with a `{ ... }` body of up to 80 tokens is compiled in place at its calls (Compiler.InlineBlockCall),
+nested up to 3 deep:
+- Only plain statements qualify: no lambdas, try, foreach, switch, nested functions, span / out parameters, or calls
+  of itself.
+- The body is re-parsed from its tokens (Parser.ReparseBlock) to get a fresh AST.
+- Parameters the body never writes are other names for the argument slots; written ones get locals.
+- `return` writes the call's result slot and jumps past the body.
+- The body's locals sit above the temps the caller's expression holds.
+- Not inlined, and called instead: when a name the body reads would be captured by a caller's local of the same name,
+  or does not resolve yet (a static declared further down).
+
+| ops (SLIMCS_PROF) | before | after |
+|---|---|---|
+| Stb | 14.68M | 10.95M (-25%) |
+| Qoi | 11.08M | 9.26M (-16%) |
+
+CoreCLR: Stb 19.8 -> 17.6 ms. IL2CPP Win, cur vs prev, two runs: Stb -8%, QSort -21%. But Sieve +28% and Float
++31% moved too, with byte-identical bytecode (no calls). That is the known build code-placement noise, so the op counts
+are the measure here.
