@@ -279,7 +279,7 @@ static class ProfRun
             long tot = 0; foreach (var c in Prof.Ops) tot += c;
             Console.WriteLine($"== {name}: {tot:N0} ops, {alloc / 1024.0:N0} KB allocated (profiling on)");
             totals.Add((name, tot));
-            var idx = Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(i => Prof.Ops[i]).Take(14).Concat(Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0 && (names[i] is "CloneS" or "NewObj" or "FillS" or "RenewS"))).Distinct();
+            var idx = Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0).OrderByDescending(i => Prof.Ops[i]).Take(14).Concat(Enumerable.Range(0, 1024).Where(i => Prof.Ops[i] > 0 && (names[i] is "CloneS" or "NewObj" or "FillS" or "RenewS" or "NewArr" or "MkLambda" or "Box" or "Concat" or "CallR" || names[i] != null && names[i].StartsWith("New")))).Distinct();
             foreach (var i in idx) Console.WriteLine($"  {names[i],-14} {Prof.Ops[i] * 100.0 / tot,5:F1}%  x{Prof.Ops[i]:N0}");
             // time per op (Hit overhead subtracted): where the time goes, and the slow ops
             double tick = 1e9 / System.Diagnostics.Stopwatch.Frequency;
@@ -306,6 +306,13 @@ static class ProfRun
                      ("Fnv", SlimCs.Workloads.Fnv.Script, 100000), ("Sieve", SlimCs.Workloads.Sieve.Script, 2000000), ("Dict", SlimCs.Workloads.DictCount.Script, 200000), ("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, 2000), ("Qoi", SlimCs.Workloads.QoiBench.Script, 256), ("Png", SlimCs.Workloads.PngBench.Script, 128), ("Stb", SlimCs.Workloads.StbBench.Script, 1) })
         {
             var f = SlimScript.Compile<int, long>("n", src); One(name, () => f(n));
+            if (name == "Stb")
+            {
+                SlimCs.Workloads.StbBench.Native(n);
+                long a0 = GC.GetAllocatedBytesForCurrentThread(); SlimCs.Workloads.StbBench.Native(n);
+                Console.WriteLine($"  (native Stb: {(GC.GetAllocatedBytesForCurrentThread() - a0) / 1024.0:N0} KB allocated)");
+                Console.WriteLine($"  (RenewS misses: {Prof.RenewMiss:N0})");
+            }
         }
         if (mode == "--save")
         {

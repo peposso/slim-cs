@@ -71,7 +71,13 @@ namespace SlimCs
         /// </summary>
         internal ScriptObject Renew(object? old)
         {
-            if (!(old is ScriptObject o) || !ReferenceEquals(o.Type, this)) return Alloc();
+            if (!(old is ScriptObject o) || !ReferenceEquals(o.Type, this))
+            {
+#if SLIMCS_PROF
+                Prof.RenewMiss++;
+#endif
+                return Alloc();
+            }
             List<ScriptObject?>? inner = null;
             if (StructFields != null) { inner = new List<ScriptObject?>(); foreach (var (f, _) in StructFields) inner.Add(o.GetRef(f) as ScriptObject); }
             o.R0 = o.R1 = o.R2 = o.R3 = null;

@@ -919,3 +919,13 @@ IL2CPP Win (ABBA 3 回の中央値): Sieve −28.6%、QSort −12.6%、AStar −
 - 総称メソッド (`Enumerable.Where<TSource>`) の型引数の推論は実体の型で行い、ラムダの本体を型付けするときだけスクリプトの型を見せる。
 - IL2CPP Win: ValueList (`List<P>` = `List<long>`、`List<Q>` = `List<Bits128>`、ToArray、object 経由、foreach) が動いた (0.27 ms)。
 - 実行時の型と命令は変わらないので、命令数は全ワークロードで 0%。
+
+## Stb の残りの割り当て (box の使い回しのあと)
+
+SlimCs 1,272 KB に対して、ネイティブ版 (同じデコーダーを C# で実行) も 443 KB を割り当てる (画像バッファなど)。
+差の約 830 KB は、ほぼ box 約 7,500 個 (1 個約 104 B) で説明がつく。
+- RenewS で使い回せる box がなかった回: 3,340。
+- struct のコピー (CloneS): 2,451。
+- 代入以外の場所での new (引数に直接書くものなど): 1,727。
+FakePtr を値として持っても減らせるのはこれだけ (Stb の時間の数 % 程度) なので、設計コストに見合わない。
+`prof` は Stb のあとに、ネイティブ版の割り当て量と RenewS のミス回数を出す (SLIMCS_PROF ビルドのみ)。
