@@ -855,3 +855,13 @@ IL2CPP Win (ABBA 3 回の中央値): Sieve −28.6%、QSort −12.6%、AStar −
 - for 文: 条件・更新式で long として読まれる int ローカルのうち、ループ内で書かれないものは、ループ前に 1 回だけ long へ変換する。
   ループ内に呼び出し・ラムダ・ref 引数・try があるときは対象外 (呼び出し先のラムダが書き換える可能性があるため)。
 - `J{Lt,Gt}Elem4 arr idx x target`: 右辺に副作用がない場合だけ融合する (評価順が「右辺 → 要素の読み込み」になるため)。
+
+## A4/A5 (PERF_ROADMAP): for 条件の `.Length` のループ外出し、AddOF4
+
+命令数: Fnv −24.6%、Stb −7.3%、Qoi −5.9%、Png −3.3%。IL2CPP Win: Fnv −10%、Qoi −14%、Png −3%、Stb +3% (ノイズ内)。
+- for 文の条件に出てくる `s.Length` / `a.Length` は、ループ内で書かれない string / 1 次元配列のローカルなら、ループ前に 1 回だけ読む。
+  StrLen が消えると、間に挟まらなくなった `IncI32` と `JLtI32` が既存の IncJLtI32 に融合する (Fnv の内側ループで 2 命令減)。
+  当初案の `StrLenJLtI32` は不要になった (VM の case を足さずに済んだ)。
+- `AddOF4 dst obj off x` = `o.f + x` (スクリプトオブジェクトの int / uint インラインフィールド)。
+  Stb の FakePtr `_array[Offset + i]` に効く。もう一方の項に副作用がない場合だけ融合する。
+- Fnv の残り `LdChar → I32ToI64` (12%) は、char を long スロットへ読む命令が要る。足す case 1 つ分の価値があるかは保留。

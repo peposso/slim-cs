@@ -398,5 +398,9 @@ public class WidenTests
     [InlineData("int a = 3, b = 4, c = 5; return c + a * b;", 17)]
     [InlineData("var a = new[] { 1, 5, 2, 8 }; int i = 0, n = 0; while (a[i] < 6) i++; int j = 3; while (4 > a[j]) j--; while (a[n] > 0 && n < 3) n++; return i * 100 + j * 10 + n;", 333)]
     [InlineData("var a = new[] { 1, 2 }; int i = 0; try { while (a[i] < 9) i++; } catch (System.IndexOutOfRangeException) { return 42; } return 0;", 42)]
+    [InlineData("var a = new int[3]; int n = 0; for (int i = 0; i < a.Length; i++) { n++; if (i == 1) a = new int[5]; } return n;", 5)]
+    [InlineData("string s = \"abcd\"; int t = 0; for (int k = 0; k < s.Length; k++) t += s[k] - 'a'; return t;", 6)]
+    [InlineData("int[] a = null; try { for (int i = 0; i < a.Length; i++) { } } catch (System.NullReferenceException) { return 9; } return 0;", 9)]
+    [InlineData("class P { public int Off = 5; } var p = new P(); int i = 2; int r = p.Off + i; r = 10 + p.Off + r; P q = null; try { r += q.Off + i; } catch (System.NullReferenceException) { r += 100; } return r;", 122)]
     public void Widen(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
 }

@@ -1278,6 +1278,27 @@ namespace SlimCs
             });
             Scan(f.Cond); Scan(f.Body); foreach (var it in f.Iter) Scan(it);
             if (opaque) return;
+            // s.Length / a.Length of a string / array local the loop does not write: read once before the loop
+            Bind(f.Cond);
+            bool hoisted = false;
+            Walk(f.Cond, x =>
+            {
+                if (!(x is BinaryExpr { OpMethod: null, Lifted: null } b) || !IsCompare(b.Op)) return;
+                Expr? H(Expr o)
+                {
+                    if (!(o is MemberExpr { Name: "Length", Target: NameExpr { Local: { } l } tn } me) || written.Contains(tn.Name) || l.LamDepth != _lamDepth) return null;
+                    if (!(l.Type == TString || l.Type.IsArray && l.Type.GetArrayRank() == 1) || Bind(me) != TInt) return null;
+                    var h = Declare("$len" + _hidden++, TInt, f.Pos);
+                    Into(me, h.Slot);
+                    hoisted = true;
+                    var ne = new NameExpr { Pos = me.Pos, Name = h.Name };
+                    Bind(ne);
+                    return ne;
+                }
+                if (H(b.Left) is { } nl) b.Left = nl;
+                if (H(b.Right) is { } nr) b.Right = nr;
+            });
+            if (hoisted) EndStatement();
             var found = new List<Local>();
             void Find(object n) => Walk(n, x =>
             {
@@ -1682,6 +1703,15 @@ namespace SlimCs
             }
             if (b.Op == "+" && (ot == TInt || ot == typeof(uint)))
             {
+                // o.f + x / x + o.f (an inline int field of a script object): one op; x has no effects, so it may come first
+                foreach (var (fe, other) in new[] { (b.Left, b.Right), (b.Right, b.Left) })
+                    if (fe is MemberExpr { M: { Kind: MemberKind.ScriptField, SField: { IsRef: false, Inline: true } sf } } fm && (sf.Type == TInt || sf.Type == typeof(uint))
+                        && Bind(fe) == ot && Bind(other) == ot && NoEffects(other))
+                    {
+                        int obj = Any(fm.Target), xo = AnyAs(other, ot);
+                        Emit(Op.AddOF4, dst, obj, sf.Offset, xo);
+                        return;
+                    }
                 // a*b + c / c + a*b on int / uint: one op (same wraparound)
                 if (IsPlainMul(b.Left, ot, out var m))
                 {

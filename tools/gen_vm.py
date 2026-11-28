@@ -237,6 +237,8 @@ OBJX = 'var o = ' + U + '.As<ScriptObject>(refs[ip[{0}]]); if (o == null) VmHelp
 IV = U + '.AddByteOffset(ref ' + U + '.As<long, byte>(ref o!.V0), (System.IntPtr)ip[{0}])'
 IR = U + '.Add(ref ' + U + '.As<object?, RefSlot>(ref o!.R0), ip[{0}]).V'
 add('LdOF4', 3, '{ ' + OBJ.format(2) + '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref ' + IV.format(3) + '); }')
+# AddOF4 dst obj off x: dst = o.f + x (an inline int field)
+add('AddOF4', 4, '{ ' + OBJ.format(2) + '*(int*)(s + ip[1]) = unchecked(' + U + '.As<byte, int>(ref ' + IV.format(3) + ') + *(int*)(s + ip[4])); }')
 add('LdOF8', 3, '{ ' + OBJ.format(2) + '*(long*)(s + ip[1]) = ' + U + '.As<byte, long>(ref ' + IV.format(3) + '); }')
 add('LdOFRef', 3, '{ ' + OBJ.format(2) + 'refs[ip[1]] = ' + IR.format(3) + '; }')
 add('LdOFS', 4, '{ ' + OBJ.format(2) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref ' + IV.format(3) + ', (uint)ip[4]); }')
@@ -296,7 +298,7 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^J(Lt|Le|Gt|Ge|Eq|Ne)I64$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
-PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'LdOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddI32', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
+PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'LdOF4', 'AddOF4', 'LdOF8', 'LdOFRef', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddI32', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
         'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'RecvPtr', 'ChkPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',

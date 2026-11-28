@@ -329,8 +329,8 @@ git worktree remove --force ..\SlimCs-exp
 - [x] A3-a インデックスの `I64ToI32` 省略
 - [ ] A3-b `AddI64I32` / `JLeI64I32`
 - [x] A3-c 簡易 LICM（変換のループ外 hoist）
-- [ ] A4 `LdCharI64` / `StrLenJLtI32`
-- [ ] A5 `AddOF4` / `AddFld4`
+- [x] A4 `StrLenJLtI32` → `.Length` のループ外出しで代替 (`LdCharI64` は未実装)
+- [x] A5 `AddOF4` (`AddFld4` は未実装)
 - [ ] A6 `SubElem8`
 - [ ] B1 参照 1 個の構造体の非ボックス表現（設計）
 - [ ] B2 run アリーナ（エスケープ解析とセット）
