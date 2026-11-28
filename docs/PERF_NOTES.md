@@ -477,3 +477,25 @@ Fix for the first: foreach over any IEnumerable<T> (not arrays / strings, not Nu
 (MoveNext through the interface) and EnumCur (Current through an EnumReader<T> made with MakeGenericType: no boxing).
 Per element on CoreCLR: Dictionary 722 → 16.6 ns, dict.Values 605 → 11.6 ns, List<int> 15.8 (Count + indexer calls) → 9.7 ns
 (and changing the list while it runs now throws, as in C#). IL2CPP Dict workload 25.3 → 11.7 ms (6.5x → 2.7x native).
+
+### foreach: the collection's struct enumerator (2026-11-28)
+
+As C# does, foreach over a collection whose public GetEnumerator() returns a struct IEnumerator<T> (List<T>.Enumerator,
+Dictionary<K,V>.Enumerator, ...) uses that enumerator: boxed once in a reference slot, MoveNext / Current called on the box's
+value in place (StructEnum<TEnum, T>: Unsafe.As over the payload, constrained calls). Otherwise IEnumerator<T> (IfaceEnum<T>).
+Ops EnumBegin / EnumMove / EnumMoveJ / EnumCur / EnumEnd take the adapter from the pool.
+
+IL2CPP Win x64, 100k Dictionary<int, int> + 100k List<int> (native 0.6 ms):
+
+| | no AotHint | test's own AotHint | SlimCs built-in hints |
+|---|---|---|---|
+| struct enumerator | 7.8 ms | 2.68 ms | 3.2 ms |
+| IEnumerator<T> | 6.1 ms | 2.87 ms | 3.35 ms |
+
+- The adapters are made with MakeGenericType at script compile time: without a hint IL2CPP runs them as fully shared generic
+  code (2.4-2.9x slower). **A hint anywhere in the player build specializes them for every use.** SlimCs.dll now carries hints
+  for List / Dictionary / KeyCollection / ValueCollection / HashSet of common element types (AotHint.BuiltinEnumHints);
+  `AotHint.StructEnum<TColl, TEnum, T>()` / `AotHint.Enum<T>()` for others.
+- CoreCLR measured the struct path slower (Dictionary 21-23 vs 18-20 ns per element): MakeGenericType'd code starts at tier 0,
+  the interface path runs precompiled BCL code. Do not judge this on CoreCLR.
+- `SlimBindings.UseStructEnumerators = false` selects IEnumerator<T>.

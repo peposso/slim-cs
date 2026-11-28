@@ -46,15 +46,47 @@ namespace SlimCs
         }
     }
 
-    /// <summary>EnumCur: writes IEnumerator&lt;T&gt;.Current into a slot (made per element type with MakeGenericType).</summary>
-    internal abstract unsafe class EnumReader
+    /// <summary>foreach over a collection (EnumBegin / EnumMove / EnumCur / EnumEnd), made per type with MakeGenericType.</summary>
+    internal abstract unsafe class EnumAdapter
     {
+        public abstract object Begin(object coll);
+        public abstract bool Move(object e);
         public abstract void Read(object e, byte* s, object?[] r, int dst);
+        public abstract void End(object? e);
     }
 
-    internal sealed unsafe class EnumReader<T> : EnumReader
+    /// <summary>Through IEnumerable&lt;T&gt; / IEnumerator&lt;T&gt;.</summary>
+    internal sealed unsafe class IfaceEnum<T> : EnumAdapter
     {
+        public override object Begin(object coll) => ((System.Collections.Generic.IEnumerable<T>)coll).GetEnumerator();
+        public override bool Move(object e) => Unsafe.As<System.Collections.IEnumerator>(e).MoveNext();
         public override void Read(object e, byte* s, object?[] r, int dst) => V.W(s, r, dst, Unsafe.As<System.Collections.Generic.IEnumerator<T>>(e).Current);
+        public override void End(object? e) => (e as IDisposable)?.Dispose();
+    }
+
+    /// <summary>
+    /// The collection's own struct enumerator (List&lt;T&gt;.Enumerator, Dictionary&lt;K,V&gt;.Enumerator): boxed once, its
+    /// MoveNext / Current called on the box's value in place (constrained calls: no interface dispatch, no copies).
+    /// </summary>
+    internal sealed unsafe class StructEnum<TEnum, T> : EnumAdapter where TEnum : struct, System.Collections.Generic.IEnumerator<T>
+    {
+        readonly Func<object, object> _begin;
+        public StructEnum(Func<object, object> begin) => _begin = begin;
+        public override object Begin(object coll) => _begin(coll);
+        // the box's value in place (no Unbox type check: the box is the one Begin made)
+        public override bool Move(object e) => Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).MoveNext();
+        public override void Read(object e, byte* s, object?[] r, int dst) => V.W(s, r, dst, Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).Current);
+        public override void End(object? e) { if (e != null) Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).Dispose(); }
+    }
+
+    /// <summary>coll.GetEnumerator() boxed (once per loop), typed: the hot StructEnum methods do not depend on the collection type.</summary>
+    internal static class EnumBegin<TColl, TEnum> where TColl : class where TEnum : struct
+    {
+        public static Func<object, object> Make(System.Reflection.MethodInfo getEnumerator)
+        {
+            var get = (Func<TColl, TEnum>)getEnumerator.CreateDelegate(typeof(Func<TColl, TEnum>));
+            return coll => get(Unsafe.As<TColl>(coll));
+        }
     }
 
     internal static class DelegateInvokers
@@ -120,6 +152,55 @@ namespace SlimCs
             var it = args.Length == 0 ? invokers[n] : invokers[n].MakeGenericType(args);
             var d = m.CreateDelegate(dt);
             return (Invoker)Activator.CreateInstance(it, d)!;
+        }
+    }
+}
+
+namespace SlimCs
+{
+    public static partial class AotHint
+    {
+        /// <summary>Makes IL2CPP compile the foreach adapters of element type T specialized (call from player code; never runs).</summary>
+        public static unsafe void Enum<T>() { if (Never) { new IfaceEnum<T>().Move(null!); } }
+
+        /// <summary>The same for a collection's struct enumerator (UseStructEnumerators).</summary>
+        public static unsafe void StructEnum<TColl, TEnum, T>() where TColl : class where TEnum : struct, System.Collections.Generic.IEnumerator<T>
+        {
+            if (Never) { new StructEnum<TEnum, T>(null!).Move(null!); EnumBegin<TColl, TEnum>.Make(null!); }
+        }
+
+        /// <summary>
+        /// Common collections, compiled specialized into every player that has SlimCs (IL2CPP compiles this method; it never runs).
+        /// Without a hint the adapters run as fully shared generic code: Dictionary&lt;int, int&gt; + List&lt;int&gt; foreach on IL2CPP
+        /// 7.8 ms vs 2.7 ms hinted (200k elements). Add AotHint.StructEnum / Enum calls for other element types.
+        /// </summary>
+        static void BuiltinEnumHints()
+        {
+            if (!Never) return;
+            StructEnum<System.Collections.Generic.List<int>, System.Collections.Generic.List<int>.Enumerator, int>();
+            StructEnum<System.Collections.Generic.List<long>, System.Collections.Generic.List<long>.Enumerator, long>();
+            StructEnum<System.Collections.Generic.List<float>, System.Collections.Generic.List<float>.Enumerator, float>();
+            StructEnum<System.Collections.Generic.List<double>, System.Collections.Generic.List<double>.Enumerator, double>();
+            StructEnum<System.Collections.Generic.List<bool>, System.Collections.Generic.List<bool>.Enumerator, bool>();
+            StructEnum<System.Collections.Generic.List<string>, System.Collections.Generic.List<string>.Enumerator, string>();
+            StructEnum<System.Collections.Generic.List<object>, System.Collections.Generic.List<object>.Enumerator, object>();
+            StructEnum<System.Collections.Generic.Dictionary<int, int>, System.Collections.Generic.Dictionary<int, int>.Enumerator, System.Collections.Generic.KeyValuePair<int, int>>();
+            StructEnum<System.Collections.Generic.Dictionary<int, float>, System.Collections.Generic.Dictionary<int, float>.Enumerator, System.Collections.Generic.KeyValuePair<int, float>>();
+            StructEnum<System.Collections.Generic.Dictionary<int, string>, System.Collections.Generic.Dictionary<int, string>.Enumerator, System.Collections.Generic.KeyValuePair<int, string>>();
+            StructEnum<System.Collections.Generic.Dictionary<int, object>, System.Collections.Generic.Dictionary<int, object>.Enumerator, System.Collections.Generic.KeyValuePair<int, object>>();
+            StructEnum<System.Collections.Generic.Dictionary<string, int>, System.Collections.Generic.Dictionary<string, int>.Enumerator, System.Collections.Generic.KeyValuePair<string, int>>();
+            StructEnum<System.Collections.Generic.Dictionary<string, float>, System.Collections.Generic.Dictionary<string, float>.Enumerator, System.Collections.Generic.KeyValuePair<string, float>>();
+            StructEnum<System.Collections.Generic.Dictionary<string, string>, System.Collections.Generic.Dictionary<string, string>.Enumerator, System.Collections.Generic.KeyValuePair<string, string>>();
+            StructEnum<System.Collections.Generic.Dictionary<string, object>, System.Collections.Generic.Dictionary<string, object>.Enumerator, System.Collections.Generic.KeyValuePair<string, object>>();
+            StructEnum<System.Collections.Generic.Dictionary<int, int>.KeyCollection, System.Collections.Generic.Dictionary<int, int>.KeyCollection.Enumerator, int>();
+            StructEnum<System.Collections.Generic.Dictionary<int, int>.ValueCollection, System.Collections.Generic.Dictionary<int, int>.ValueCollection.Enumerator, int>();
+            StructEnum<System.Collections.Generic.Dictionary<string, int>.KeyCollection, System.Collections.Generic.Dictionary<string, int>.KeyCollection.Enumerator, string>();
+            StructEnum<System.Collections.Generic.Dictionary<string, int>.ValueCollection, System.Collections.Generic.Dictionary<string, int>.ValueCollection.Enumerator, int>();
+            StructEnum<System.Collections.Generic.HashSet<int>, System.Collections.Generic.HashSet<int>.Enumerator, int>();
+            StructEnum<System.Collections.Generic.HashSet<string>, System.Collections.Generic.HashSet<string>.Enumerator, string>();
+            Enum<int>(); Enum<long>(); Enum<float>(); Enum<double>(); Enum<bool>(); Enum<string>(); Enum<object>();
+            Enum<System.Collections.Generic.KeyValuePair<int, int>>(); Enum<System.Collections.Generic.KeyValuePair<string, int>>();
+            Enum<System.Collections.Generic.KeyValuePair<string, string>>(); Enum<System.Collections.Generic.KeyValuePair<string, object>>();
         }
     }
 }

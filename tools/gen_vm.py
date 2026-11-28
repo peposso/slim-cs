@@ -235,9 +235,12 @@ add('Mov12', 2, '{ byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(
 add('Mov12x2', 4, '{ byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(int*)(d0 + 8) = *(int*)(a0 + 8); *(long*)d1 = *(long*)a1; *(int*)(d1 + 8) = *(int*)(a1 + 8); }')
 # foreach over IEnumerable<T> (CompilerArrays.ForeachEnumerator): MoveNext through the interface, Current through a typed
 # reader (EnumReader<T>, no boxing) instead of a reflection call per element (struct enumerators that hold references)
-add('EnumMove', 2, 'if (!' + U + '.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; }')
-add('EnumMoveJ', 2, 'if (' + U + '.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; }')
-add('EnumCur', 3, U + '.As<EnumReader>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]);')
+# EnumAdapter (pool): the collection's own struct enumerator (Dictionary<K,V>.Enumerator, kept boxed, called in place) or IEnumerator<T>
+add('EnumBegin', 3, 'refs[ip[1]] = ' + U + '.As<EnumAdapter>(pool[ip[3]])!.Begin(refs[ip[2]]!);')
+add('EnumMove', 3, 'if (!' + U + '.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; }')
+add('EnumMoveJ', 3, 'if (' + U + '.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; }')
+add('EnumCur', 3, U + '.As<EnumAdapter>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]);')
+add('EnumEnd', 2, U + '.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]);')
 # function call result: Mov dst result; Jmp end (the fast path of EmitFuncCall)
 add('MovJmp4', 3, '*(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;')
 add('MovJmp', 3, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;')
@@ -273,7 +276,7 @@ PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX'
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',
         'ToStrI32', 'ToStrI64', 'ToStrF32', 'ToStrF64', 'ToStrBool', 'ToStrChar', 'ToStrU32', 'ToStrU64',
         'IsInst', 'AsRef', 'IsNotNull', 'CloneBox'}
-HOST = {'EnumMove', 'EnumMoveJ', 'EnumCur', 'CallW', 'CallD', 'CallR', 'Box', 'Unbox', 'ToStrRef', 'LdElemBox', 'StElemBox'}
+HOST = {'EnumBegin', 'EnumMove', 'EnumMoveJ', 'EnumCur', 'EnumEnd', 'CallW', 'CallD', 'CallR', 'Box', 'Unbox', 'ToStrRef', 'LdElemBox', 'StElemBox'}
 NEVER = {'Ret', 'RetJ', 'MkLambda', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
 
 def tier(n):

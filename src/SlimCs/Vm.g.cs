@@ -251,9 +251,11 @@ namespace SlimCs
                         case Op.StOFS: { var o = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[1]]); if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref System.Runtime.CompilerServices.Unsafe.As<long, byte>(ref o!.V0), (System.IntPtr)ip[2]), ref *(s + ip[3]), (uint)ip[4]); } ip += 5; continue;
                         case Op.Mov12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); } ip += 3; continue;
                         case Op.Mov12x2: { byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(int*)(d0 + 8) = *(int*)(a0 + 8); *(long*)d1 = *(long*)a1; *(int*)(d1 + 8) = *(int*)(a1 + 8); } ip += 5; continue;
-                        case Op.EnumMove: if (!System.Runtime.CompilerServices.Unsafe.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; } ip += 3; continue;
-                        case Op.EnumMoveJ: if (System.Runtime.CompilerServices.Unsafe.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; } ip += 3; continue;
-                        case Op.EnumCur: System.Runtime.CompilerServices.Unsafe.As<EnumReader>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]); ip += 4; continue;
+                        case Op.EnumBegin: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[3]])!.Begin(refs[ip[2]]!); ip += 4; continue;
+                        case Op.EnumMove: if (!System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
+                        case Op.EnumMoveJ: if (System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
+                        case Op.EnumCur: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]); ip += 4; continue;
+                        case Op.EnumEnd: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]); ip += 3; continue;
                         case Op.MovJmp4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;
                         case Op.MovJmp: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;
                         case Op.MovJmp12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); ip = code + ip[3]; continue; }
@@ -526,9 +528,11 @@ namespace SlimCs
                             case Op.StOFS: { var o = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[1]]); if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref System.Runtime.CompilerServices.Unsafe.AddByteOffset(ref System.Runtime.CompilerServices.Unsafe.As<long, byte>(ref o!.V0), (System.IntPtr)ip[2]), ref *(s + ip[3]), (uint)ip[4]); } ip += 5; continue;
                             case Op.Mov12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); } ip += 3; continue;
                             case Op.Mov12x2: { byte* d0 = s + ip[1], a0 = s + ip[2], d1 = s + ip[3], a1 = s + ip[4]; *(long*)d0 = *(long*)a0; *(int*)(d0 + 8) = *(int*)(a0 + 8); *(long*)d1 = *(long*)a1; *(int*)(d1 + 8) = *(int*)(a1 + 8); } ip += 5; continue;
-                            case Op.EnumMove: if (!System.Runtime.CompilerServices.Unsafe.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; } ip += 3; continue;
-                            case Op.EnumMoveJ: if (System.Runtime.CompilerServices.Unsafe.As<System.Collections.IEnumerator>(refs[ip[1]])!.MoveNext()) { ip = code + ip[2]; continue; } ip += 3; continue;
-                            case Op.EnumCur: System.Runtime.CompilerServices.Unsafe.As<EnumReader>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]); ip += 4; continue;
+                            case Op.EnumBegin: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[3]])!.Begin(refs[ip[2]]!); ip += 4; continue;
+                            case Op.EnumMove: if (!System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
+                            case Op.EnumMoveJ: if (System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
+                            case Op.EnumCur: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]); ip += 4; continue;
+                            case Op.EnumEnd: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]); ip += 3; continue;
                             case Op.MovJmp4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;
                             case Op.MovJmp: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;
                             case Op.MovJmp12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); ip = code + ip[3]; continue; }

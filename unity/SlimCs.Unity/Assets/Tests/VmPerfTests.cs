@@ -26,6 +26,24 @@ namespace SlimCs.PerfTests
         const int N = 1_000_000;
         static int _sinkI;
         static long _sinkL;
+
+        static (Dictionary<int, int>, List<int>) ForeachData()
+        {
+            var d = new Dictionary<int, int>(); var l = new List<int>();
+            for (int i = 0; i < 100000; i++) { d[i] = i & 7; l.Add(i & 3); }
+            return (d, l);
+        }
+
+        static Action ForeachScript(bool structEnum)
+        {
+            var (d, l) = ForeachData();
+            SlimBindings.UseStructEnumerators = structEnum;
+            var f = SlimScript.Compile<Dictionary<int, int>, List<int>, long>("d", "l", "long s = 0; foreach (var kv in d) s += kv.Value; foreach (var x in l) s += x; s");
+            SlimBindings.UseStructEnumerators = true;
+            long expect = 0; foreach (var kv in d) expect += kv.Value; foreach (var x in l) expect += x;
+            Assert.AreEqual(expect, f(d, l));
+            return () => _sinkL = f(d, l);
+        }
         static double _sinkD;
 
         const int CtorN = 100_000;
@@ -392,6 +410,15 @@ namespace SlimCs.PerfTests
                 return () => _sinkL = DynamicBench.Run(10000);
             },
 #endif
+            // foreach over host collections (100k Dictionary<int, int> + 100k List<int>): the struct enumerator in place vs IEnumerator<T>
+            ["Foreach.Native"] = () =>
+            {
+                var (d, l) = ForeachData();
+                return () => { long s = 0; foreach (var kv in d) s += kv.Value; foreach (var x in l) s += x; _sinkL = s; };
+            },
+            ["Foreach.SlimCs"] = () => ForeachScript(true),
+            ["Foreach.SlimCsIface"] = () => ForeachScript(false),
+
             // delegate call overhead: many short calls
             ["Call.Native"] = () =>
             {

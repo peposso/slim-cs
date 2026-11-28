@@ -426,21 +426,31 @@ namespace SlimCs
         /// </summary>
         void ForeachFast(ForeachStmt fe, Local coll, int mark, Type t)
         {
-            var it = typeof(IEnumerable<>).MakeGenericType(t);
-            var et = typeof(IEnumerator<>).MakeGenericType(t);
+            // the collection's public GetEnumerator() when it returns a struct IEnumerator<T> (as C# does), else the interface
+            var ct = coll.Type;
+            var ge = ct.GetMethod("GetEnumerator", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+            object adapter;
+            if (ge != null && ge.ReturnType.IsValueType && typeof(IEnumerator<>).MakeGenericType(t).IsAssignableFrom(ge.ReturnType)
+                && SlimBindings.UseStructEnumerators)
+            {
+                var begin = typeof(EnumBegin<,>).MakeGenericType(ct, ge.ReturnType).GetMethod("Make")!.Invoke(null, new object[] { ge })!;
+                adapter = Activator.CreateInstance(typeof(StructEnum<,>).MakeGenericType(ge.ReturnType, t), begin)!;
+            }
+            else adapter = Activator.CreateInstance(typeof(IfaceEnum<>).MakeGenericType(t))!;
+            int reader = PoolIndex(adapter);
             int n = _hidden++;
-            var e = Declare("$e" + n, et, fe.Pos);
-            EmitCall(it.GetMethod("GetEnumerator")!, new NameExpr { Pos = fe.Pos, Name = coll.Name }, Array.Empty<Expr>(), e.Slot);
+            var e = Declare("$e" + n, typeof(object), fe.Pos);
+            e.EnumAdapter = reader;
+            Emit(Op.EnumBegin, e.Slot, coll.Slot, reader);
             EndStatement();
             Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : t);
             bool castRef = IsRef(t) && IsRef(vt) && !vt.IsAssignableFrom(t);
             if (!castRef && !ExplicitlyConvertible(t, vt)) throw new SlimCsException($"{Name(t)} を {Name(vt)} の変数に入れられません (暗黙の変換がありません)", fe.Pos);
-            int reader = PoolIndex(Activator.CreateInstance(typeof(EnumReader<>).MakeGenericType(t)));
 
             var top = new Label();
             var cont = new Label();
             var brk = new Label();
-            EmitJump(Op.EnumMove, brk, e.Slot); // rotated loop
+            EmitJump(Op.EnumMove, brk, e.Slot, reader); // rotated loop
             Mark(top);
             Step(fe.Pos);
             int inner = PushScope();
@@ -461,7 +471,7 @@ namespace SlimCs
             _loops.RemoveAt(_loops.Count - 1);
             PopScope(inner);
             Mark(cont);
-            EmitJump(Op.EnumMoveJ, top, e.Slot);
+            EmitJump(Op.EnumMoveJ, top, e.Slot, reader);
             EndStatement();
             Mark(brk);
             DisposeEnumerator(e);
@@ -475,6 +485,7 @@ namespace SlimCs
 
         void DisposeEnumerator(Local e)
         {
+            if (e.EnumAdapter >= 0) { Emit(Op.EnumEnd, e.Slot, e.EnumAdapter); return; }
             var et = e.Type;
             Expr name = new NameExpr { Pos = 0, Name = e.Name, Local = e, Type = et };
             if (typeof(IDisposable).IsAssignableFrom(et)) { EmitCall(typeof(IDisposable).GetMethod("Dispose")!, name, Array.Empty<Expr>(), -1); return; }
