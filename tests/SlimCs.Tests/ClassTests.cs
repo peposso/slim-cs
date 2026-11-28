@@ -313,3 +313,13 @@ public class OssConstruct2Tests
         Assert.Throws<System.ArgumentNullException>(() => f(null!));
     }
 }
+
+public class PreprocessorTests
+{
+    [Theory]
+    [InlineData("int x = 1;\n#if FOO\nx = 2;\n#else\nx = 3;\n#endif\nx", 3)]
+    [InlineData("int x = 1;\n#if !FOO\nx = 2;\n#elif BAR\nx = 3;\n#endif\nx", 2)]
+    [InlineData("int x = 1;\n#if FOO\n#if BAR\nx = 9;\n#endif\nx = 8;\n#elif true && !BAR\nx = 4;\n#else\nx = 5;\n#endif\nx", 4)]
+    [InlineData("#region a\nint x = 7;\n#endregion\n#pragma warning disable CS1\nx", 7)]
+    public void If(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+}

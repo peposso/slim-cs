@@ -62,16 +62,136 @@ namespace SlimCs
             "+", "-", "*", "/", "%", "<", ">", "=", "!", "~", "&", "|", "^", "?", ":", ";", ",", "(", ")", "{", "}", "[", "]", ".",
         };
 
+        // ---- preprocessor: #if / #elif / #else / #endif (no symbols are defined), #region, #pragma, #nullable (ignored) ----
+
+        static bool AtLineStart(string src, int i)
+        {
+            for (int k = i - 1; k >= 0 && src[k] != '\n'; k--) if (!char.IsWhiteSpace(src[k])) return false;
+            return true;
+        }
+
+        static string Line(string src, ref int i)
+        {
+            int e = src.IndexOf('\n', i);
+            if (e < 0) e = src.Length;
+            var line = src.Substring(i, e - i);
+            int c = line.IndexOf("//", StringComparison.Ordinal);
+            i = e;
+            return (c >= 0 ? line.Substring(0, c) : line).Trim();
+        }
+
+        /// <summary>A directive at src[i] ('#'); returns where lexing goes on (past the lines an inactive branch skips).</summary>
+        static int Directive(string src, int i, List<(bool Active, bool Taken)> pp)
+        {
+            int at = i;
+            while (true)
+            {
+                var line = Line(src, ref i).Substring(1).TrimStart();
+                int sp = 0;
+                while (sp < line.Length && char.IsLetter(line[sp])) sp++;
+                string kw = line.Substring(0, sp), rest = line.Substring(sp).Trim();
+                bool outer = pp.Count == 0 || pp[pp.Count - 1].Active;
+                switch (kw)
+                {
+                    case "if":
+                    {
+                        bool parent = outer;
+                        bool v = parent && PpExpr(rest, at);
+                        pp.Add((v, v));
+                        break;
+                    }
+                    case "elif":
+                    case "else":
+                    {
+                        if (pp.Count == 0) throw new SlimCsException($"#{kw} に対応する #if がありません", at);
+                        var (_, taken) = pp[pp.Count - 1];
+                        bool parent = pp.Count < 2 || pp[pp.Count - 2].Active;
+                        bool v = parent && !taken && (kw == "else" || PpExpr(rest, at));
+                        pp[pp.Count - 1] = (v, taken || v);
+                        break;
+                    }
+                    case "endif":
+                        if (pp.Count == 0) throw new SlimCsException("#endif に対応する #if がありません", at);
+                        pp.RemoveAt(pp.Count - 1);
+                        break;
+                    case "region": case "endregion": case "pragma": case "nullable": case "warning": case "line":
+                        break;
+                    case "error":
+                        if (outer) throw new SlimCsException("#error " + rest, at);
+                        break;
+                    case "define": case "undef":
+                        throw new SlimCsException("#define / #undef は使えません", at);
+                    default:
+                        throw new SlimCsException($"プリプロセッサ指令 #{kw} は使えません", at);
+                }
+                if (pp.Count == 0 || pp[pp.Count - 1].Active) return i;
+                // an inactive branch: skip lines up to the next directive
+                while (true)
+                {
+                    if (i >= src.Length) throw new SlimCsException("#endif がありません", at);
+                    i++; // past '\n'
+                    int k = i;
+                    while (k < src.Length && src[k] != '\n' && char.IsWhiteSpace(src[k])) k++;
+                    if (k < src.Length && src[k] == '#') { i = at = k; break; }
+                    int e = src.IndexOf('\n', i);
+                    i = e < 0 ? src.Length : e;
+                }
+            }
+        }
+
+        /// <summary>A #if condition: symbols (none defined), true / false, !, &amp;&amp;, ||, ==, !=, ( ).</summary>
+        static bool PpExpr(string s, int at)
+        {
+            int p = 0;
+            void Ws() { while (p < s.Length && char.IsWhiteSpace(s[p])) p++; }
+            bool Or()
+            {
+                bool v = And();
+                while (true) { Ws(); if (p + 1 < s.Length && s[p] == '|' && s[p + 1] == '|') { p += 2; v = And() | v; } else return v; }
+            }
+            bool And()
+            {
+                bool v = Eq();
+                while (true) { Ws(); if (p + 1 < s.Length && s[p] == '&' && s[p + 1] == '&') { p += 2; v = Eq() & v; } else return v; }
+            }
+            bool Eq()
+            {
+                bool v = Un();
+                while (true)
+                {
+                    Ws();
+                    if (p + 1 < s.Length && (s[p] == '=' || s[p] == '!') && s[p + 1] == '=') { bool ne = s[p] == '!'; p += 2; bool r = Un(); v = ne ? v != r : v == r; }
+                    else return v;
+                }
+            }
+            bool Un()
+            {
+                Ws();
+                if (p < s.Length && s[p] == '!') { p++; return !Un(); }
+                if (p < s.Length && s[p] == '(') { p++; bool v = Or(); Ws(); if (p < s.Length && s[p] == ')') p++; else throw new SlimCsException("#if の式に ')' が必要です", at); return v; }
+                int b = p;
+                while (p < s.Length && (char.IsLetterOrDigit(s[p]) || s[p] == '_')) p++;
+                if (p == b) throw new SlimCsException("#if の式が読めません", at);
+                return s.Substring(b, p - b) == "true";
+            }
+            bool r = Or();
+            Ws();
+            if (p != s.Length) throw new SlimCsException("#if の式が読めません", at);
+            return r;
+        }
+
         public static List<Token> Lex(string src)
         {
             var list = new List<Token>();
             int i = 0, n = src.Length;
+            List<(bool Active, bool Taken)>? pp = null; // #if nesting
             while (true)
             {
                 while (i < n)
                 {
                     char c = src[i];
-                    if (char.IsWhiteSpace(c)) i++;
+                    if (c == '#' && AtLineStart(src, i)) i = Directive(src, i, pp ??= new List<(bool Active, bool Taken)>());
+                    else if (char.IsWhiteSpace(c)) i++;
                     else if (c == '/' && i + 1 < n && src[i + 1] == '/') { while (i < n && src[i] != '\n') i++; }
                     else if (c == '/' && i + 1 < n && src[i + 1] == '*')
                     {
