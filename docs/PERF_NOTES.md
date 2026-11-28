@@ -768,6 +768,7 @@ Inflate, Huffman decoding, the IDCT and YCbCr conversion all run as script.
 |---|---|---|---|
 | CoreCLR | 1.90 ms | 19.8 ms | 10.4x |
 | IL2CPP Win x64 | 1.50 ms | 22.3 ms | 14.8x |
+| IL2CPP Android | 5.59 ms | 82.2 ms | 14.7x |
 
 Language support added:
 - `#if` / `#elif` / `#else` / `#endif` (no symbols are defined)
