@@ -151,6 +151,13 @@ namespace SlimCs
         static Expr SpanLen(SpanExpr s) => s.Len ?? new BinaryExpr { Pos = s.Pos, Op = "-", Left = new MemberExpr { Pos = s.Pos, Target = s.Arr, Name = "Length" }, Right = s.Off };
         static Expr Plus(Expr a, Expr b) => a is LitExpr { Value: 0 } ? b : b is LitExpr { Value: 0 } ? a : new BinaryExpr { Pos = a.Pos, Op = "+", Left = a, Right = b };
         static Expr Minus(Expr a, Expr b) => b is LitExpr { Value: 0 } ? a : new BinaryExpr { Pos = a.Pos, Op = "-", Left = a, Right = b };
+        /// <summary>s.Slice(start[, length]): start and length are checked against s (Op.SpanChk; its value is start).</summary>
+        static SpanExpr SubSpan(SpanExpr s, Expr start, Expr? len, int pos)
+        {
+            var chk = new SpanCheckExpr { Pos = pos, Start = start, Len = len ?? IntLit(-1, pos), N = SpanLen(s) };
+            // the length: given, or the rest of s (s.Length - start)
+            return new SpanExpr { Pos = pos, Arr = s.Arr, Off = Plus(s.Off, chk), Len = len ?? Minus(SpanLen(s), start) };
+        }
         static SpanExpr AsSpanExpr(Expr e) => e as SpanExpr ?? new SpanExpr { Pos = e.Pos, Arr = e, Off = IntLit(0, e.Pos) };
 
         /// <summary>`var s`a = ..., s`o = ..., s`n = ...` for span variable name with value v.</summary>
@@ -745,12 +752,16 @@ namespace SlimCs
                         ctor = new FuncDeclStmt { Pos = name.Pos, Name = cd.Name + "..ctor", IsVoid = true };
                         var lam = ctor.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
                         Expect("(");
+                        var prologue = new List<Stmt>();
+                        var outerSpans = _spans;
+                        _spans = null;
                         if (!Is(")"))
                             do
                             {
                                 TypeRef(out var pt, out var ptn);
                                 var id = Next();
                                 if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
+                                if (SpanParam(lam, ptn, id, prologue)) continue;
                                 lam.Params.Add((id.Text, ptn, pt, id.Pos));
                                 Declared(id.Text);
                                 ParamDefault(lam, id.Text);
@@ -766,6 +777,8 @@ namespace SlimCs
                             lam.Block = body;
                         }
                         else lam.Block = Block();
+                        AddPrologue(lam, prologue, true);
+                        _spans = outerSpans;
                         continue;
                     }
                     if (IsFuncDecl())
@@ -1475,7 +1488,7 @@ namespace SlimCs
                         var a = new List<Expr>();
                         Arguments(a);
                         if (a.Count < 1 || a.Count > 2) throw new SlimCsException("Slice の引数は 1 つか 2 つです", dot.Pos);
-                        e = new SpanExpr { Pos = dot.Pos, Arr = se.Arr, Off = Plus(se.Off, a[0]), Len = a.Count == 2 ? a[1] : se.Len == null ? null : Minus(se.Len, a[0]) };
+                        e = SubSpan(se, a[0], a.Count == 2 ? a[1] : null, dot.Pos);
                     }
                     else if (Cur.Kind == Tk.Ident && Cur.Text == "ToArray" && IsPunct(1, "(") && IsPunct(2, ")")) { _p += 3; e = se.Materialize(); }
                     else e = MemberAfter(se.Materialize(), dot.Pos); // other members: of a copy
@@ -1504,7 +1517,7 @@ namespace SlimCs
                             Expect("..");
                             Expr? to = Is("]") ? null : Expression();
                             Expect("]");
-                            e = new SpanExpr { Pos = ix.Pos, Arr = sx.Arr, Off = Plus(sx.Off, from), Len = to != null ? Minus(to, from) : sx.Len == null ? null : Minus(sx.Len, from) };
+                            e = SubSpan(sx, from, to != null ? Minus(to, from) : null, ix.Pos);
                             continue;
                         }
                         var i = Expression();
@@ -1538,7 +1551,8 @@ namespace SlimCs
                         var a = new List<Expr>();
                         Arguments(a);
                         if (a.Count > 2) throw new SlimCsException("AsSpan の引数は 2 つまでです", sp.Pos);
-                        e = new SpanExpr { Pos = sp.Pos, Arr = sp.Target, Off = a.Count > 0 ? a[0] : IntLit(0, sp.Pos), Len = a.Count > 1 ? a[1] : null };
+                        var whole = new SpanExpr { Pos = sp.Pos, Arr = sp.Target, Off = IntLit(0, sp.Pos) };
+                        e = a.Count == 0 ? whole : SubSpan(whole, a[0], a.Count > 1 ? a[1] : null, sp.Pos);
                         continue;
                     }
                     var call = new CallExpr { Pos = Cur.Pos, Callee = e };

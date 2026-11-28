@@ -107,6 +107,8 @@ add('Rethrow', 1, 'VmHelpers.Rethrow(refs[ip[1]]);')
 add('NewArr', 3, 'refs[ip[1]] = System.Array.CreateInstance((System.Type)pool[ip[2]]!, *(int*)(s + ip[3]));')
 # SpanIx dst i off len: the array index of span element i (Parser.SpanVar)
 add('SpanIx', 4, '{ uint k = (uint)*(int*)(s + ip[2]); if (k >= (uint)*(int*)(s + ip[4])) VmHelpers.ThrowSpanIndex(s, (int)(ip - code)); *(int*)(s + ip[1]) = *(int*)(s + ip[3]) + (int)k; }')
+# SpanChk dst start len n: dst = start after checking start (and len, -1: the rest) lie in n elements
+add('SpanChk', 4, '{ int st = *(int*)(s + ip[2]), ln = *(int*)(s + ip[3]), nn = *(int*)(s + ip[4]); if ((uint)st > (uint)nn || (ln >= 0 ? (uint)ln > (uint)(nn - st) : ln != -1)) VmHelpers.ThrowSpanRange(s, (int)(ip - code)); *(int*)(s + ip[1]) = st; }')
 add('ArrLen', 2, f'*(int*)(s + ip[1]) = VmHelpers.Arr(refs[ip[2]]).Length;')
 def chk(t, a): return f'var a = {U}.As<{t}>(refs[ip[{a}]]); uint i = (uint)*(int*)(s + ip[{a + 1}]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); '
 for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*)(s + ip[3]);'),

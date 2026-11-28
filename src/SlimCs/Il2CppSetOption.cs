@@ -27,6 +27,7 @@ namespace SlimCs
         /// <summary>A member of null: leaves the instruction's offset in the frame header (for the error's position) and throws.</summary>
         public static unsafe void ThrowNull(byte* s, int at) { *(int*)(s - 24) = at; throw new System.NullReferenceException(); }
         public static unsafe void ThrowListIndex(byte* s, int at) { *(int*)(s - 24) = at; throw new System.ArgumentOutOfRangeException("index"); }
+        public static unsafe void ThrowSpanRange(byte* s, int at) { *(int*)(s - 24) = at; throw new System.ArgumentOutOfRangeException("start"); }
         public static unsafe void ThrowSpanIndex(byte* s, int at) { *(int*)(s - 24) = at; throw new System.IndexOutOfRangeException(); }
         public static void ThrowIndex(object? a) => throw (a == null ? new System.NullReferenceException() : (System.Exception)new System.IndexOutOfRangeException());
         public static void SetMethod(object? type, int index, object? d) => ((ScriptType)type!).Methods[index] = (System.Delegate?)d;

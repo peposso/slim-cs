@@ -842,6 +842,10 @@ namespace SlimCs
                     return BindIndex(ix);
                 case SpanExpr se:
                     return se.Type = Bind(se.Materialize()); // a span where a value is needed: a copy
+                case SpanCheckExpr sc:
+                    foreach (var x in new[] { sc.Start, sc.Len, sc.N })
+                        if (!ImplicitlyConvertible(Bind(x), TInt)) throw new SlimCsException("Slice の引数は int にしてください", x.Pos);
+                    return sc.Type = TInt;
                 case SpanIndexExpr si:
                     if (!ImplicitlyConvertible(Bind(si.Index), TInt)) throw new SlimCsException("Span の添字は int にしてください", si.Pos);
                     Bind(si.Off); Bind(si.Len);
@@ -1201,6 +1205,13 @@ namespace SlimCs
                 case SpanExpr se:
                     Into(se.Materialize(), dst);
                     return;
+                case SpanCheckExpr sc:
+                {
+                    int a = AnyAs(sc.Start, TInt), l = AnyAs(sc.Len, TInt), n = AnyAs(sc.N, TInt);
+                    Emit(Op.SpanChk, dst, a, l);
+                    Emit(n);
+                    return;
+                }
                 case SpanIndexExpr si:
                 {
                     // SpanIx dst i off len: dst = off + i after (uint)i < (uint)len

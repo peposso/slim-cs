@@ -690,3 +690,15 @@ Measured on CoreCLR: `Sum(a.AsSpan(k, 16))` against `Sum(a[k..(k + 16)])`, 1M ca
 |---|---|---|
 | span | 97.7 ms | 0 MB |
 | copy | 142.9 ms | 40 MB |
+- Constructors and methods take span parameters too. `Slice`, `[a..b]` and `AsSpan(start[, length])` check their bounds
+  with `SpanChk` (ArgumentOutOfRangeException, as in C#). It is an op, not a host call: checking a slice costs one op.
+- The same 16-byte window workload on IL2CPP (VmPerfTests Span / SpanCopy, 100k calls):
+
+  | | native | span | copy |
+  |---|---|---|---|
+  | Win x64 | 0.99 ms | 11.3 ms | 15.3 ms |
+  | Android | 1.55 ms | 37.5 ms | 56.2 ms |
+
+  Copying costs +35-50% plus garbage. Both new ops (SpanIx, SpanChk) run correctly under IL2CPP.
+- Not done: dropping `SpanIx` for a constant index. The length is only known at run time, so the check stays. Fusing
+  `SpanIx` with LdElem would mean one op per element type (the op explosion we avoid); measure a real workload first.

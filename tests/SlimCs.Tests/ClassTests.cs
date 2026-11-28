@@ -253,3 +253,23 @@ public class SpanTests
         Assert.Throws<System.IndexOutOfRangeException>(() => f(-1));
     }
 }
+
+public class SpanMoreTests
+{
+    [Theory]
+    [InlineData("class B { public int T; public B(ReadOnlySpan<int> v) { for (int i = 0; i < v.Length; i++) T += v[i]; } public int Add(ReadOnlySpan<int> v) => T + v.Length; } var a = new int[] { 1, 2, 3 }; var b = new B(a.AsSpan(1)); b.T * 10 + b.Add(a)", 58)]
+    [InlineData("var a = new int[] { 1, 2, 3, 4 }; var s = a.AsSpan(1); s.Slice(1, 2).Length * 10 + s[2..][0]", 24)]
+    public void Span(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+
+    [Theory]
+    [InlineData("a.AsSpan(5)")]
+    [InlineData("a.AsSpan(1, 4)")]
+    [InlineData("a.AsSpan(1).Slice(1, 3)")]
+    [InlineData("a.AsSpan(1)[2..5]")]
+    [InlineData("a.AsSpan(-1)")]
+    public void Slice_OutOfRangeThrows(string slice)
+    {
+        var f = SlimScript.Compile<int, int>("n", "var a = new int[] { 1, 2, 3, 4 }; var s = " + slice + "; return s.Length;");
+        Assert.Throws<System.ArgumentOutOfRangeException>(() => f(0));
+    }
+}

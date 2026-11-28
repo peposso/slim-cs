@@ -38,6 +38,8 @@ namespace SlimCs
         }
     }
     /// <summary>The array index of span element Index: Off + Index after checking Index against Len (Op.SpanIx).</summary>
+    /// <summary>Start, after checking that Start (and Len, -1: the rest) lie in N elements (Op.SpanChk): ArgumentOutOfRangeException.</summary>
+    internal sealed class SpanCheckExpr : Expr { public Expr Start = null!, Len = null!, N = null!; }
     internal sealed class SpanIndexExpr : Expr { public Expr Index = null!, Off = null!, Len = null!; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
     internal sealed class IndexExpr : Expr

@@ -449,6 +449,20 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.MiniJsonBench.Native(2000), f(2000));
                 return () => _sinkL = f(2000);
             }),
+            // spans: a 16-byte window summed by a script function, 100k times (span: no copy; copy: a[x..y] allocates)
+            ["Span.Native"] = () => () => _sinkL = VmPerfTests.SpanNative(100000),
+            ["Span.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", VmPerfTests.SpanCommon + "for (int k = 0; k < n; k++) r += Sum(a.AsSpan(k & 1023, 16));\nreturn r;");
+                Assert.AreEqual(VmPerfTests.SpanNative(100000), f(100000));
+                return () => _sinkL = f(100000);
+            },
+            ["SpanCopy.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", VmPerfTests.SpanCommon + "for (int k = 0; k < n; k++) r += Sum(a[(k & 1023)..((k & 1023) + 16)]);\nreturn r;");
+                Assert.AreEqual(VmPerfTests.SpanNative(100000), f(100000));
+                return () => _sinkL = f(100000);
+            },
             // QoiBench.g.cs: QoiSharp (unmodified) encoding then decoding a 256x256 RGBA image
             ["Qoi.Native"] = () => () => _sinkL = SlimCs.Workloads.QoiBench.Native(256),
             ["Qoi.SlimCs"] = () =>
@@ -573,6 +587,16 @@ namespace SlimCs.PerfTests
     /// <summary>Unity Test Framework + Performance Testing (results in perf JSON).</summary>
     public class VmPerfTests
     {
+        internal const string SpanCommon = "int Sum(ReadOnlySpan<byte> v) { int t = 0; for (int i = 0; i < v.Length; i++) t += v[i]; return t; }\nvar a = new byte[4096]; for (int i = 0; i < a.Length; i++) a[i] = (byte)i;\nlong r = 0;\n";
+        static int SpanSum(System.ReadOnlySpan<byte> v) { int t = 0; for (int i = 0; i < v.Length; i++) t += v[i]; return t; }
+        internal static long SpanNative(int n)
+        {
+            var a = new byte[4096]; for (int i = 0; i < a.Length; i++) a[i] = (byte)i;
+            long r = 0;
+            for (int k = 0; k < n; k++) r += SpanSum(a.AsSpan(k & 1023, 16));
+            return r;
+        }
+
         static IEnumerable<object[]> Cases() { foreach (var n in Workloads.Names) yield return new object[] { n }; }
 
         [Test, Performance, TestCaseSource(nameof(Cases))]
