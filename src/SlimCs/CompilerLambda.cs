@@ -554,6 +554,7 @@ namespace SlimCs
         LambdaInfo? _curFn; int _curBaseVal, _curBaseRef; // the function whose body is being compiled, and where its region starts
 
         const int InlineTokens = 80, InlineDepth = 5, InlineNodes = 40;
+        const int InlineSites = 256; // call sites a function is inlined at, at most (each re-parses its body: compile time / code size)
         int _inlineDepth;
         (Label End, int Dst, Type Ret, int LamDepth, int Recycle)? _inlineRet; // `return` of the inlined body being compiled
 
@@ -607,6 +608,7 @@ namespace SlimCs
             var lam = info.InlineBlock!;
             if (_inlineDepth >= InlineDepth) { info.NoInline = "at a call: inlined " + InlineDepth + " deep"; return false; }
             if (call.Before != null) { info.NoInline = "at a call: out / ref arguments"; return false; }
+            if (++info.InlinedAt > InlineSites) { info.NoInline = "inlined at " + InlineSites + " call sites"; return false; }
             Stmt body;
             if (lam.Block != null) body = Parser.ReparseBlock(lam);
             else

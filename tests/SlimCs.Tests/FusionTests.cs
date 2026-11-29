@@ -34,6 +34,17 @@ public class FusionTests
     }
 
     [Fact]
+    public void InlineBudget()
+    {
+        // a small function called at 300 sites: inlined at the first 256, a plain call after that; the same result
+        var sb = new System.Text.StringBuilder("int G(int x) { int y = x * 2; return y + 1; } int s = 0; ");
+        for (int i = 0; i < 300; i++) sb.Append("s += G(").Append(i).Append("); ");
+        sb.Append("s");
+        int expect = 0; for (int i = 0; i < 300; i++) expect += i * 2 + 1;
+        Assert.Equal(expect, SlimScript.Run(sb.ToString()));
+    }
+
+    [Fact]
     public void MulAddRoundsLikeCSharp()
     {
         float a = 1.1f, b = 3.3f, c = -3.63f;

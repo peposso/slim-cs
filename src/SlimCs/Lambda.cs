@@ -42,6 +42,7 @@ namespace SlimCs
         public byte HostTier; public int HostEntry; // light path from C# (Compiler.HostCopy)
         public const int NestedMaxDepth = 64;
         public int MaxSteps; // SlimScript.MaxSteps of the script (0: no limit)
+        public int InlinedAt; // compile time: call sites this function's body was inlined at (Compiler.InlineSites)
         public int MaxDepth = 100000; // how deep the script's lambdas may recurse (SlimScript.MaxDepth)
 
         // compile time: code positions that take this lambda's entry (0), busy slot (1), parameter slot i (2) or result slot (3);
