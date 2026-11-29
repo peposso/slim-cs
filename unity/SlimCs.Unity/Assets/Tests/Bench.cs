@@ -63,6 +63,16 @@ namespace SlimCs.PerfTests
             }
 
             for (int i = 0; i < Warmup; i++) action();
+            // bytes allocated by one call after warm-up (docs/GC.md; CoreCLR: AllocTests). IL2CPP has no per-thread counter
+            // (GetAllocatedBytesForCurrentThread is 0): the heap's growth, "gc" when a collection ran in between
+            string alloc;
+            {
+                int gc0 = GC.CollectionCount(0);
+                long t0 = GC.GetTotalMemory(false), b0 = GC.GetAllocatedBytesForCurrentThread();
+                action();
+                long b = GC.GetAllocatedBytesForCurrentThread() - b0, t = GC.GetTotalMemory(false) - t0;
+                alloc = b > 0 ? b + "B" : GC.CollectionCount(0) != gc0 ? "gc" : t + "B";
+            }
             var samples = new List<double>(Measurements);
             var sw = new Stopwatch();
             for (int i = 0; i < Measurements; i++)
@@ -73,7 +83,7 @@ namespace SlimCs.PerfTests
                 samples.Add(sw.Elapsed.TotalMilliseconds);
             }
             samples.Sort();
-            UnityEngine.Debug.Log($"[PERF] {name} median={samples[samples.Count / 2]:F3}ms min={samples[0]:F3}ms max={samples[samples.Count - 1]:F3}ms");
+            UnityEngine.Debug.Log($"[PERF] {name} median={samples[samples.Count / 2]:F3}ms min={samples[0]:F3}ms max={samples[samples.Count - 1]:F3}ms alloc={alloc}");
         }
     }
 }

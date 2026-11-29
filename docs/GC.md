@@ -345,6 +345,10 @@ M("script ref x100", () => h(100));             // 2,400 B = 24 B/call
 
 ## 7. IL2CPP での測り方
 
+**実装済 (2026-11-29)**: `Bench.Run` が `[PERF] ... alloc=` を出す。IL2CPP では `GC.GetAllocatedBytesForCurrentThread` が常に 0 なので、
+`GC.GetTotalMemory` の増分（4 KB 単位の粗い値）、途中で GC が走ったら `gc`。例（Win IL2CPP）: Fib / Foreach / Lambda 0 B、Concat 20 KB、
+BinTrees / MiniJson gc。`Select-String unity/results/player-cur.log "alloc="` で見る。
+
 `unity/SlimCs.Unity` で `Unity.Profiling.ProfilerRecorder` を使う:
 
 ```csharp
