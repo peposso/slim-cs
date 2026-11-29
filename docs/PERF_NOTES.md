@@ -1303,3 +1303,13 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - The parser copied its declared-name set (and the span set) at every block / function / lambda to restore it at the end:
     ScopedSet logs the names added and takes them back (Mark / Restore) (~1.5 MB).
 - Left (Stb): int[] 3.8 MB (hash buckets, lists), Token[] 2.9 MB (the lexer's list and the two parses' copies), AST nodes.
+- `bench cstacks [top] [frames]`: the same samples with the SlimCs frames that allocate (an EventPipe session on the process
+  itself through Microsoft.Diagnostics.NETCore.Client, the stacks resolved with TraceEvent's TraceLog). Fixed with it,
+  Stb compile 28.9 -> 25.4 MB:
+  - `MethodBase.GetParameters()` copies the array on every call: Compiler.Params caches it (with PickExact's Zip iterator gone).
+  - The code / position lists grew by doubling: pass 1 sizes them from the token count (Stb: 2.0 code ints and 0.46
+    position ints a token), pass 2 from what pass 1 reached.
+  - The parser made a TupleNamesStmt (a Dictionary) for every re-parse: made on the first tuple type.
+- Left (Stb, 25 MB): mostly the AST, built twice (NameExpr 1.8 MB, Token[] copies 1.6 MB, BinaryExpr, Member, ...).
+  Only one parse would need the binder to keep its results out of the AST (it writes Type / Local / Method into the nodes
+  and rewrites some: c.Args.Insert, c.Callee = ...).

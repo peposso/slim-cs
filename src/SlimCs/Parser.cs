@@ -64,7 +64,7 @@ namespace SlimCs
                 p.AddTop(list, s);
             }
             FoldUsings(list);
-            if (p._tupleNames.Names.Count > 0) list.Insert(0, p._tupleNames);
+            if (p._tupleNames is { Names: { Count: > 0 } } tn) list.Insert(0, tn);
             return list;
         }
 
@@ -1274,7 +1274,8 @@ namespace SlimCs
 
         /// <summary>Index after a type name (Ident(.Ident)*&lt;args&gt;?([])*) starting at Peek(k), or -1.</summary>
         /// <summary>Tuple element names seen in tuple types (shared with the parsers of interpolation holes).</summary>
-        TupleNamesStmt _tupleNames = new TupleNamesStmt();
+        TupleNamesStmt? _tupleNames; // made on the first tuple type (a parser is made for every re-parse)
+        TupleNamesStmt TupleNames => _tupleNames ??= new TupleNamesStmt();
 
         /// <summary>`(T a, U b)` at Peek(k): the index after it, or -1.</summary>
         int SkipTupleType(int k)
@@ -1302,7 +1303,7 @@ namespace SlimCs
                 if (Cur.Kind == Tk.Ident)
                 {
                     var n = Next().Text;
-                    var names = _tupleNames.Names;
+                    var names = TupleNames.Names;
                     names[n] = names.TryGetValue(n, out int was) && was != parts.Count ? -1 : parts.Count;
                 }
             } while (Accept(","));
@@ -1866,7 +1867,7 @@ namespace SlimCs
                 {
                     var h = (InterpHole)part;
                     var toks = new List<Token>(h.Tokens); // lexed with the string (positions in the source); a copy: the parser splits `>>` in its list
-                    var sub = new Parser(toks) { _tupleNames = _tupleNames, _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
+                    var sub = new Parser(toks) { _tupleNames = TupleNames, _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
                     pe = sub.Expression();
                     if (sub.Cur.Kind != Tk.Eof) throw new SlimCsException($"補間文字列の中に '{sub.Cur.Text}' は書けません", sub.Cur.Pos);
                     if (h.Format != null) pe = Call(pe, "ToString", h.Format, h.Pos);

@@ -129,7 +129,7 @@ namespace SlimCs
                 var om = m.IsGenericMethod ? m.GetGenericMethodDefinition() : m;
                 if (om.DeclaringType is { IsConstructedGenericType: true } dt && !m.IsGenericMethod)
                     om = (MethodInfo)MethodBase.GetMethodFromHandle(m.MethodHandle, dt.GetGenericTypeDefinition().TypeHandle)!;
-                open = param < 0 ? om.ReturnType : om.GetParameters()[param].ParameterType;
+                open = param < 0 ? om.ReturnType : Params(om)[param].ParameterType;
                 if (open.IsByRef) open = open.GetElementType()!; // (out TValue: the parameter's element type)
             }
             catch (Exception) { return actual; }
@@ -380,6 +380,18 @@ namespace SlimCs
             return null;
         }
 
+        static readonly Dictionary<MethodBase, ParameterInfo[]> ParamCache = new Dictionary<MethodBase, ParameterInfo[]>();
+
+        /// <summary>m.GetParameters(), cached (it copies the array on every call). Shared: do not change it.</summary>
+        internal static ParameterInfo[] Params(MethodBase m)
+        {
+            lock (ParamCache)
+            {
+                if (!ParamCache.TryGetValue(m, out var ps)) ParamCache[m] = ps = m.GetParameters();
+                return ps;
+            }
+        }
+
         static readonly Dictionary<(Type, BindingFlags, string), MethodInfo[]> MethodsByName = new Dictionary<(Type, BindingFlags, string), MethodInfo[]>();
 
         /// <summary>AllMethods named name, cached (Type.GetMethods makes a new array of all of them on every call).</summary>
@@ -514,7 +526,7 @@ namespace SlimCs
             foreach (var c in candidates)
             {
                 if (c.IsGenericMethodDefinition) continue;
-                var ps = c.GetParameters();
+                var ps = Params(c);
                 int fixedCount;
                 Type? elem = null;
                 if (paramsForm)
@@ -548,7 +560,7 @@ namespace SlimCs
                 if (score > bestScore) { best = c; bestScore = score; }
             }
             if (best == null) return null;
-            var bps = best.GetParameters();
+            var bps = Params(best);
             if (paramsForm)
             {
                 int n = bps.Length - 1;
@@ -595,7 +607,7 @@ namespace SlimCs
         /// </summary>
         static bool Better(MethodBase a, MethodBase b)
         {
-            var pa = a.GetParameters(); var pb = b.GetParameters();
+            var pa = Params(a); var pb = Params(b);
             bool better = false;
             for (int i = 0; i < pa.Length; i++)
             {
@@ -616,11 +628,12 @@ namespace SlimCs
             foreach (var c in candidates)
             {
                 if (c.IsGenericMethodDefinition) continue;
-                var ps = c.GetParameters();
+                var ps = Params(c);
                 if (ps.Length != args.Count) continue;
                 int score = 0;
-                foreach (var (p, a) in ps.Zip(args, (p, a) => (p, a)))
+                for (int i = 0; i < ps.Length; i++)
                 {
+                    var p = ps[i]; var a = args[i];
                     if (p.ParameterType.IsPointer || (!p.ParameterType.IsByRef && !IsSupported(p.ParameterType))) { score = -1; break; }
                     int s = ArgScore(a, p);
                     if (s < 0) { score = -1; break; }
@@ -696,7 +709,7 @@ namespace SlimCs
                     throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
                 var inv = dt.GetMethod("Invoke")!;
                 if (PickOverload(new[] { inv }, c.Args) == null)
-                    throw new SlimCsException(inv.GetParameters().Length != c.Args.Count ? $"ラムダの引数は {inv.GetParameters().Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
+                    throw new SlimCsException(Params(inv).Length != c.Args.Count ? $"ラムダの引数は {Params(inv).Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
                 if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"戻り値の型 '{inv.ReturnType}' は使えません", c.Pos);
                 FinalizeRefArgs(inv, c.Args);
                 c.Method = inv;
@@ -760,7 +773,7 @@ namespace SlimCs
 
         Type[]? InferTypeArgs(MethodInfo m, List<Expr> args)
         {
-            var ps = m.GetParameters();
+            var ps = Params(m);
             if (ps.Length != args.Count) return null;
             var map = new Dictionary<Type, Type>();
             for (int i = 0; i < ps.Length; i++)
@@ -793,7 +806,7 @@ namespace SlimCs
                     var useArgs = pt.GetGenericArguments();
                     var dmap = new Dictionary<Type, Type>();
                     for (int k = 0; k < defArgs.Length; k++) dmap[defArgs[k]] = useArgs[k]; // Func<T, TResult> -> Func<TSource, TResult'>
-                    var ips = inv.GetParameters();
+                    var ips = Params(inv);
                     if (ips.Length != lam.Params.Count) return null;
                     var known = new Type[ips.Length];
                     bool ok = true;
@@ -904,7 +917,7 @@ namespace SlimCs
                         last = k; used[k] = true;
                         // typed as the parameter it fills (new C(null): T[] d picks this(d, 0) as C# does, not this(C other, int))
                         var cf = call.Func!;
-                        var cpt = cf.SigParams?[k] ?? cf.DelegateType.GetMethod("Invoke")!.GetParameters()[k].ParameterType;
+                        var cpt = cf.SigParams?[k] ?? Params(cf.DelegateType.GetMethod("Invoke")!)[k].ParameterType;
                         var av = call.Args[k];
                         next.Args.Add(av.Type == cpt ? av : new CastExpr { Pos = av.Pos, To = cpt, Operand = av });
                     }
@@ -945,7 +958,7 @@ namespace SlimCs
         /// <summary>Declares `out var` locals and checks that ref/out/in operands are variables.</summary>
         void FinalizeRefArgs(MethodBase m, List<Expr> args, Type? owner = null)
         {
-            var ps = m.GetParameters();
+            var ps = Params(m);
             for (int i = 0; i < args.Count; i++)
             {
                 if (args[i] is LambdaExpr lam) { lam.DelegateType = m is MethodInfo lmi ? Unerase(ps[i].ParameterType, owner, lmi, i) : ps[i].ParameterType; continue; }
@@ -1219,7 +1232,7 @@ namespace SlimCs
 
         void EmitCall(MethodBase method, Expr? receiver, IList<Expr> args, int dst)
         {
-            var ps = method.GetParameters();
+            var ps = Params(method);
             var argOps = new int[args.Count];
             List<(IndexExpr Ix, int Arr, int Idx, int Tmp)>? writeBack = null;
             List<(MemberExpr M, int Tmp)>? fieldBack = null;
@@ -1299,7 +1312,7 @@ namespace SlimCs
             if (receiver != null && method.Name == "Invoke" && typeof(Delegate).IsAssignableFrom(method.DeclaringType) && SlimBindings.UseDirectLambdaCalls)
             {
                 // a delegate value: CallL runs it in place when it turns out to be a lambda of this frame, and skips the regular call below
-                var lps = method.GetParameters();
+                var lps = Params(method);
                 bool direct = true;
                 foreach (var lp in lps) if (lp.ParameterType.IsByRef) direct = false;
                 if (direct)
@@ -1315,7 +1328,7 @@ namespace SlimCs
                 }
             }
             bool boxedTypes = (hasRet && IsBoxed(ret)) || (recvType != null && IsBoxed(recvType));
-            foreach (var bp in method.GetParameters()) boxedTypes |= IsBoxed(bp.ParameterType.IsByRef ? bp.ParameterType.GetElementType()! : bp.ParameterType);
+            foreach (var bp in Params(method)) boxedTypes |= IsBoxed(bp.ParameterType.IsByRef ? bp.ParameterType.GetElementType()! : bp.ParameterType);
             if (boxedTypes)
             {
                 // boxes travel as objects: only reflection takes them as they are
@@ -1325,7 +1338,7 @@ namespace SlimCs
                     Method = method,
                     ResultType = hasRet ? ret : null,
                     ReceiverType = recvType,
-                    ArgTypes = method.GetParameters().Select(x => x.ParameterType).ToArray(),
+                    ArgTypes = Params(method).Select(x => x.ParameterType).ToArray(),
                 };
                 _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
             }
@@ -1348,7 +1361,7 @@ namespace SlimCs
                     }
                     k++;
                 }
-                var ps = method.GetParameters();
+                var ps = Params(method);
                 for (int i = 0; i < ps.Length; i++, k++)
                     if (ps[i].ParameterType.IsByRef)
                     {
@@ -1388,7 +1401,7 @@ namespace SlimCs
                     Method = method,
                     ResultType = hasRet ? ret : null,
                     ReceiverType = recvType,
-                    ArgTypes = method.GetParameters().Select(x => x.ParameterType).ToArray(),
+                    ArgTypes = Params(method).Select(x => x.ParameterType).ToArray(),
                 };
                 _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
             }
@@ -1493,7 +1506,7 @@ namespace SlimCs
             {
                 // the constructor expanded: arguments (in order), NewObj, the field stores
                 var info = sc.Func!;
-                var ps = ((System.Reflection.MethodInfo)sc.Method!).GetParameters();
+                var ps = Params(sc.Method!);
                 var srcs = new int[sc.Args.Count - 1];
                 var pts = new Type[srcs.Length];
                 for (int i = 0; i < srcs.Length; i++)

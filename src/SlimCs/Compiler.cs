@@ -130,12 +130,12 @@ namespace SlimCs
             int nesting = engine?.MaxNesting ?? 64;
             var stmts = Parser.Parse(pre, nesting);
             // pass 1 discovers the constants, pass 2 emits with the constant slots reserved
-            var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, null, -1, -1, hints);
+            var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, null, -1, -1, hints, null, null, pre.Tokens.Count * 2, pre.Tokens.Count / 2); // Stb: 2.0 code ints, 0.46 position ints a token
             var decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
             var consts = c1._consts;
             stmts = Parser.Parse(pre, nesting); // the binder annotates the AST, so start fresh
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
-            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided);
+            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided, c1._code.Count + 64, c1._posMap.Count + 64);
             var constInit = new long[c._resBytes / 8 + consts.Count];
             foreach (var kv in consts) constInit[kv.Value / 8] = kv.Key;
             var resType = isVoid ? typeof(void) : c._result ?? typeof(void);
@@ -173,9 +173,12 @@ namespace SlimCs
 
         int[] _paramSlots = Array.Empty<int>();
 
-        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, Dictionary<int, Type[]> hints, List<(int Val, int Ref)>? lamSizes = null, Type? decided = null)
+        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, Dictionary<int, Type[]> hints, List<(int Val, int Ref)>? lamSizes = null, Type? decided = null, int codeSize = 0, int posSize = 0)
         {
             var c = new Compiler(result, isVoid, consts);
+            // pass 1: estimated from the token count; pass 2: the sizes pass 1 reached (the lists would grow by doubling)
+            if (codeSize > c._code.Capacity) c._code.Capacity = codeSize;
+            if (posSize > c._posMap.Capacity) c._posMap.Capacity = posSize;
             c._engine = engine;
             c._hints = hints;
             c._inferTop = result == null && !isVoid;
@@ -408,7 +411,7 @@ namespace SlimCs
             }
             var m = UserConversion(from, to, false);
             if (m == null) return false;
-            var pt = m.GetParameters()[0].ParameterType;
+            var pt = Params(m)[0].ParameterType;
             if (pt != from && !ConvertResult(o, pt, out o!)) return false;
             r = m.Invoke(null, new[] { o });
             return true;
@@ -436,7 +439,7 @@ namespace SlimCs
                     {
                         if (m.Name != "op_Implicit" && !(explicitToo && m.Name == "op_Explicit")) continue;
                         if (m.ReturnType != to) continue;
-                        var p = m.GetParameters()[0].ParameterType;
+                        var p = Params(m)[0].ParameterType;
                         int score = p == from ? 4 : StdImplicit(from, p) ? 2 : 0;
                         if (score == 0) continue;
                         if (m.Name == "op_Implicit") score++;
@@ -773,7 +776,7 @@ namespace SlimCs
             int nf = Num(Under(from)), nt = Num(Under(to));
             if (!(nf > 0 && nt > 0) && !StdImplicit(from, to) && UserConversion(from, to, true) is System.Reflection.MethodInfo conv)
             {
-                var pt = conv.GetParameters()[0].ParameterType;
+                var pt = Params(conv)[0].ParameterType;
                 if (pt != from)
                 {
                     int arg = Temp(pt);

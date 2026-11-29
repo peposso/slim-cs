@@ -24,7 +24,7 @@ namespace SlimCs
             if (!typeof(Delegate).IsAssignableFrom(param) || param == typeof(Delegate) || param == typeof(MulticastDelegate) || param.ContainsGenericParameters) return false;
             var inv = param.GetMethod("Invoke");
             if (inv == null) return false;
-            var ps = inv.GetParameters();
+            var ps = Params(inv);
             if (ps.Length != lam.Params.Count || ps.Length > 4) return false;
             if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) return false;
             for (int i = 0; i < ps.Length; i++)
@@ -102,7 +102,7 @@ namespace SlimCs
         {
             var dt = lam.DelegateType!;
             var inv = dt.GetMethod("Invoke")!;
-            var ps = inv.GetParameters();
+            var ps = Params(inv);
             var ret = inv.ReturnType;
             // Func<ScriptObject, bool> standing for Func<Enemy, bool>: the parameters / result as the script's types
             Type[]? sig = null; Type? sigRet = null;
@@ -133,7 +133,7 @@ namespace SlimCs
             var dt = info.DelegateType;
             var inv = dt.GetMethod("Invoke")!;
             bool infer = inferFor != null; // the return type is not known: find it (the code is thrown away)
-            var pts = inferFor ?? info.SigParams ?? Array.ConvertAll(inv.GetParameters(), p => p.ParameterType);
+            var pts = inferFor ?? info.SigParams ?? Array.ConvertAll(Params(inv), p => p.ParameterType);
             var ret = info.SigRet ?? inv.ReturnType;
 
             var over = new Label();
@@ -417,7 +417,7 @@ namespace SlimCs
             foreach (var n in names)
             {
                 var f = _locals[n].Func!;
-                var ps = f.SigParams ?? (f.DelegateType.GetMethod("Invoke")!.GetParameters() is var pi ? Array.ConvertAll(pi, p => p.ParameterType) : null)!;
+                var ps = f.SigParams ?? (Params(f.DelegateType.GetMethod("Invoke")!) is var pi ? Array.ConvertAll(pi, p => p.ParameterType) : null)!;
                 if (f.SpanAt != null)
                 {
                     // a span parameter takes one argument: compare with its array type
@@ -459,7 +459,7 @@ namespace SlimCs
                 // an overload: declared as Name`k, calls pick one by their argument types (Compiler.PickScriptOverload)
                 if (!_overloads.TryGetValue(fd.Name, out var ovs)) _overloads[fd.Name] = ovs = new List<string> { fd.Name };
                 foreach (var o in ovs)
-                    if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(_locals[o].Func!.DelegateType.GetMethod("Invoke")!.GetParameters(), q => q.ParameterType), args.GetRange(0, n)))
+                    if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(Params(_locals[o].Func!.DelegateType.GetMethod("Invoke")!), q => q.ParameterType), args.GetRange(0, n)))
                         throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
@@ -710,7 +710,7 @@ namespace SlimCs
         {
             var info = call.Func!;
             var inv = (System.Reflection.MethodInfo)call.Method!;
-            var ps = inv.GetParameters();
+            var ps = Params(inv);
             var ret = info.SigRet ?? inv.ReturnType;
             var srcs = new int[ps.Length];
             int recycle = _recycle; _recycle = -1; // for the result (an inlined body's), not the arguments

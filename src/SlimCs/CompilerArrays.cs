@@ -194,7 +194,7 @@ namespace SlimCs
         {
             if (ix.Elem != null) { EmitElem(ElemOps(ix.Type!).St, arr, idx, src, ix.Type!, ix.Off); return; }
             var setter = ix.Indexer!.GetSetMethod(true) ?? throw new SlimCsException("この添字には代入できません (set がありません)", ix.Pos);
-            var ps = setter.GetParameters();
+            var ps = Params(setter);
             var ops = new int[ps.Length];
             for (int i = 0; i < ix.Args.Count; i++) ops[i] = AnyAs(ix.Args[i], ps[i].ParameterType);
             ops[ps.Length - 1] = src;
