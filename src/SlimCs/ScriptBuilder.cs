@@ -49,6 +49,60 @@ namespace SlimCs
             finally { pool.Return(buf); }
         }
 
+        /// <summary>
+        /// Adds the file at path (named by name, or by the path). UTF-8 unless a byte order mark says UTF-16 / UTF-32;
+        /// the bytes and the characters go through pooled buffers.
+        /// </summary>
+        public ScriptBuilder AddFile(string path, string? name = null)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            var bytes = System.Buffers.ArrayPool<byte>.Shared;
+            var chars = System.Buffers.ArrayPool<char>.Shared;
+            byte[] b;
+            int n = 0;
+            using (var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read, 1)) // bufferSize 1: no buffer of its own
+            {
+                long len = fs.Length;
+                if (len > int.MaxValue / 2) throw new System.IO.IOException($"{path}: too large");
+                b = bytes.Rent((int)Math.Max(1, len));
+                int r;
+                while (n < b.Length && (r = fs.Read(b, n, b.Length - n)) > 0) n += r;
+            }
+            try
+            {
+                var enc = System.Text.Encoding.UTF8;
+                int skip = 0;
+                if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) skip = 3;
+                else if (n >= 4 && b[0] == 0xFF && b[1] == 0xFE && b[2] == 0 && b[3] == 0) { enc = System.Text.Encoding.UTF32; skip = 4; }
+                else if (n >= 2 && b[0] == 0xFF && b[1] == 0xFE) { enc = System.Text.Encoding.Unicode; skip = 2; }
+                else if (n >= 2 && b[0] == 0xFE && b[1] == 0xFF) { enc = System.Text.Encoding.BigEndianUnicode; skip = 2; }
+                var src = new ReadOnlySpan<byte>(b, skip, n - skip);
+                var c = chars.Rent(Math.Max(1, enc.GetMaxCharCount(src.Length)));
+                try
+                {
+                    int cn = enc.GetChars(src, c);
+                    return Add(name ?? path, c.AsSpan(0, cn));
+                }
+                finally { chars.Return(c); }
+            }
+            finally { bytes.Return(b); }
+        }
+
+        /// <summary>
+        /// Adds every file under dir that matches pattern (subdirectories too unless recursive is false), in ordinal order of
+        /// their paths relative to dir (the names the errors give).
+        /// </summary>
+        public ScriptBuilder AddDirectory(string dir, string pattern = "*.cs", bool recursive = true)
+        {
+            if (dir == null) throw new ArgumentNullException(nameof(dir));
+            var files = System.IO.Directory.GetFiles(dir, pattern, recursive ? System.IO.SearchOption.AllDirectories : System.IO.SearchOption.TopDirectoryOnly);
+            var names = new string[files.Length];
+            for (int i = 0; i < files.Length; i++) names[i] = System.IO.Path.GetRelativePath(dir, files[i]).Replace('\\', '/');
+            Array.Sort(names, files, StringComparer.Ordinal);
+            for (int i = 0; i < files.Length; i++) AddFile(files[i], names[i]);
+            return this;
+        }
+
         internal void AddCore(string? name, ReadOnlySpan<char> code)
         {
             if (_built) throw new InvalidOperationException("Build の後には追加できません");

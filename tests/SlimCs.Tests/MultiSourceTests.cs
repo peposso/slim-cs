@@ -99,4 +99,55 @@ public class MultiSourceTests
             .Add("main.cs", new System.IO.StringReader("s"));
         Assert.Equal(2000, b.Build().Evaluate<int>());
     }
+
+    static string TempDir()
+    {
+        var d = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "slimcs-multisource-" + System.Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(d);
+        return d;
+    }
+
+    [Fact]
+    public void AddFileReadsUtf8AndUtf16()
+    {
+        var d = TempDir();
+        try
+        {
+            var a = System.IO.Path.Combine(d, "a.cs"); var b = System.IO.Path.Combine(d, "b.cs");
+            System.IO.File.WriteAllText(a, "static string Hi() => \"héllo\";", new System.Text.UTF8Encoding(true)); // with a BOM
+            System.IO.File.WriteAllText(b, "Hi() + \"ー\"", System.Text.Encoding.Unicode);                      // UTF-16 LE, BOM
+            Assert.Equal("héllo" + "ー", new SlimScript().Begin().AddFile(a).AddFile(b).Build().Evaluate<string>());
+        }
+        finally { System.IO.Directory.Delete(d, true); }
+    }
+
+    [Fact]
+    public void AddDirectoryInPathOrderWithRelativeNames()
+    {
+        var d = TempDir();
+        try
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(d, "sub"));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(d, "b.cs"), "s = s * 10 + 2;");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(d, "a.cs"), "int s = 1;");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(d, "sub", "c.cs"), "s = s * 10 + 3; s");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(d, "notes.txt"), "not code");
+            Assert.Equal(123, new SlimScript().Begin().AddDirectory(d).Build().Evaluate<int>());
+            Assert.Equal(12, new SlimScript().Begin().AddDirectory(d, recursive: false).Add("end.cs", "s".AsSpan()).Build().Evaluate<int>());
+            System.IO.File.WriteAllText(System.IO.Path.Combine(d, "sub", "c.cs"), "s = nope;");
+            var e = Assert.Throws<SlimCsException>(() => new SlimScript().Begin().AddDirectory(d).Build());
+            Assert.Equal("sub/c.cs", e.File);
+        }
+        finally { System.IO.Directory.Delete(d, true); }
+    }
+
+    [Fact]
+    public void AddDirectoryOfAProject()
+    {
+        var dir = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Projects", "SafeStbImageSharp");
+        var engine = new SlimScript();
+        engine.SetGlobal("n", 1); // the driver's parameter
+        var p = engine.Begin().AddDirectory(dir).AddFile(System.IO.Path.Combine(dir, "driver.txt")).Build();
+        Assert.Equal(3078749L, p.Evaluate<long>()); // the native result (bench Stb), as ProjectTests
+    }
 }

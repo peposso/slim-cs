@@ -25,6 +25,8 @@ var engine = new SlimScript();
 ScriptProgram q = engine.Begin()
     .Add("Enemy.cs", buf.AsSpan(0, n))                              // ReadOnlySpan<char>
     .Add("Main.cs", new StreamReader(path))                         // TextReader
+    .AddFile("Scripts/Util.cs")                                     // ファイル（UTF-8 / BOM で UTF-16・32。ArrayPool 経由で読む）
+    .AddDirectory("Scripts/Game", "*.cs")                           // 下の *.cs を相対パスの順に（エラーの名前も相対パス）
     .Build();                                                       // エラーは SlimCsException.File / Line / Column
 
 // C# 相互運用の登録（起動時に 1 回、コンパイルより前。スレッドセーフではない）
