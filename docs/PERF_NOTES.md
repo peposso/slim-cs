@@ -1,5 +1,7 @@
 # Performance notes
 
+IL2CPP の高速化の知見をテーマ別にまとめたものは [IL2CPP_PERF.md](IL2CPP_PERF.md)。ここは時系列の記録。
+
 ベンチ・生成 C++ の調査で判明したことを随時追記する。数値は Windows x64 / Unity 6000.3 IL2CPP（Release, OptimizeSpeed）または .NET 10。
 
 ## 計測の運用
