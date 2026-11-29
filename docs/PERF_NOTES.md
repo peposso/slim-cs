@@ -1242,3 +1242,18 @@ python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その
   基準（2 回とも同じ向きに 10% 以上）に届かず、プールが古い参照を持ち続ける副作用もあるので不採用。
 - Virtual の +10% は揺れだった: 同じ組み合わせの次の計測では -8% / -27%（符号が入れ替わる）。
 
+## 呼び出しの経路の C++ の掃除（il2cpp-performance.md の手筋, 2026-11-29）
+
+call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のような表示は近くの公開シンボル。名前引きの方法は下の変更の調査で使ったもの）。
+- **VmHelpers に静的フィールドを置かない**: P2-3 の文字列キャッシュ（`SmallInts` / `SmallChars`）を VmHelpers に置いたら、
+  CallFunction / ReturnSlow などに `il2cpp_runtime_class_init`（クラスの初期化の判定）が入っていた。別クラス `SmallStrings` に移し、
+  `[Il2CppEagerStaticClassConstruction]`（自前の同名属性、IL2CPP は名前で拾う）を付けた。
+- **`object[]` への代入は `RefSlot` 経由**: CopyArgsSaved の `refs[p[i]] = …` に配列の共変チェック（`IsInst` の呼び出し）が付いていた。
+- **短い領域コピーは 8 バイトずつ**: 長さが変数の `CopyBlockUnaligned` は `memmove` の呼び出しになる（Save / Restore の 64 B 以下）。
+- **PushRaw をインライン化し `Top` をその場で読み書き**: プロパティが別関数の呼び出しのまま残っていた。伸長だけ NoInlining（GrowStack）。
+- 機械語: CallFunction 68 → 47 命令（初期化の判定と metadata の呼び出しが消えた）、ReturnSlow 153 → 128、CopyArgsSaved の IsInst が消えた、PushSlow に PushRaw が入った。
+- 時間は揺れの中（IL2CPP ABBA 7 回 ×2）: BinTrees -3.6% / -1.9%、BinTreesHost -4.1% / -3.4%、Fib +8.8% / +6.4%、MiniRay +4.7% / +2.6%、他は ±数 %。
+  仕事は確実に減っているので入れたが、速くなったとは言えない。Fib の +7% は配置の可能性（未確認）。
+- まだ残るもの: `Enter_inline` / `Save_inline` / `Restore_inline` は AggressiveInlining でも MSVC が展開せず関数呼び出しのまま（大きすぎる）。
+  ReturnSlow から Restore が 3 回、Save / Restore の参照の写しに書き込みバリア。
+

@@ -3,6 +3,11 @@ namespace Unity.IL2CPP.CompilerServices
 {
     internal enum Option { NullChecks = 1, ArrayBoundsChecks = 2, DivideByZeroChecks = 3 }
 
+    /// <summary>IL2CPP runs the type's static constructor when the module loads: no class-initialization check in the functions
+    /// that use it (the same name as Unity's Il2CppEagerStaticClassConstructionAttribute; IL2CPP finds it by name).</summary>
+    [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct)]
+    internal sealed class Il2CppEagerStaticClassConstructionAttribute : System.Attribute { }
+
     [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct | System.AttributeTargets.Method | System.AttributeTargets.Property, Inherited = false, AllowMultiple = true)]
     internal sealed class Il2CppSetOptionAttribute : System.Attribute
     {
@@ -15,10 +20,11 @@ namespace Unity.IL2CPP.CompilerServices
 namespace SlimCs
 {
     // Kept out of Vm.Exec so it has no string literals (avoids IL2CPP's per-call metadata init check).
-    internal static class VmHelpers
+    // Not in VmHelpers: a static field there puts a class-initialization check into every VmHelpers method on IL2CPP
+    // (CallFunction / ReturnSlow, docs/PERF_NOTES.md). Eager: the cache's own methods have none either.
+    [Unity.IL2CPP.CompilerServices.Il2CppEagerStaticClassConstruction]
+    internal static class SmallStrings
     {
-        public static string BoolToString(int v) => v != 0 ? "True" : "False";
-
         // strings of -128..255 and of chars 0..255, made once (a string is only told apart from an equal one by ReferenceEquals)
         static readonly string?[] SmallInts = new string?[384];
         static readonly string?[] SmallChars = new string?[256];
@@ -35,6 +41,12 @@ namespace SlimCs
             if ((uint)c < 256u) return SmallChars[c] ??= ((char)c).ToString();
             return ((char)c).ToString();
         }
+    }
+
+    internal static class VmHelpers
+    {
+        public static string BoolToString(int v) => v != 0 ? "True" : "False";
+
         // the VM runs without IL2CPP null/bounds checks: arrays are checked explicitly
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public static byte[] Arr(object? o) => o != null ? System.Runtime.CompilerServices.Unsafe.As<byte[]>(o) : throw new System.NullReferenceException();
@@ -261,7 +273,7 @@ namespace SlimCs
                 for (int i = 0; i < n; i++)
                 {
                     int kind = a[2 * i], src = a[2 * i + 1];
-                    if (kind == 3) refs[p[i]] = src >= info.RefBase && src < info.RefBase + info.RefSize ? sv.R[src - info.RefBase] : refs[src];
+                    if (kind == 3) System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[p[i]].V = src >= info.RefBase && src < info.RefBase + info.RefSize ? sv.R[src - info.RefBase] : refs[src];
                     else
                     {
                         byte* from = src >= info.ValBase && src < info.ValBase + info.ValSize ? saved + (src - info.ValBase) : s + src;

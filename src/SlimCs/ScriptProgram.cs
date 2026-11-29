@@ -50,18 +50,23 @@ namespace SlimCs
         /// <summary>Height of the call stack (for <see cref="Unwind"/>).</summary>
         public int StackOffset => (int)(Top - _stack);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void PushRaw(int ret, int tag)
         {
-            int* t = Top;
-            if (t + 2 + _headroom > _stack + _stackInts)
-            {
-                int used = (int)(t - _stack);
-                _stackInts = _stackInts * 2 + _headroom;
-                _stack = (int*)Marshal.ReAllocHGlobal((IntPtr)_stack, (IntPtr)(_stackInts * sizeof(int)));
-                t = _stack + used;
-            }
+            int** top = (int**)(S - 8); // Top, read in place (the property stayed a call on IL2CPP)
+            int* t = *top;
+            if (t + 2 + _headroom > _stack + _stackInts) t = GrowStack(t);
             t[0] = ret; t[1] = tag;
-            Top = t + 2;
+            *top = t + 2;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        int* GrowStack(int* t)
+        {
+            int used = (int)(t - _stack);
+            _stackInts = _stackInts * 2 + _headroom;
+            _stack = (int*)Marshal.ReAllocHGlobal((IntPtr)_stack, (IntPtr)(_stackInts * sizeof(int)));
+            return _stack + used;
         }
 
         // calls that have more to do on return than a fast call: recursive ones, and calls made by CallL / CallF

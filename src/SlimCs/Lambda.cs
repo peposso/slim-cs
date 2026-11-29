@@ -64,7 +64,7 @@ namespace SlimCs
             // otherwise allocate two arrays per call)
             var sv = _nFree > 0 ? _free[--_nFree]! : new LamSaved { V = new byte[ValSize], R = new object?[RefSize] };
             sv.VLen = vlen; sv.RLen = rlen;
-            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(v, s + ValBase, (uint)vlen);
+            fixed (byte* v = sv.V) CopyBytes(v, s + ValBase, vlen);
             // a few references: a plain loop (Array.Copy has a fixed cost of type checks on IL2CPP); many: Array.Copy (bulk)
             if (rlen > SmallRefs) Array.Copy(refs, RefBase, sv.R, 0, rlen);
             else { var to = sv.R; for (int i = 0; i < rlen; i++) Unsafe.As<RefSlot[]>(to)[i].V = refs[RefBase + i]; }
@@ -76,7 +76,7 @@ namespace SlimCs
         {
             if (*(int*)(s - 12) > 0) --*(int*)(s - 12);
             int vlen = sv.VLen, rlen = sv.RLen;
-            fixed (byte* v = sv.V) Unsafe.CopyBlockUnaligned(s + ValBase, v, (uint)vlen);
+            fixed (byte* v = sv.V) CopyBytes(s + ValBase, v, vlen);
             if (rlen <= SmallRefs)
             {
                 var from = sv.R;
@@ -89,6 +89,14 @@ namespace SlimCs
             }
             if (_nFree == _free.Length) Array.Resize(ref _free, _free.Length * 2);
             _free[_nFree++] = sv;
+        }
+
+        /// <summary>A region copy: 8 bytes at a time when short (a variable-length CopyBlock is a memmove call on IL2CPP).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static unsafe void CopyBytes(byte* to, byte* from, int n)
+        {
+            if (n <= 64 && (n & 7) == 0) { for (int i = 0; i < n; i += 8) *(long*)(to + i) = *(long*)(from + i); }
+            else Unsafe.CopyBlockUnaligned(to, from, (uint)n);
         }
 
         const int SmallRefs = 4;

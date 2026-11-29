@@ -89,10 +89,10 @@ add('StrEq', 3, f'{r("int",1)} = (string?)refs[ip[2]] == (string?)refs[ip[3]] ? 
 add('StrNe', 3, f'{r("int",1)} = (string?)refs[ip[2]] != (string?)refs[ip[3]] ? 1 : 0;')
 # int / char: small values from a cache (HUD / log numbers do not allocate; docs/PERF_NOTES.md (GC P2-3))
 for k, t in K.items():
-    if k == 'I32': add('ToStrI32', 2, f'refs[ip[1]] = VmHelpers.IntToString({r("int",2)});')
+    if k == 'I32': add('ToStrI32', 2, f'refs[ip[1]] = SmallStrings.IntToString({r("int",2)});')
     else: add('ToStr' + k, 2, f'refs[ip[1]] = ({r(t,2)}).ToString(System.Globalization.CultureInfo.InvariantCulture);')
 add('ToStrBool', 2, f'refs[ip[1]] = VmHelpers.BoolToString({r("int",2)});')
-add('ToStrChar', 2, f'refs[ip[1]] = VmHelpers.CharToString({r("int",2)});')
+add('ToStrChar', 2, f'refs[ip[1]] = SmallStrings.CharToString({r("int",2)});')
 # arrays (appended last: the arithmetic blocks above rely on fixed strides)
 # element access by storage width; the array is reinterpreted (Unsafe.As) so one op serves int[]/float[]/enum[]...
 U = 'System.Runtime.CompilerServices.Unsafe'
