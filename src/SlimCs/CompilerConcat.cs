@@ -11,7 +11,7 @@ namespace SlimCs
         Stmt? _sbLoop; // the loop StringBuilderLoop is compiling (Statement compiles it as usual)
 
         /// <summary>
-        /// `s += e` in a loop (docs/GC.md P1-4): the loop appends to a StringBuilder made from s and s gets its string after
+        /// `s += e` in a loop (docs/PERF_NOTES.md (GC P1-4)): the loop appends to a StringBuilder made from s and s gets its string after
         /// the loop (O(n) instead of O(n^2)). Only where nothing can see s in between: s is a string variable of this function
         /// declared before the loop, the loop has no other use of s (condition and step included), no return / try / lambda,
         /// the loop is not inside a try, and no lambda or local function uses s. Returns false (nothing emitted) otherwise.

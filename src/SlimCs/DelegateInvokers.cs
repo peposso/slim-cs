@@ -83,7 +83,7 @@ namespace SlimCs
     internal sealed unsafe class StructEnum<TEnum, T> : EnumAdapter where TEnum : struct, System.Collections.Generic.IEnumerator<T>
     {
         readonly Func<object, TEnum> _begin;
-        object? _free; // the box of the last loop that ended: the next Begin writes its enumerator into it (docs/GC.md P0-2)
+        object? _free; // the box of the last loop that ended: the next Begin writes its enumerator into it (docs/PERF_NOTES.md (GC P0-2))
         public StructEnum(Func<object, TEnum> begin) => _begin = begin;
         public override object Begin(object coll)
         {

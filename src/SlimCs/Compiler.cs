@@ -2216,7 +2216,7 @@ namespace SlimCs
         bool _captures;                                     // a lambda uses a variable declared outside it
         // A delegate that may outlive the run: an anonymous lambda, or a declared function's delegate read as a value
         // (f = G, list.Sort(G)). Without either, only direct calls run the functions, all inside the run, so the frame can
-        // be reused even when a function reads a variable of the code around it (docs/GC.md P1-1).
+        // be reused even when a function reads a variable of the code around it (docs/PERF_NOTES.md (GC P1-1)).
         bool _anonLambda, _fnValue;
         bool _lamIntoLocal;  // compiling the lambda initializer of a LamOnly local (IntoLambda does not count it)
         NameExpr? _calleeRecv; // the delegate of the call being emitted (`g` in g(x)): reading it is a call, not an escape

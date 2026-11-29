@@ -78,7 +78,7 @@ namespace SlimCs
 #endif
                 return Alloc();
             }
-            // the boxes of struct fields are kept (renewed in place): up to 4 in locals, more in a list (docs/GC.md P2-1)
+            // the boxes of struct fields are kept (renewed in place): up to 4 in locals, more in a list (docs/PERF_NOTES.md (GC P2-1))
             var sf = StructFields;
             int n = sf?.Count ?? 0;
             ScriptObject? a0 = null, a1 = null, a2 = null, a3 = null;

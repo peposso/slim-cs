@@ -795,7 +795,7 @@ Language support added:
 
 ## アロケーション監査 (2026-11-29)
 
-詳細と対策は `docs/GC.md`。CoreCLR .NET 10 / `GC.GetAllocatedBytesForCurrentThread` / 1 呼び出しあたり（ウォームアップ後）。
+対策の結果は末尾の「PERF_ROADMAP / GC.md の完了」。CoreCLR .NET 10 / `GC.GetAllocatedBytesForCurrentThread` / 1 呼び出しあたり（ウォームアップ後）。
 
 | ケース | 割り当て |
 |---|---:|
@@ -1052,7 +1052,7 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 ## BinTrees の時間の内訳と、再帰の退避先の変更 (2026-11-29)
 
 - CoreCLR prof (BinTrees n=12): CallF 35% (16.8 ns/op) / RetF 19% / RetJ 16% / NewObj 22%。割り当てより再帰呼び出しが重い。
-- 退避を Frame の連続スタックにする案は IL2CPP で +32%（PERF_ROADMAP §8）。IL2CPP は Frame 側のコードに
+- 退避を Frame の連続スタックにする案は IL2CPP で +32%（末尾の「試して効果がなかったもの」）。IL2CPP は Frame 側のコードに
   `Il2CppSetOption`（null / 範囲チェック無効）が無いことも一因と思われる（未検証）。
 
 ## incremental GC をオフにすると参照の多い workload が 2〜4 割速い (2026-11-29)
@@ -1088,3 +1088,70 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 - `Parser.Prepare`（Lex + ParserGenerics.Expand + Scan）を `Compile2` で 1 回だけ実行し、2 回のパースと LambdaHint の再試行はトークン列のコピーから。
   コピーは `Scans` にも登録する（`Reparse` がトークン列をキーに ScanInfo を引くため。登録しないとテスト 4 件が落ちた）。
 - IL2CPP StbCompile (`-Base HEAD`, ABBA 7 回 ×2): 242.4 → 222.3 ms (-8%), 224.2 → 202.1 (-10%)。
+
+## PERF_ROADMAP / GC.md の完了 (2026-11-29)
+
+2 つの計画文書は、全項目が「済」か「見送り」になったので削除した。結果と理由はここに残す（各項目の計測はこのファイルの上の節）。
+
+### PERF_ROADMAP（実行速度・コンパイル時間）
+
+- 済: A1 `LdElem4 + Jcc` / A2 `MulAddI32` / A3 添字の変換省略・LICM・`AddJLeI64` / A4 `.Length` の外出し / A5 `AddOF4` /
+  A6 `SubElemF64` / B1 box の使い回し + sret / B3（= GC P1-1, P1-2）/ C1 トークン列キャッシュ / C4 インライン 256 箇所まで /
+  `_code` の二重保持の解消 / `Prof.Hit` のガード
+- 見送り:
+  - B2 run アリーナ: BinTrees の時間は CallF/RetF/RetJ が 70%、NewObj は 22%。アリーナは 1 run 分（67 MB）を抱え込む。
+  - B4 virtual のメソッドスロット方式: 派生 3 個以上の virtual 呼び出しがベンチに無く、効果を測れない。
+  - B5 再帰の退避先の変更: IL2CPP +32%（下の一覧）。
+  - C2 `LambdaHint` の再コンパイル削減: ベンチのスクリプトはどれも再試行 0 回（MiniJson / Png / Qoi / Stb / AStar）。
+  - C3 `PoolIndex` の Dictionary 化: 単体計測でノイズ内。型推論で `_pool` を巻き戻すので整合の手間が増える。
+  - C5 `FindExtensions`: 初回だけ（IL2CPP 11.5 ms）。
+  - Ext のホット sub-op（ToI16 / LdOF4X / LdOFRefX / StOF4X）を `case Op.Ext:` 内で実行: IL2CPP Stb +6% / +3%、Png +2% / +23%。取り消し。
+  - `ToI8` / `ToI16` の省略: 一時スロットの生存の判定が要る。`LdOF4N`: case 追加の配置リスクに対し 1〜2% の見込み（ノイズ以下）。
+
+### GC.md（割り当て）
+
+- 済:
+  - P0-1 `Frame.Calls` の遅延確保（キャプチャ付きラムダ 560 → 320 B）
+  - P0-2 列挙子 box の再利用（foreach List / Dictionary / HashSet 0 B。`EnumEnd` がスロットを null にする）
+  - P1-1 フレームの再利用: 関数だけが外側の変数を読み、無名ラムダが無く、関数を値として読まないとき（`_anonLambda` / `_fnValue`）。
+    ラムダを入れた変数が `g(...)` でしか読まれないときも（`Local.LamOnly` / `_calleeRecv`）。AStar / MiniJson / Png / Qoi は 0 B / run。
+    Stb はクラスのメソッドをデリゲートでフィールドに入れるので対象外。
+  - P1-2 再入フレームのプール（最大 16、10 段の再入で 0 B）
+  - P1-4 ループ内 `s += e` の StringBuilder 化（IL2CPP Concat ×2000: 0.662 → 0.049 ms、`CompilerConcat.StringBuilderLoop`）
+  - P2-1 `Renew` の一時 List 廃止（88 → 0 B）/ P2-3 小さい数値・char の文字列キャッシュ / P2-5 `Prof.Allocates` + `PROF_SITES`、
+    Unity の `[PERF] ... alloc=`（IL2CPP は `GetAllocatedBytesForCurrentThread` が 0 なのでヒープ増分、GC が走れば `gc`）
+- 見送り:
+  - P0-3 `Ref<T>` のプール: Rent / Return が静的呼び出しになり、IL2CPP で AotHint が無い T は `CallR`（約 2 KB / 回）に落ちる。
+  - P0-4 `CallR` の引数配列: 最終手段の経路で、まれ。2 KB の大半は残る。
+  - P0-5 `Evaluate<T>`: 24 B は結果が object のスクリプト自身の box。
+  - P1-3 キャプチャ環境の分離: 残るのは Stb の形だけ。アクセスが 1 段間接になる代償に見合わない。
+  - P2-2 object ローカル / P2-4 `SetGlobal` の box 再利用: 既存の box の中身を書き換えるので、以前の値を持つ側から見える値が変わる。
+- 回帰テスト: `AllocTests`, `ConcatLoopTests`（漏れる経路で前の run の値を保つことも検査）。
+- 監査の数字（変更前、CoreCLR / 1 呼び出し）: キャプチャ付きラムダ 560 B、ホストへ返す 504 B、再入 338 B / 段、foreach List 40 B、
+  ref/out 24 B、`CallR` 約 2 KB、`s += "x"` ×100 12.5 KB、struct の Renew 88 B。
+
+### 試して効果がなかったもの（再試行不要、旧 PERF_ROADMAP §8）
+
+- **再帰呼び出しの退避先を `LamSaved` から Frame の連続スタックへ**（B5、2026-11-29）
+  - 値は native メモリ、参照は `object?[]` に LIFO で積む（free list / fixed / `CallRec.Sv` なし）。
+  - CoreCLR prof: BinTrees の CallF 16.8 → 20.0 ns/op、RetF 18.3 → 17.7（変化なし）。IL2CPP (ABBA 7 回): BinTrees 157 → 207 ms (**+32%**)。取り消し。
+  - 退避オブジェクトの再利用は既に効いていて、呼び出しのコストは別の所（ヘルパー呼び出しそのもの・分岐）にある。
+  - B2（run アリーナ）は prof で NewObj が BinTrees 時間の 22% しかないため未着手（CallF/RetF/RetJ が 70%）。
+
+- **定数の 2 のべき乗での int の割り算・剰余をシフトの命令にする**（`DivPow2I32` / `RemPow2I32`、2026-11-29）
+  - MiniRay の DivI32 は 488 万回 (5.7%)。命令数は同じで、1 命令の中身が idiv からシフトになる。
+  - IL2CPP Win (ABBA 7 回): 143.37 → 143.65 ms (+0.2%)。割り算のコストは、1 命令ごとのディスパッチに比べて目立たない。
+  - VM の case が 2 つ増えるだけなので、採用しない。
+- **大きな関数の呼び出しを軽くする**（検討のみ）
+  - MiniRay の D は 1 回の呼び出しで約 1,000 命令を実行し、呼び出しの命令は 5 つ程度 (0.5%)。軽くしても効果がない。
+
+- **`ScriptObject` のインライン容量削減**（`InlineRefs` 4→2, `InlineBytes` 32→16、オブジェクト 104B→72B）
+  - ワークツリーで実装して BinTrees / Stb / Png / Qoi を ABBA 風に計測。
+  - BinTrees の中央値 73〜82ms（変更後） vs 75〜81ms（変更前）、Stb は 23.7ms vs 20.7ms と
+    **安定した改善なし**。割り当て「回数」が支配的で、サイズ削減では効かない。
+  - 逆に参照 3〜4 個のクラスは RX 配列が増えるため、採用しない。
+- **`PoolIndex` の Dictionary 化**（単体計測）
+  - median 180ms vs 182ms でノイズ内。C3 として保険に入れるのは可だが、単独の改善としては期待しない。
+  - なお、この計測は JIT 階層化の影響を受けたため、ウォームアップを増やした専用ハーネスで再測する価値はある。
+
+---

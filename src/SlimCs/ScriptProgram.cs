@@ -65,7 +65,7 @@ namespace SlimCs
         }
 
         // calls that have more to do on return than a fast call: recursive ones, and calls made by CallL / CallF
-        public CallRec[] Calls = Array.Empty<CallRec>(); // allocated on the first slow call (most frames never make one: docs/GC.md P0-1)
+        public CallRec[] Calls = Array.Empty<CallRec>(); // allocated on the first slow call (most frames never make one: docs/PERF_NOTES.md (GC P0-1))
         public int Depth;
 
         public void PushSlow(LambdaInfo info, int ret, int kind, int dst, LamSaved? sv)
@@ -203,7 +203,7 @@ namespace SlimCs
         {
             if (FreshFrames) return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
             if (_frame == null) { _frame = new Frame(this, _valCount, _refCount, _constInit, _lambdas); _busy = true; return _frame; }
-            // a re-entrant run (script -> C# -> the same script): a frame from the spares, else a new one (docs/GC.md P1-2)
+            // a re-entrant run (script -> C# -> the same script): a frame from the spares, else a new one (docs/PERF_NOTES.md (GC P1-2))
             if (_nSpare > 0) { var sp = _spare![--_nSpare]!; _spare[_nSpare] = null; return sp; }
             return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
         }

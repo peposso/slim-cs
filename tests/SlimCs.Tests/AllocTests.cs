@@ -6,7 +6,7 @@ using Xunit.Abstractions;
 
 namespace SlimCs.Tests;
 
-/// <summary>Bytes allocated per call after warm-up (docs/GC.md). Upper bounds: a regression shows as a failure.</summary>
+/// <summary>Bytes allocated per call after warm-up (docs/PERF_NOTES.md (GC)). Upper bounds: a regression shows as a failure.</summary>
 public class AllocTests
 {
     readonly ITestOutputHelper _out;

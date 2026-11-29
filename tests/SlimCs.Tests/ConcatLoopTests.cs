@@ -5,7 +5,7 @@ using Xunit.Abstractions;
 
 namespace SlimCs.Tests;
 
-/// <summary>`s += e` in a loop through a StringBuilder (docs/GC.md P1-4): the same strings as the plain concatenation.</summary>
+/// <summary>`s += e` in a loop through a StringBuilder (docs/PERF_NOTES.md (GC P1-4)): the same strings as the plain concatenation.</summary>
 public class ConcatLoopTests
 {
     readonly ITestOutputHelper _out;

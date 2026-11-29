@@ -537,7 +537,7 @@ return s + arr.Length;";
                 Assert.AreEqual(SlimCs.Workloads.Sieve.Native(2000000), f(2000000));
                 return () => _sinkL = f(2000000);
             },
-            // s += e in a loop (docs/GC.md P1-4: a StringBuilder for the loop)
+            // s += e in a loop (docs/PERF_NOTES.md (GC P1-4): a StringBuilder for the loop)
             ["Concat.Native"] = () => () => { var sb = new System.Text.StringBuilder(); for (int i = 0; i < 2000; i++) sb.Append((i & 15).ToString()); _sinkL = sb.ToString().Length; },
             ["Concat.SlimCs"] = () =>
             {

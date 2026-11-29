@@ -63,7 +63,7 @@ namespace SlimCs.PerfTests
             }
 
             for (int i = 0; i < Warmup; i++) action();
-            // bytes allocated by one call after warm-up (docs/GC.md; CoreCLR: AllocTests). IL2CPP has no per-thread counter
+            // bytes allocated by one call after warm-up (docs/PERF_NOTES.md (GC); CoreCLR: AllocTests). IL2CPP has no per-thread counter
             // (GetAllocatedBytesForCurrentThread is 0): the heap's growth, "gc" when a collection ran in between
             string alloc;
             {
