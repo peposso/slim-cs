@@ -27,6 +27,12 @@ namespace SlimCs
     {
         void Try(TryStmt ts)
         {
+            _tryDepth++;
+            try { TryBody(ts); } finally { _tryDepth--; }
+        }
+
+        void TryBody(TryStmt ts)
+        {
             int mark = PushScope();
             int n = _hidden++;
             Label? fin = ts.Finally != null ? new Label() : null;

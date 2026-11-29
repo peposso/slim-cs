@@ -537,6 +537,14 @@ return s + arr.Length;";
                 Assert.AreEqual(SlimCs.Workloads.Sieve.Native(2000000), f(2000000));
                 return () => _sinkL = f(2000000);
             },
+            // s += e in a loop (docs/GC.md P1-4: a StringBuilder for the loop)
+            ["Concat.Native"] = () => () => { var sb = new System.Text.StringBuilder(); for (int i = 0; i < 2000; i++) sb.Append((i & 15).ToString()); _sinkL = sb.ToString().Length; },
+            ["Concat.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", "string s = \"\"; for (int i = 0; i < n; i++) s += i & 15; return s.Length;");
+                Assert.AreEqual(2000 * 1 + 2000 * 6 / 16, f(2000));
+                return () => _sinkL = f(2000);
+            },
             ["Dict.Native"] = () => () => _sinkL = SlimCs.Workloads.DictCount.Native(200000),
             ["Dict.SlimCs"] = () =>
             {

@@ -220,6 +220,12 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P1-4. 文字列連結の StringBuilder 化（O(n²) → O(n)）
 
+**済 (2026-11-29)**: `CompilerConcat.StringBuilderLoop`。ループの外で宣言した文字列ローカル s への `s += e`（文）だけがループ内の s の出現で、
+ループに return / try / ラムダがなく、ループが try の中になく、s をラムダ・関数が使わないとき、ループの間 StringBuilder に Append（e は `"" + e` で
+今の連結と同じ文字列化）し、ループの後で s に戻す。AST は一時的に書き換えて、コンパイル後に元に戻す（インラインで再コンパイルされても安全）。
+- CoreCLR: `s += "x"` ×100 が 12.5 KB → 768 B。IL2CPP: `Concat`（2000 回）0.662 → 0.049 ms、AotHint の不足なし。
+- テスト: `ConcatLoopTests`（書き換える形 8、書き換えない形 5: ループ内で s を読む / ラムダが読む / try / return / ループ 2 つ）。
+
 ループ内の `s += e` を、ループの間だけ `StringBuilder` に溜めて最後に `ToString()` する。
 
 - 条件: ループ内で `s` が (a) `+=` の左辺、(b) 代入の左辺、以外で読まれない

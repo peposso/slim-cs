@@ -170,6 +170,8 @@ namespace SlimCs
             var ri0 = Info(((object?)lam.Block ?? lam.Body)!);
             var pnames = new List<string>(); foreach (var p in lam.Params) pnames.Add(p.Name);
             var recycleSlots = RecycleSlots(ri0, ri0.Captured, pnames);
+            var savedCaptured = (_capturedNames, _tryDepth);
+            _capturedNames = ri0.Captured; _tryDepth = 0;
             if (infer) { _resRef = _localRef++; _resVal = _localVal; _localVal += 64; }
             else if (ret != TVoid)
             {
@@ -240,6 +242,7 @@ namespace SlimCs
             _noRecycle = savedNoRecycle;
             (_recycleSlots, _recycleParams) = savedRecycleSlots;
             _lamDepth--;
+            (_capturedNames, _tryDepth) = savedCaptured;
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 
             Mark(over);

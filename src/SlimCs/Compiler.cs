@@ -225,6 +225,7 @@ namespace SlimCs
                 c._noRecycle = false;
                 c._recycleParams = new HashSet<Local>();
                 c._recycleSlots = c.RecycleSlots(Info(top), captured, paramNames);
+                c._capturedNames = captured;
             }
             // the script's value is its last statement; function declarations may follow it
             int lastIndex = stmts.Count - 1;
@@ -1924,6 +1925,7 @@ namespace SlimCs
 
         void Statement(Stmt s)
         {
+            if ((s is WhileStmt || s is ForStmt || s is ForeachStmt) && !ReferenceEquals(s, _sbLoop) && StringBuilderLoop(s)) return;
             switch (s)
             {
                 case BlockStmt b:
