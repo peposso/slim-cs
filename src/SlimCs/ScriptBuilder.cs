@@ -26,6 +26,29 @@ namespace SlimCs
             return this;
         }
 
+        /// <summary>Adds a source read to its end from the reader (through a pooled buffer; the reader is not closed).</summary>
+        public ScriptBuilder Add(string name, System.IO.TextReader reader)
+        {
+            if (reader == null) throw new ArgumentNullException(nameof(reader));
+            var pool = System.Buffers.ArrayPool<char>.Shared;
+            var buf = pool.Rent(4096);
+            try
+            {
+                int n = 0, r;
+                while ((r = reader.Read(buf, n, buf.Length - n)) > 0)
+                {
+                    n += r;
+                    if (n < buf.Length) continue;
+                    var big = pool.Rent(buf.Length * 2);
+                    Array.Copy(buf, big, n);
+                    pool.Return(buf);
+                    buf = big;
+                }
+                return Add(name, buf.AsSpan(0, n));
+            }
+            finally { pool.Return(buf); }
+        }
+
         internal void AddCore(string? name, ReadOnlySpan<char> code)
         {
             if (_built) throw new InvalidOperationException("Build の後には追加できません");

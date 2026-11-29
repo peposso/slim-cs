@@ -20,6 +20,13 @@ Func<float, float> f = SlimScript.Compile<float, float>("x", "x * x + 1");
 Action<Transform> a = SlimScript.CompileAction<Transform>("t", "t.position += Vector3.up;");
 ScriptProgram p = SlimScript.Parse(src); p.Disassemble();           // デバッグ用
 
+// 複数ソースを 1 本のスクリプトに（Add の時点で字句解析するので、バッファはすぐ使い回せる。ソースの文字列は保持しない）
+var engine = new SlimScript();
+ScriptProgram q = engine.Begin()
+    .Add("Enemy.cs", buf.AsSpan(0, n))                              // ReadOnlySpan<char>
+    .Add("Main.cs", new StreamReader(path))                         // TextReader
+    .Build();                                                       // エラーは SlimCsException.File / Line / Column
+
 // C# 相互運用の登録（起動時に 1 回、コンパイルより前。スレッドセーフではない）
 [assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Vector3))]      // Source Generator がラッパーを生成
 SlimCs.Generated.SlimCsBindings.Register();

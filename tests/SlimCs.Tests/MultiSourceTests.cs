@@ -89,4 +89,14 @@ public class MultiSourceTests
         Assert.Throws<System.InvalidOperationException>(() => b.Build());
         Assert.Throws<System.InvalidOperationException>(() => b.Add("b", "2".AsSpan()));
     }
+
+    [Fact]
+    public void AddFromReader()
+    {
+        var big = "int s = 0;" + string.Concat(System.Linq.Enumerable.Repeat(" s += 1;", 2000)); // larger than the first buffer
+        var b = new SlimScript().Begin()
+            .Add("big.cs", new System.IO.StringReader(big))
+            .Add("main.cs", new System.IO.StringReader("s"));
+        Assert.Equal(2000, b.Build().Evaluate<int>());
+    }
 }
