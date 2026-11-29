@@ -792,6 +792,30 @@ Language support added:
 - A variable or parameter that is never changed in place keeps the box it was given. In place means a field store, a
   mutating set_Item, a call of a method that changes `this` (found by a fixed-point pass over the script's methods), or
   passing by ref.
+
+## アロケーション監査 (2026-11-29)
+
+詳細と対策は `docs/GC.md`。CoreCLR .NET 10 / `GC.GetAllocatedBytesForCurrentThread` / 1 呼び出しあたり（ウォームアップ後）。
+
+| ケース | 割り当て |
+|---|---:|
+| 通常ループ / `Compile` 直呼び / ローカル関数 / ホスト delegate / `List.Add` / 配列 foreach / `CallD` | **0 B** |
+| キャプチャ付きラムダ（ローカル呼び出し） | **560 B** |
+| キャプチャ付きラムダをホストへ返す | **504 B** |
+| 再入（script → host → script） | **338 B / 段** |
+| foreach List / Dictionary / HashSet | **40 / 48 / 40 B / ループ** |
+| script 関数の ref / out | **24 B / 呼び出し** |
+| `CallR`（`Math.Max(int,int)`） | **約 2 KB / 呼び出し** |
+| `Evaluate<int>`（object 結果） | **24 B** |
+| `object` の box / script クラス `new` | **24 B / 104 B** |
+| `s += "x"` ×100 | **12.6 KB（O(n²)）** |
+
+- 主因: `FreshFrames` が「キャプチャ付きラムダがあれば毎回フレーム」、`Frame.Calls` の `CallRec[8]` が常時 208 B、
+  `foreach` が列挙子を 1 ループ 1 box、script の ref/out が `Ref<T>` セル、`CallR` が引数配列 + box。
+- 0 B の範囲（通常ループ、`CallD`、`List.Add`、配列 foreach）は設計どおり。回帰テストは `SmokeTests.NoAllocation` 等。
+- 対策の優先: `Calls` 遅延 → 列挙子 box 再利用 → `Ref<T>` プール → `Evaluate<T>` 直接変換 → キャプチャ付きラムダの
+  エスケープ解析（`FreshFrames` 回避）→ 再入フレームのプール → 文字列連結の StringBuilder 化。
+
 - `x = v` and `x++` through `operator ++` replace the box, so they do not count.
 - Callers skip the copy for parameters the callee never changes in place.
 - It cut the copies to almost none. The rest is calls: the decoder's small helpers are not inlined.
