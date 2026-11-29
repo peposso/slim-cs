@@ -346,6 +346,12 @@ git worktree remove --force ..\SlimCs-exp
 
 ## 8. 試して効果がなかったもの（再試行不要）
 
+- **再帰呼び出しの退避先を `LamSaved` から Frame の連続スタックへ**（B5、2026-11-29）
+  - 値は native メモリ、参照は `object?[]` に LIFO で積む（free list / fixed / `CallRec.Sv` なし）。
+  - CoreCLR prof: BinTrees の CallF 16.8 → 20.0 ns/op、RetF 18.3 → 17.7（変化なし）。IL2CPP (ABBA 7 回): BinTrees 157 → 207 ms (**+32%**)。取り消し。
+  - 退避オブジェクトの再利用は既に効いていて、呼び出しのコストは別の所（ヘルパー呼び出しそのもの・分岐）にある。
+  - B2（run アリーナ）は prof で NewObj が BinTrees 時間の 22% しかないため未着手（CallF/RetF/RetJ が 70%）。
+
 - **定数の 2 のべき乗での int の割り算・剰余をシフトの命令にする**（`DivPow2I32` / `RemPow2I32`、2026-11-29）
   - MiniRay の DivI32 は 488 万回 (5.7%)。命令数は同じで、1 命令の中身が idiv からシフトになる。
   - IL2CPP Win (ABBA 7 回): 143.37 → 143.65 ms (+0.2%)。割り算のコストは、1 命令ごとのディスパッチに比べて目立たない。

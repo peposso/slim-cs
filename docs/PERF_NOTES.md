@@ -1024,3 +1024,9 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
   - High: |差| 平均 4.15%, 最大 20.3%, 10% 以上 12 行
   - Normal: |差| 平均 3.55%, 最大 15.8%, 10% 以上 9 行
 - 差はノイズ内で改善なし。他プロセスによる横取りが揺れの主因ではない（アイドルに近い PC）。残る候補は CPU のブースト / 熱、プレイヤー自身（GC・Unity のスレッド）。
+
+## BinTrees の時間の内訳と、再帰の退避先の変更 (2026-11-29)
+
+- CoreCLR prof (BinTrees n=12): CallF 35% (16.8 ns/op) / RetF 19% / RetJ 16% / NewObj 22%。割り当てより再帰呼び出しが重い。
+- 退避を Frame の連続スタックにする案は IL2CPP で +32%（PERF_ROADMAP §8）。IL2CPP は Frame 側のコードに
+  `Il2CppSetOption`（null / 範囲チェック無効）が無いことも一因と思われる（未検証）。
