@@ -1000,3 +1000,10 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 - IL2CPP Win (`-Base HEAD`, ABBA 7 回): Sieve 22.58 → 20.05 ms (-11%)。
 - **case の位置で他の workload が動く**: 新しい case を `AddImmJ..I32` の直後に置くと QSort が 2 回連続 +15〜18%（Span / ListFor は -20〜30%）。
   ops リストの末尾に移すと QSort +7%、他はほぼ改善側。新しい融合命令はまず末尾に置いて計測する。
+
+## QSort +7% の原因: case の機械語は同じで、関数の置き場所だけ違う (2026-11-29)
+
+- `tools/vm_case_layout.py` で prev / cur の QSort 上位 11 命令の case を比較: サイズ・命令数・関数先頭からのオフセットはほぼ同一（+6B ずれが一部）。
+- 違いは `Vm.Exec` の開始番地: prev `0x...940`（64B 境界）、cur `0x...a60`（32B ずれ）。リンカが前に置く関数の大きさで決まり、VM の変更では制御できない。
+- つまり AddJLeI64 / AddJLtI64 の case 追加そのものではなく、関数アライメントの運。QSort ±7〜18% 程度はこの種の揺れとして扱う。
+- 同じ番地ずれでも、case の並び（どの case が 64B 線をまたぐか）が workload ごとに勝ち負けを入れ替える（Span / ListFor は逆に -20%）。
