@@ -313,6 +313,12 @@ namespace SlimCs
             if (Class.Value != null && c == Class.Value) return true; // a boxed value (object is Pixel: a BitsN of that size)
             return false;
         }
+        /// <summary>`o is C` / `o as C` (Op.IsInst / AsRef): a script object of this class or one derived from it.</summary>
+        public override bool IsInstanceOfType(object? o)
+        {
+            if (o is ScriptObject so) { for (var k = so.Type; k != null; k = k.Base) if (ReferenceEquals(Class, k)) return true; return false; }
+            return Class.Value != null && o != null && o.GetType() == Class.Value; // a boxed value struct
+        }
         public override string ToString() => Class.Name;
         public override Type MakeArrayType() => _array ??= new ScriptArrayType(this, Class.Value?.MakeArrayType() ?? typeof(ScriptObject[]));
     }

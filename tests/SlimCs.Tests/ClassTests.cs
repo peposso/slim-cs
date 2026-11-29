@@ -476,3 +476,27 @@ public class ValueStructTests
         Assert.Equal(expect, f(1000));
     }
 }
+
+/// <summary>`is` / `as` with script classes through object and a base class (ScriptClassType.IsInstanceOfType).</summary>
+public class ScriptTypeTestTests
+{
+    const string Classes = "class A { } class B : A { public int V = 7; } class C { }\n";
+
+    [Theory]
+    [InlineData("object o = new B(); o is B", true)]
+    [InlineData("object o = new B(); o is A", true)]
+    [InlineData("A a = new B(); a is B", true)]
+    [InlineData("object o = new A(); o is B", false)]
+    [InlineData("object o = new C(); o is A", false)]
+    [InlineData("object o = null; o is A", false)]
+    [InlineData("object o = \"s\"; o is A", false)]
+    [InlineData("object o = new B(); o is not B", false)]
+    [InlineData("var l = new System.Collections.Generic.List<A> { new A(), new B() }; int n = 0; foreach (var x in l) if (x is B) n++; n == 1", true)]
+    public void Is(string src, bool expected) => Assert.Equal(expected, SlimScript.Run(Classes + src));
+
+    [Theory]
+    [InlineData("object o = new B(); var b = o as B; b.V", 7)]
+    [InlineData("object o = new A(); var b = o as B; b == null ? 1 : 0", 1)]
+    [InlineData("object o = new B(); o is B b ? b.V : -1", 7)]
+    public void As(string src, int expected) => Assert.Equal(expected, SlimScript.Run(Classes + src));
+}

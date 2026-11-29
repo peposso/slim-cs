@@ -3,7 +3,7 @@ using SlimCs;
 if (args.Length > 1 && args[0] == "--dis")
 {
     // slimcs --dis <file>: print bytecode
-    Console.Write(SlimScript.Parse(File.ReadAllText(args[1])).Disassemble());
+    Console.Write(new SlimScript().Parse(File.ReadAllText(args[1])).Disassemble());
     return;
 }
 
