@@ -1293,3 +1293,13 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   (it lexed into a list of its own that was then copied, both growing by doubling): 42.4 -> 38.0 MB (-10%).
 - A SlimScript keeps one NameTable for all the scripts it parses (a name used by many scripts is one string).
 - Left: the two parses (the binder annotates the AST, so pass 2 needs a fresh one: 5 MB) and the binder itself (13 MB a pass).
+- Compile allocations by type (`bench ctypes`: GC AllocationTick samples through an EventListener; closures are named with
+  their method and what they capture). Found and fixed, Stb compile 38.0 -> 28.9 MB (-24%):
+  - A lambda capturing a pattern variable of a big `switch` (Bind: `case CastExpr ce` ... `bases.Exists(b => ... ce ...)`;
+    Into: `case AssignExpr a` ... `Recycle(..., t => ... a ...)`) makes C# allocate the closure at the start of the whole
+    switch, i.e. on every Bind / Into call (5.4 MB + 0.9 MB). Move such lambdas into a method of their own.
+  - `Type.GetMethods` returns a new array of all the methods on every call: AllMethods(...).Where(name) per call site
+    -> MethodsNamed cached by (type, flags, name) (1.5 MB).
+  - The parser copied its declared-name set (and the span set) at every block / function / lambda to restore it at the end:
+    ScopedSet logs the names added and takes them back (Mark / Restore) (~1.5 MB).
+- Left (Stb): int[] 3.8 MB (hash buckets, lists), Token[] 2.9 MB (the lexer's list and the two parses' copies), AST nodes.

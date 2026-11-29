@@ -3,6 +3,24 @@ using System.Collections.Generic;
 
 namespace SlimCs
 {
+    /// <summary>
+    /// The names of a scope and the scopes around it: Mark / Restore take back the names added since the mark
+    /// (leaving a block no longer copies the whole set at its start).
+    /// </summary>
+    internal sealed class ScopedSet : HashSet<string>
+    {
+        readonly List<string> _log = new List<string>();
+        public ScopedSet() { }
+        public ScopedSet(IEnumerable<string> names) : base(names) { }
+        public new bool Add(string name) { if (!base.Add(name)) return false; _log.Add(name); return true; }
+        public int Mark => _log.Count;
+        public void Restore(int mark)
+        {
+            for (int i = _log.Count - 1; i >= mark; i--) Remove(_log[i]);
+            _log.RemoveRange(mark, _log.Count - mark);
+        }
+    }
+
     internal sealed class Parser
     {
         readonly List<Token> _t;
@@ -36,7 +54,7 @@ namespace SlimCs
         public static List<Stmt> Parse(Prepared pre, int maxNesting = 64)
         {
             // a copy: the parser splits `>>` in its list
-            var tokens = new List<Token>(pre.Tokens);
+            var tokens = new List<Token>(pre.Tokens.Count + 64); tokens.AddRange(pre.Tokens); // room for the `>>` splits (an Insert into a full list would double it)
             Scans.AddOrUpdate(tokens, pre.Scan); // lambdas re-parsed later (Reparse) look the scan up by their token list
             var p = new Parser(tokens) { _maxNesting = maxNesting, _scan = pre.Scan };
             var list = new List<Stmt>();
@@ -247,11 +265,12 @@ namespace SlimCs
         void Enter() { if (++_depth > _maxNesting) throw new SlimCsException($"入れ子が深すぎます (上限 {_maxNesting})", Cur.Pos); }
 
         // inside a script class method: bare member names become this.X unless a parameter / local of that name is in scope
-        HashSet<string>? _members, _declared;
+        HashSet<string>? _members;
+        ScopedSet? _declared;
         void Declared(string name) => _declared?.Add(name);
 
         // ---- spans: a span variable s is the locals s`a (the array / string), s`o (start) and s`n (length) ----
-        HashSet<string>? _spans; // span variables in scope
+        ScopedSet? _spans; // span variables in scope
         readonly HashSet<string> _nullStructs = new HashSet<string>(); // parameters of type S? (S a script struct)
         Dictionary<string, string>? _cells; // out / ref parameters in scope: name -> element type name (x is x`r.Value)
 
@@ -315,7 +334,7 @@ namespace SlimCs
             d.Vars.Add((name + "`a", se.Arr, pos));
             d.Vars.Add((name + "`o", se.Off, pos));
             d.Vars.Add((name + "`n", se.Len ?? Minus(new MemberExpr { Pos = pos, Target = Nm(name + "`a", pos), Name = "Length" }, Nm(name + "`o", pos)), pos));
-            (_spans ??= new HashSet<string>()).Add(name);
+            (_spans ??= new ScopedSet()).Add(name);
             Declared(name);
         }
 
@@ -327,7 +346,7 @@ namespace SlimCs
             lam.Params.Add((id.Text + "`a", arr, null, id.Pos));
             lam.Params.Add((id.Text + "`o", "int", null, id.Pos));
             lam.Params.Add((id.Text + "`n", "int", null, id.Pos));
-            (_spans ??= new HashSet<string>()).Add(id.Text);
+            (_spans ??= new ScopedSet()).Add(id.Text);
             Declared(id.Text);
             prologue.Add(new IfStmt { Pos = id.Pos, Cond = new BinaryExpr { Pos = id.Pos, Op = "<", Left = Nm(id.Text + "`n", id.Pos), Right = IntLit(0, id.Pos) },
                 Then = new ExprStmt { Pos = id.Pos, E = new AssignExpr { Pos = id.Pos, Op = "=", Target = Nm(id.Text + "`n", id.Pos),
@@ -367,10 +386,10 @@ namespace SlimCs
             Enter();
             // a block (and for / foreach / try / using / switch) ends the scope of the names declared in it
             bool scope = Is("{") || (Cur.Kind == Tk.Keyword && (Cur.Text == "for" || Cur.Text == "foreach" || Cur.Text == "try" || Cur.Text == "using" || Cur.Text == "switch"));
-            var saved = _declared != null && scope ? new HashSet<string>(_declared) : null;
-            var savedSpans = _spans != null && scope ? new HashSet<string>(_spans) : null;
+            var sd = scope ? _declared : null; int md = sd?.Mark ?? 0;
+            var ss = scope ? _spans : null; int ms = ss?.Mark ?? 0;
             try { return Statement2(topLevel); }
-            finally { _depth--; if (saved != null) _declared = saved; if (savedSpans != null) _spans = savedSpans; }
+            finally { _depth--; if (sd != null) { sd.Restore(md); _declared = sd; } if (ss != null) { ss.Restore(ms); _spans = ss; } }
         }
 
         /// <summary>Skips attributes `[Flags]`, `[A(1), B]` in front of a declaration (they do nothing in scripts).</summary>
@@ -747,10 +766,10 @@ namespace SlimCs
 
         Stmt FuncDecl()
         {
-            var saved = _declared != null ? new HashSet<string>(_declared) : null;
+            var sd = _declared; int md = sd?.Mark ?? 0;
             FuncDeclStmt fd;
             try { fd = FuncDecl2(); }
-            finally { if (saved != null) _declared = saved; }
+            finally { if (sd != null) { sd.Restore(md); _declared = sd; } }
             Declared(fd.Name);
             return fd;
         }
@@ -899,7 +918,7 @@ namespace SlimCs
             Expect("]");
             FuncDeclStmt Acc(bool isGet, int pos)
             {
-                var saved = _declared != null ? new HashSet<string>(_declared) : null;
+                var sd = _declared; int md = sd?.Mark ?? 0;
                 var fd = new FuncDeclStmt { Pos = pos, Name = isGet ? "get_Item" : "set_Item", IsVoid = !isGet, ReturnType = isGet ? ft : null, ReturnTypeName = isGet ? ftn : null };
                 var lam = fd.Lambda = new LambdaExpr { Pos = pos, Tokens = _t, TokenStart = _p };
                 foreach (var p in ps) { lam.Params.Add(p); Declared(p.Item1); }
@@ -912,7 +931,7 @@ namespace SlimCs
                     Expect(";");
                 }
                 else { int bs = _p; lam.Block = Block(); if (isGet) SingleReturn(lam, bs); if (lam.Block != null) { lam.BlockStart = bs; lam.BlockEnd = _p; } } // (the tokens: inlining re-parses them)
-                if (saved != null) _declared = saved;
+                if (sd != null) { sd.Restore(md); _declared = sd; }
                 cd.Methods.Add((fd.Name, fd));
                 return fd;
             }
@@ -966,7 +985,7 @@ namespace SlimCs
                 var acc = Next();
                 bool isGet = acc.Text == "get";
                 if (Is(";")) throw new SlimCsException("自動実装の get / set と本体のある get / set は混ぜられません", acc.Pos);
-                var saved = _declared != null ? new HashSet<string>(_declared) : null;
+                var sd = _declared; int md = sd?.Mark ?? 0;
                 var f = Accessor((isGet ? "get_" : "set_") + pn.Text, isGet, acc.Pos);
                 if (Accept("=>"))
                 {
@@ -975,7 +994,7 @@ namespace SlimCs
                     Expect(";");
                 }
                 else { int bs = _p; f.Lambda.Block = Block(); if (isGet) SingleReturn(f.Lambda, bs); if (f.Lambda.Block != null) { f.Lambda.BlockStart = bs; f.Lambda.BlockEnd = _p; } }
-                if (saved != null) _declared = saved;
+                if (sd != null) { sd.Restore(md); _declared = sd; }
                 if (isGet) hasGet = true; else hasSet = true;
                 cd.Methods.Add((f.Name, f));
             }
@@ -1031,7 +1050,7 @@ namespace SlimCs
                         if (mt.Text == "const") isConst = true;
                     }
                     _members = collectOnly ? null : members;
-                    _declared = collectOnly ? null : new HashSet<string> { "this" };
+                    _declared = collectOnly ? null : new ScopedSet { "this" };
                     if (isStatic) { StaticMember(cd, collectOnly, isConst); continue; }
                     if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "("))
                     {
@@ -1330,18 +1349,18 @@ namespace SlimCs
         /// <summary>A fresh copy of a lambda's AST (the binder annotates trees, so inference binds a copy).</summary>
         internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)new Parser(lam.Tokens!)
         {
-            _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
+            _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new ScopedSet(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
         }.Lambda();
 
         /// <summary>A fresh copy of a function's `=> expr` body (the AST of one use is bound in place: it cannot be shared).</summary>
         internal static BlockStmt ReparseBlock(LambdaExpr lam) => (BlockStmt)new Parser(lam.Tokens!)
         {
-            _p = lam.BlockStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
+            _p = lam.BlockStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new ScopedSet(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
         }.Statement();
 
         internal static Expr ReparseBody(LambdaExpr lam) => new Parser(lam.Tokens!)
         {
-            _p = lam.BodyStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new HashSet<string>(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
+            _p = lam.BodyStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new ScopedSet(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
         }.Expression();
 
         (HashSet<string> Members, HashSet<string> Declared, Dictionary<string, string>? Statics)? Ctx() =>
@@ -1443,11 +1462,11 @@ namespace SlimCs
             if (!(Cur.Kind == Tk.Ident && IsPunct(1, "="))) return false;
             int at = _p, depth = _depth;
             int h = _hoisted.Count;
-            var sp = _spans != null ? new HashSet<string>(_spans) : null;
-            var dc = _declared != null ? new HashSet<string>(_declared) : null;
+            var sp = _spans; int msp = sp?.Mark ?? 0;
+            var dc = _declared; int mdc = dc?.Mark ?? 0;
             try { _p += 2; return Expression() is SpanExpr; }
             catch (SlimCsException) { return false; }
-            finally { _p = at; _depth = depth; _spans = sp; _declared = dc; if (_hoisted.Count > h) _hoisted.RemoveRange(h, _hoisted.Count - h); }
+            finally { _p = at; _depth = depth; sp?.Restore(msp); _spans = sp; dc?.Restore(mdc); _declared = dc; if (_hoisted.Count > h) _hoisted.RemoveRange(h, _hoisted.Count - h); }
         }
 
         DeclStmt Declaration()
@@ -1532,9 +1551,9 @@ namespace SlimCs
 
         Expr Lambda()
         {
-            var saved = _declared != null ? new HashSet<string>(_declared) : null;
+            var sd = _declared; int md = sd?.Mark ?? 0;
             try { return Lambda2(); }
-            finally { if (saved != null) _declared = saved; }
+            finally { if (sd != null) { sd.Restore(md); _declared = sd; } }
         }
 
         Expr Lambda2()
