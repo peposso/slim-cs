@@ -162,14 +162,24 @@ namespace SlimCs
             return true;
         }
 
-        static string Line(ReadOnlySpan<char> src, ref int i)
+        /// <summary>The line at src[i] without its `//` comment, trimmed; i goes to its end.</summary>
+        static ReadOnlySpan<char> Line(ReadOnlySpan<char> src, ref int i)
         {
             int e = IndexOf(src, '\n', i);
             if (e < 0) e = src.Length;
-            var line = src.Slice(i, e - i).ToString();
-            int c = line.IndexOf("//", StringComparison.Ordinal);
+            var line = src.Slice(i, e - i);
+            int c = line.IndexOf("//".AsSpan());
             i = e;
-            return (c >= 0 ? line.Substring(0, c) : line).Trim();
+            return (c >= 0 ? line.Slice(0, c) : line).Trim();
+        }
+
+        static readonly string[] Directives = { "if", "elif", "else", "endif", "region", "endregion", "pragma", "nullable", "warning", "line", "error", "define", "undef" };
+
+        /// <summary>The directive's name as one of the constants above (no string made), or null.</summary>
+        static string? DirectiveName(ReadOnlySpan<char> kw)
+        {
+            foreach (var d in Directives) if (kw.SequenceEqual(d.AsSpan())) return d;
+            return null;
         }
 
         /// <summary>A directive at src[i] ('#'); returns where lexing goes on (past the lines an inactive branch skips).</summary>
@@ -178,10 +188,12 @@ namespace SlimCs
             int at = i;
             while (true)
             {
-                var line = Line(src, ref i).Substring(1).TrimStart();
+                var line = Line(src, ref i).Slice(1).TrimStart();
                 int sp = 0;
                 while (sp < line.Length && char.IsLetter(line[sp])) sp++;
-                string kw = line.Substring(0, sp), rest = line.Substring(sp).Trim();
+                var name = line.Slice(0, sp);
+                var rest = line.Slice(sp).Trim();
+                string kw = DirectiveName(name) ?? throw new SlimCsException($"プリプロセッサ指令 #{name.ToString()} は使えません", at);
                 bool outer = pp.Count == 0 || pp[pp.Count - 1].Active;
                 switch (kw)
                 {
@@ -209,7 +221,7 @@ namespace SlimCs
                     case "region": case "endregion": case "pragma": case "nullable": case "warning": case "line":
                         break;
                     case "error":
-                        if (outer) throw new SlimCsException("#error " + rest, at);
+                        if (outer) throw new SlimCsException("#error " + rest.ToString(), at);
                         break;
                     case "define": case "undef":
                         throw new SlimCsException("#define / #undef は使えません", at);
@@ -232,9 +244,9 @@ namespace SlimCs
         }
 
         /// <summary>A #if condition: symbols (none defined), true / false, !, &amp;&amp;, ||, ==, !=, ( ).</summary>
-        static bool PpExpr(string s, int at)
+        static bool PpExpr(ReadOnlySpan<char> s, int at)
         {
-            var e = new PpParser(s.AsSpan(), at);
+            var e = new PpParser(s, at);
             bool r = e.Or();
             e.Ws();
             if (e.P != s.Length) throw new SlimCsException("#if の式が読めません", at);

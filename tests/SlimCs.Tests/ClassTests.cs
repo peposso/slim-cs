@@ -321,7 +321,15 @@ public class PreprocessorTests
     [InlineData("int x = 1;\n#if !FOO\nx = 2;\n#elif BAR\nx = 3;\n#endif\nx", 2)]
     [InlineData("int x = 1;\n#if FOO\n#if BAR\nx = 9;\n#endif\nx = 8;\n#elif true && !BAR\nx = 4;\n#else\nx = 5;\n#endif\nx", 4)]
     [InlineData("#region a\nint x = 7;\n#endregion\n#pragma warning disable CS1\nx", 7)]
+    [InlineData("int x = 1;\n  #if true // a comment\nx = 6;\n#endif // another\nx", 6)]
     public void If(string src, int expected) => Assert.Equal(expected, SlimScript.Run(src));
+
+    [Theory]
+    [InlineData("#foo\n1", "プリプロセッサ指令 #foo は使えません")]
+    [InlineData("#error stop here // why\n1", "#error stop here")]
+    [InlineData("#if (true\n#endif\n1", "#if の式に ')' が必要です")]
+    [InlineData("#define X\n1", "#define / #undef は使えません")]
+    public void Errors(string src, string message) => Assert.Contains(message, Assert.Throws<SlimCsException>(() => SlimScript.Run(src)).Message);
 }
 
 /// <summary>Mutable script structs: a box per variable, copied where C# copies the value.</summary>
