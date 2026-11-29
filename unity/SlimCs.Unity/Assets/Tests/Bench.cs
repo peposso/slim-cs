@@ -14,10 +14,10 @@ namespace SlimCs.PerfTests
         public const int Warmup = 2;
         public const int Measurements = 11;
 
-        // player arg: -perfFilter A,B  (substring match on workload names; default: all)
-        static readonly string[] Filter = ParseFilter();
+        // player arg: -perfFilter A,B;C,D  (substring match on workload names: any of A,B and any of C,D; default: all)
+        static readonly string[][] Filter = ParseFilter();
 
-        static string[] ParseFilter()
+        static string[][] ParseFilter()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Android: `adb shell am start ... --es perfFilter A,B` (see unity/run-android.ps1). The other engines have
@@ -27,20 +27,27 @@ namespace SlimCs.PerfTests
             using (var intent = activity.Call<UnityEngine.AndroidJavaObject>("getIntent"))
             {
                 var f = intent.Call<string>("getStringExtra", "perfFilter");
-                return (string.IsNullOrEmpty(f) ? "Native,SlimCs" : f).Split(',');
+                return Groups(string.IsNullOrEmpty(f) ? "Native,SlimCs" : f);
             }
 #endif
             var args = Environment.GetCommandLineArgs();
             for (int i = 0; i < args.Length - 1; i++)
-                if (args[i] == "-perfFilter") return args[i + 1].Split(',');
+                if (args[i] == "-perfFilter") return Groups(args[i + 1]);
             return null;
         }
+
+        static string[][] Groups(string f) => Array.ConvertAll(f.Split(';'), g => g.Split(','));
 
         public static bool Enabled(string name)
         {
             if (Filter == null) return true;
-            foreach (var f in Filter) if (name.Contains(f)) return true;
-            return false;
+            foreach (var g in Filter)
+            {
+                bool any = false;
+                foreach (var f in g) if (name.Contains(f)) { any = true; break; }
+                if (!any) return false;
+            }
+            return true;
         }
 
         public static void Run(string name, Action action)

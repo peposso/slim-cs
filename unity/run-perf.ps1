@@ -25,13 +25,16 @@ param(
     [string] $Filter = '',
     [switch] $SkipBuild,
     [switch] $Full,
-    [string] $Only = 'SlimCs,Native',  # rutt: workload name filter passed to the player
+    [string] $Only = 'SlimCs,Native',  # rutt: workload name filter passed to the player (engines)
+    [string] $Workloads = '',          # rutt: only these workloads (e.g. BinTrees,Fib), still filtered by -Only
     [switch] $All,                     # rutt: run every engine (slow: ~20 min)
     [string] $Base = '',               # rutt: build prev from src/ of this commit instead of keeping the previous cur
     [ValidateSet('Normal', 'AboveNormal', 'High')] [string] $Priority = 'Normal'  # the player's process priority (High did not reduce the spread: docs/PERF_NOTES.md)
 )
 $ErrorActionPreference = 'Stop'
 if ($All) { $Only = '' }
+# -Workloads A,B: names must contain one of them and (unless -All) one of -Only (the player ANDs ';'-separated groups)
+if ($Workloads) { $Only = if ($Only) { "$Workloads;$Only" } else { $Workloads } }
 $root = Split-Path $PSScriptRoot
 $proj = Join-Path $PSScriptRoot 'SlimCs.Unity'
 $results = Join-Path $PSScriptRoot 'results'

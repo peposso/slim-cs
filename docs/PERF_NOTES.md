@@ -1030,3 +1030,15 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 - CoreCLR prof (BinTrees n=12): CallF 35% (16.8 ns/op) / RetF 19% / RetJ 16% / NewObj 22%。割り当てより再帰呼び出しが重い。
 - 退避を Frame の連続スタックにする案は IL2CPP で +32%（PERF_ROADMAP §8）。IL2CPP は Frame 側のコードに
   `Il2CppSetOption`（null / 範囲チェック無効）が無いことも一因と思われる（未検証）。
+
+## incremental GC をオフにすると参照の多い workload が 2〜4 割速い (2026-11-29)
+
+- `SLIMCS_GC_INCREMENTAL=0 ./unity/run-perf.ps1 -Full ...` で `PlayerSettings.gcIncremental = false` のプレイヤーを cur に（ビルド後 true に戻す）。
+- IL2CPP Win, ABBA 7 回（cur = オフ, prev = オン）:
+  - BinTrees.SlimCs 155.7 → 107.6 ms (-31%), BinTreesHost.SlimCs 157.3 → 92.8 (-41%)
+  - Stb.SlimCs 13.7 → 10.0 (-27%), StbCompile 242 → 205 (-15%)
+  - MiniJson.SlimCs 101.6 → 90.0 (-11%), MiniJson.SlimCsPtr 44.9 → 34.4 (-24%), Png -10%, Fib -11%, Qoi +9%（ノイズ内）
+  - Native も BinTrees 28.0 → 22.7 (-19%), BinTreesHost -28%: 割り当て・参照書き込みのコストそのもの
+- incremental GC では参照の書き込みすべてに書き込みバリアが付く（`RefSlot` 経由のストアも含む）。VM は `refs[]` へのストアが多いので、ネイティブ以上に影響を受ける。
+- 計測の既定は Unity の既定（オン）のまま。利用者向けには「GC スパイクが許容できるならオフで 2〜4 割速い」と案内できる。
+- VM 側の改善の方向: オンのままでも、参照スロットへの不要なストア（同じ値の再書き込み、`null` クリア）を減らすと効く可能性がある。

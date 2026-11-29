@@ -26,6 +26,8 @@ public static class PerfBuild
         // and shifts some workloads by 10-20% between builds (docs/PERF_NOTES.md). The name is extern "C" (no C++ mangling).
         var order = System.IO.Path.GetFullPath("Assets/Editor/vm_order.txt");
         PlayerSettings.SetAdditionalIl2CppArgs($"--linker-flags=\"/ORDER:@{order}\"");
+        // SLIMCS_GC_INCREMENTAL=0: measure without the incremental GC (no write barriers); reset after the build
+        PlayerSettings.gcIncremental = System.Environment.GetEnvironmentVariable("SLIMCS_GC_INCREMENTAL") != "0";
         PlayerSettings.runInBackground = true;
         PlayerSettings.fullScreenMode = UnityEngine.FullScreenMode.Windowed;
         PlayerSettings.defaultScreenWidth = 640;
@@ -73,6 +75,7 @@ public static class PerfBuild
         {
             AssetDatabase.DeleteAsset(scenePath);
             PlayerSettings.SetAdditionalIl2CppArgs(""); // the /ORDER path is machine-specific: not left in ProjectSettings
+            PlayerSettings.gcIncremental = true;
             AssetDatabase.SaveAssets();
         }
     }
@@ -121,6 +124,7 @@ public static class PerfBuild
         {
             AssetDatabase.DeleteAsset(scenePath);
             PlayerSettings.SetAdditionalIl2CppArgs(""); // the /ORDER path is machine-specific: not left in ProjectSettings
+            PlayerSettings.gcIncremental = true;
             AssetDatabase.SaveAssets();
         }
     }
