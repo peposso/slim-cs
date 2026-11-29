@@ -37,6 +37,12 @@ if ($All) { $Only = '' }
 if ($Workloads) { $Only = if ($Only) { "$Workloads;$Only" } else { $Workloads } }
 $root = Split-Path $PSScriptRoot
 $proj = Join-Path $PSScriptRoot 'SlimCs.Unity'
+# an Editor with this project open holds Temp/UnityLockfile: the batch-mode build would fail later with a vague error
+$lock = Join-Path $proj 'Temp/UnityLockfile'
+if (-not $SkipBuild -and (Test-Path $lock)) {
+    try { [System.IO.File]::Open($lock, 'Open', 'ReadWrite', 'None').Dispose() }
+    catch { throw "A Unity Editor has $proj open (Temp/UnityLockfile is locked): close it first (unity close <project>)" }
+}
 $results = Join-Path $PSScriptRoot 'results'
 $players = Join-Path $proj 'bin/Perf'
 New-Item -ItemType Directory -Force $results | Out-Null
