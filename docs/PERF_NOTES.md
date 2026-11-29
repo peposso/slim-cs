@@ -1288,3 +1288,8 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   interpolation holes are lexed with their string (no hole source string, no re-lex at each of the two parses).
 - Stb compile (`bench ctime`): 43.6 MB -> 42.4 MB allocated (-1.1 MB, -2.7%); time within noise (100-230 ms either way).
   The lexer is a small part of compile allocations: the rest is the parser / binder (AST, lists) run twice.
+- Where Stb compile allocates (CoreCLR, after the change above): lex 3.4 MB, Prepare 0.4 MB, parse 5.0 MB x 2, bind/emit 12.9 MB x 2.
+  The lexer now adds its tokens straight to the builder's list, sized for about 5 characters a token
+  (it lexed into a list of its own that was then copied, both growing by doubling): 42.4 -> 38.0 MB (-10%).
+- A SlimScript keeps one NameTable for all the scripts it parses (a name used by many scripts is one string).
+- Left: the two parses (the binder annotates the AST, so pass 2 needs a fresh one: 5 MB) and the binder itself (13 MB a pass).

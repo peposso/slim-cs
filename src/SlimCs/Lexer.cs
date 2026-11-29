@@ -234,53 +234,82 @@ namespace SlimCs
         /// <summary>A #if condition: symbols (none defined), true / false, !, &amp;&amp;, ||, ==, !=, ( ).</summary>
         static bool PpExpr(string s, int at)
         {
-            int p = 0;
-            void Ws() { while (p < s.Length && char.IsWhiteSpace(s[p])) p++; }
-            bool Or()
+            var e = new PpParser(s.AsSpan(), at);
+            bool r = e.Or();
+            e.Ws();
+            if (e.P != s.Length) throw new SlimCsException("#if の式が読めません", at);
+            return r;
+        }
+
+        /// <summary>The #if expression parser (its state in fields: no captured locals).</summary>
+        ref struct PpParser
+        {
+            readonly ReadOnlySpan<char> _s;
+            readonly int _at;
+            public int P;
+
+            public PpParser(ReadOnlySpan<char> s, int at) { _s = s; _at = at; P = 0; }
+
+            bool At2(char a, char b) => P + 1 < _s.Length && _s[P] == a && _s[P + 1] == b;
+
+            public void Ws() { while (P < _s.Length && char.IsWhiteSpace(_s[P])) P++; }
+
+            public bool Or()
             {
                 bool v = And();
-                while (true) { Ws(); if (p + 1 < s.Length && s[p] == '|' && s[p + 1] == '|') { p += 2; v = And() | v; } else return v; }
+                while (true) { Ws(); if (At2('|', '|')) { P += 2; v = And() | v; } else return v; }
             }
+
             bool And()
             {
                 bool v = Eq();
-                while (true) { Ws(); if (p + 1 < s.Length && s[p] == '&' && s[p + 1] == '&') { p += 2; v = Eq() & v; } else return v; }
+                while (true) { Ws(); if (At2('&', '&')) { P += 2; v = Eq() & v; } else return v; }
             }
+
             bool Eq()
             {
                 bool v = Un();
                 while (true)
                 {
                     Ws();
-                    if (p + 1 < s.Length && (s[p] == '=' || s[p] == '!') && s[p + 1] == '=') { bool ne = s[p] == '!'; p += 2; bool r = Un(); v = ne ? v != r : v == r; }
-                    else return v;
+                    bool ne = At2('!', '=');
+                    if (!ne && !At2('=', '=')) return v;
+                    P += 2;
+                    bool r = Un();
+                    v = ne ? v != r : v == r;
                 }
             }
+
             bool Un()
             {
                 Ws();
-                if (p < s.Length && s[p] == '!') { p++; return !Un(); }
-                if (p < s.Length && s[p] == '(') { p++; bool v = Or(); Ws(); if (p < s.Length && s[p] == ')') p++; else throw new SlimCsException("#if の式に ')' が必要です", at); return v; }
-                int b = p;
-                while (p < s.Length && (char.IsLetterOrDigit(s[p]) || s[p] == '_')) p++;
-                if (p == b) throw new SlimCsException("#if の式が読めません", at);
-                return s.Substring(b, p - b) == "true";
+                if (P < _s.Length && _s[P] == '!') { P++; return !Un(); }
+                if (P < _s.Length && _s[P] == '(')
+                {
+                    P++;
+                    bool v = Or();
+                    Ws();
+                    if (P < _s.Length && _s[P] == ')') P++; else throw new SlimCsException("#if の式に ')' が必要です", _at);
+                    return v;
+                }
+                int b = P;
+                while (P < _s.Length && (char.IsLetterOrDigit(_s[P]) || _s[P] == '_')) P++;
+                if (P == b) throw new SlimCsException("#if の式が読めません", _at);
+                return _s.Slice(b, P - b).SequenceEqual("true".AsSpan());
             }
-            bool r = Or();
-            Ws();
-            if (p != s.Length) throw new SlimCsException("#if の式が読めません", at);
-            return r;
         }
 
-        public static List<Token> Lex(ReadOnlySpan<char> src) => Lex(src, new NameTable(), 0);
+        public static List<Token> Lex(ReadOnlySpan<char> src) => Lex(src, new NameTable(), 0, new List<Token>());
 
         /// <summary>
         /// names: the strings of the names seen so far (ScriptBuilder shares one across its sources).
         /// at: where src starts in the script (token positions are in the script; errors thrown here are in src).
         /// </summary>
-        public static List<Token> Lex(ReadOnlySpan<char> src, NameTable names, int at)
+        /// list: the tokens are added to it (ending with Eof).
+        public static List<Token> Lex(ReadOnlySpan<char> src, NameTable names, int at, List<Token> list)
         {
-            var list = new List<Token>();
+            int first = list.Count;
+            if (list.Capacity < first + src.Length / 4) list.Capacity = first + src.Length / 4; // about 5 characters a token
             int i = 0, n = src.Length;
             List<(bool Active, bool Taken)>? pp = null; // #if nesting
             while (true)
@@ -303,7 +332,7 @@ namespace SlimCs
                 {
                     list.Add(new Token(Tk.Eof, "<eof>", null, i));
                     if (at != 0)
-                        for (int k = 0; k < list.Count; k++)
+                        for (int k = first; k < list.Count; k++)
                         {
                             var t = list[k];
                             if (t.Kind == Tk.Interp) foreach (var part in (List<object>)t.Value!) if (part is InterpHole h) h.Pos += at;
@@ -575,7 +604,7 @@ namespace SlimCs
             }
             int exprEnd = comma >= 0 ? comma : colon >= 0 ? colon : i;
             List<Token> toks;
-            try { toks = Lex(src.Slice(hs, exprEnd - hs), names, at + hs); } // positions in the script already
+            try { toks = Lex(src.Slice(hs, exprEnd - hs), names, at + hs, new List<Token>()); } // positions in the script already
             catch (SlimCsException e) when (e.Line == 0 && e.Position >= 0) { throw new SlimCsException(e.Text, e.Position + hs); }
             var h = new InterpHole { Tokens = toks, Pos = hs };
             if (comma >= 0) h.Align = src.Slice(comma + 1, (colon >= 0 ? colon : i) - comma - 1).ToString().Trim();

@@ -13,11 +13,11 @@ namespace SlimCs
         readonly SlimScript? _engine;
         readonly List<Token> _tokens = new List<Token>();
         readonly SourceMap _map = new SourceMap();
-        readonly NameTable _names = new NameTable(); // one string per name across the sources
+        readonly NameTable _names; // one string per name across the sources (and the scripts of one SlimScript)
         int _end;
         bool _built;
 
-        internal ScriptBuilder(SlimScript? engine) { _engine = engine; }
+        internal ScriptBuilder(SlimScript? engine) { _engine = engine; _names = engine?.Names ?? new NameTable(); }
 
         /// <summary>Adds a source (the name is used in errors). The code is not kept.</summary>
         public ScriptBuilder Add(string name, ReadOnlySpan<char> code)
@@ -30,11 +30,9 @@ namespace SlimCs
         {
             if (_built) throw new InvalidOperationException("Build の後には追加できません");
             int at = _map.Add(name, code);
-            List<Token> toks;
-            try { toks = Lexer.Lex(code, _names, at); }
+            try { Lexer.Lex(code, _names, at, _tokens); }
             catch (SlimCsException e) when (e.Line == 0) { throw _map.At(at + Math.Max(0, e.Position), e.Text); }
-            toks.RemoveAt(toks.Count - 1); // Eof
-            _tokens.AddRange(toks);
+            _tokens.RemoveAt(_tokens.Count - 1); // Eof
             _end = at + code.Length;
         }
 

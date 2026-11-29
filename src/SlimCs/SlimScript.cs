@@ -10,6 +10,9 @@ namespace SlimCs
         // values the host passes in (SetGlobal). Scripts read them and cannot assign them
         internal readonly Dictionary<string, Global> Globals = new Dictionary<string, Global>();
 
+        // the strings of the names in the scripts parsed so far: a name used by many scripts is one string
+        internal readonly NameTable Names = new NameTable();
+
         /// <summary>Namespaces searched for type names (earlier ones win). `using X;` in a script adds to its own list.</summary>
         public readonly List<string> Namespaces = new List<string> { "System", "System.Collections.Generic" };
 
