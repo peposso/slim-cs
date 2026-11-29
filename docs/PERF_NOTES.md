@@ -1313,3 +1313,9 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - Left (Stb, 25 MB): mostly the AST, built twice (NameExpr 1.8 MB, Token[] copies 1.6 MB, BinaryExpr, Member, ...).
   Only one parse would need the binder to keep its results out of the AST (it writes Type / Local / Method into the nodes
   and rewrites some: c.Args.Insert, c.Callee = ...).
+- IL2CPP (Win x64), today's compile work (prev = 710bc3d, before it; cur = 8fb157f, Stb compile 42.4 -> 24.9 MB on CoreCLR):
+  StbCompile 233 -> 211 ms (-9.5%, 5 rounds) and 254 -> 225 ms (-11.4%, 7 rounds); Stb run -1.2% / -1.5% (unchanged, as expected:
+  the code is the same). Under Boehm the allocations cost more than on CoreCLR, where the time stayed within noise.
+- One compile pass instead of two: not done. Pass 1 decides more than the constants: the outer frame's size and every
+  lambda's frame size (pass 2 places the lambda frames from them: _lamVal / _lamSizes). One pass would need every slot
+  operand relocated after the fact.
