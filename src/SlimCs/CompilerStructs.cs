@@ -46,12 +46,21 @@ namespace SlimCs
         /// </summary>
         sealed class InPlaceInfo
         {
-            public readonly HashSet<string> Sure = new HashSet<string>();
-            public readonly List<(string Method, string Root)> IfMutating = new List<(string, string)>();
-            public readonly HashSet<string> Captured = new HashSet<string>(); // names read / written inside a nested lambda / local function (no box recycling)
-            public readonly HashSet<string> Recyclable = new HashSet<string>(); // x = (a new box), T x = (a new box), x op= v
-            public readonly HashSet<string> ByRef = new HashSet<string>();      // passed by ref / out
+            // made on the first name (most bodies leave most of them empty); the empty ones read as Empty, never written
+            HashSet<string>? _sure, _captured, _recyclable, _byRef;
+            List<(string Method, string Root)>? _ifMutating;
+            public HashSet<string> Sure => _sure ?? Empty;
+            public List<(string Method, string Root)> IfMutating => _ifMutating ?? NoCalls;
+            public HashSet<string> Captured => _captured ?? Empty;   // names read / written inside a nested lambda / local function (no box recycling)
+            public HashSet<string> Recyclable => _recyclable ?? Empty; // x = (a new box), T x = (a new box), x op= v
+            public HashSet<string> ByRef => _byRef ?? Empty;         // passed by ref / out
+            public void AddSure(string n) => (_sure ??= new HashSet<string>()).Add(n);
+            public void AddRecyclable(string n) { AddSure(n); (_recyclable ??= new HashSet<string>()).Add(n); }
+            public void AddByRef(string n) => (_byRef ??= new HashSet<string>()).Add(n);
+            public void AddCall(string method, string root) => (_ifMutating ??= new List<(string, string)>()).Add((method, root));
+            public HashSet<string> CapturedSet() => _captured ??= new HashSet<string>();
         }
+        static readonly List<(string Method, string Root)> NoCalls = new List<(string, string)>();
 
         /// <summary>A value that makes a new struct box (a recycled box may hold it: Compiler.Recycle).</summary>
         static bool MakesBox(Expr? e) => e is NewExpr || e is CallExpr || e is BinaryExpr || e is StructCopyExpr { New: { } } || e is TypeExpr { Default: true } || e is LitExpr { Value: null };
@@ -66,18 +75,18 @@ namespace SlimCs
             {
                 switch (x)
                 {
-                    case AssignExpr a when a.Target is IndexExpr ti && ti.Target is NameExpr tn: i.IfMutating.Add(("set_Item", tn.Name)); break;
-                    case CallExpr c when c.Callee is MemberExpr cm && Root(cm.Target) is string cr: i.IfMutating.Add((cm.Name, cr)); break;
-                    case RefArgExpr { DeclName: string d }: i.Sure.Add(d); i.ByRef.Add(d); break;
+                    case AssignExpr a when a.Target is IndexExpr ti && ti.Target is NameExpr tn: i.AddCall("set_Item", tn.Name); break;
+                    case CallExpr c when c.Callee is MemberExpr cm && Root(cm.Target) is string cr: i.AddCall(cm.Name, cr); break;
+                    case RefArgExpr { DeclName: string d }: i.AddSure(d); i.AddByRef(d); break;
                     // x = new T(..) / F(..) / a + b, x op= v, T x = new ..: x's box is overwritten in place (a recycled box), so it is x's own
-                    case AssignExpr { Target: NameExpr rn } ra when ra.Op != "=" || MakesBox(ra.Value): i.Sure.Add(rn.Name); i.Recyclable.Add(rn.Name); break;
+                    case AssignExpr { Target: NameExpr rn } ra when ra.Op != "=" || MakesBox(ra.Value): i.AddRecyclable(rn.Name); break;
                     // x++ / --x: x = op_Increment(x) for a script struct (Bind makes the assignment later)
-                    case UnaryExpr { Op: "++" or "--", Operand: NameExpr un }: i.Sure.Add(un.Name); i.Recyclable.Add(un.Name); break;
-                    case DeclStmt ds: foreach (var v in ds.Vars) if (MakesBox(v.Init)) { i.Sure.Add(v.Name); i.Recyclable.Add(v.Name); } break;
-                    case LambdaExpr: case FuncDeclStmt: Names(x, i.Captured); break;
+                    case UnaryExpr { Op: "++" or "--", Operand: NameExpr un }: i.AddRecyclable(un.Name); break;
+                    case DeclStmt ds: foreach (var v in ds.Vars) if (MakesBox(v.Init)) i.AddRecyclable(v.Name); break;
+                    case LambdaExpr: case FuncDeclStmt: Names(x, i.CapturedSet()); break;
                     default:
-                        if (InPlaceRoot(x, Empty) is string s) i.Sure.Add(s);
-                        if (x is RefArgExpr { Operand: NameExpr rr }) i.ByRef.Add(rr.Name);
+                        if (InPlaceRoot(x, Empty) is string s) i.AddSure(s);
+                        if (x is RefArgExpr { Operand: NameExpr rr }) i.AddByRef(rr.Name);
                         break;
                 }
             });
