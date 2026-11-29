@@ -1200,6 +1200,16 @@ python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その
   （Editor は `script eval` ごとにアセンブリが増える）ので、走査済みのアセンブリを覚えて新しい分だけ足す。
 - CoreCLR: Stb のコンパイル 41.73 → 41.46 MB / 204 → 194 ms。IL2CPP (ABBA 7 回): StbCompile 223.3 → 221.4 ms（ノイズ内）、59.7 → 58.2 MB。
   アセンブリの多い Editor ほど効く（Deep Profile で `IsNamespace` 4.8 MB / `FindType` 4.4 MB だった）。
-- Stb の `CloneStruct`: Editor (Mono) の Deep Profile では 3 run で 11,352 回 / 885 KB だが、CoreCLR の prof では CloneS が 0 回
-  （バイトコードには 63 箇所ある）。実行環境でどの分岐を通るかが違う可能性。未解明。
+- Editor（Mono, 229 アセンブリ）の Stb コンパイル: 修正前 335〜367 ms → 修正後 278〜307 ms（約 -14%、`script eval` で 3 回ずつ）。
+  Editor の Mono でも `GetAllocatedBytesForCurrentThread` は 0 なので時間で比較。
+
+## Stb の struct コピー（CloneS）: 今の設計では必要なコピー (2026-11-29)
+
+- CoreCLR でも CloneS は 2,835 回 / run（Editor の 3 run 11,352 回と同程度。prof の表示が上位 12 件だったので見落としていた。
+  `PROF_SITES` は上位 40 件、`Prof.Allocates` に CloneS を追加）。1 箇所に集中せず、各 384 回以下で散らばる。
+- 出どころは FakePtr（配列 + Offset の struct）の値コピー: `var d = data;`（その後 `++d`）、三項の結果を引数に、`r.line0 = r.line1`、`return _out_`。
+- FakePtr は `++Offset`（GetAndIncrease / SetAndIncrease）で自分を書き換えるので「不変なら共有」は使えない。
+  `++d` は d の box を上書き（Recycle）するので、d が data と box を共有すると data も変わる。
+- 減らすには「コピー元がその後読まれないなら移す」生存解析が要り、引数は呼び出し元の変数の box そのもの（CopyParam で複製しない場合）なので
+  その判定も要る。誤ると呼び出し元の値を書き換える。約 300 KB / run に対してリスクが大きく、見送り。
 

@@ -295,7 +295,7 @@ static class ProfRun
             foreach (var i in pr) Console.Write($" {names[i / 1024]}>{names[i % 1024]} {Prof.Pairs[i] * 100.0 / tot:F1}%;");
             Console.WriteLine();
             if (Environment.GetEnvironmentVariable("PROF_SITES") == name)
-                foreach (var kv in Prof.Sites.OrderByDescending(k => k.Value).Take(12)) Console.WriteLine($"  {names[kv.Key / 1000000]} @{kv.Key % 1000000} x{kv.Value:N0}");
+                foreach (var kv in Prof.Sites.OrderByDescending(k => k.Value).Take(40)) Console.WriteLine($"  {names[kv.Key / 1000000]} @{kv.Key % 1000000} x{kv.Value:N0}");
             if (Environment.GetEnvironmentVariable("PROF_CALLS") == name)
                 foreach (var kv in Prof.Calls.OrderByDescending(k => k.Value).Take(15))
                     Console.WriteLine(Prof.Funcs.TryGetValue(kv.Key, out var fn) ? $"  call {fn.Name,-40} x{kv.Value,9:N0}  {fn.Why ?? "(inlinable: depth / args)"}" : $"  call @{kv.Key} x{kv.Value:N0}");

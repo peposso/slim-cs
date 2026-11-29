@@ -25,7 +25,7 @@ namespace SlimCs
         }
 
         /// <summary>Ops that may allocate (docs/PERF_NOTES.md (GC P2-5)): their sites are counted.</summary>
-        public static bool Allocates(int op) => op == Op.NewObj || op == Op.MkLambda || op == Op.EnumBegin || op == Op.CallR || op == Op.Concat || op == Op.NewArr || op == Op.RenewS;
+        public static bool Allocates(int op) => op == Op.NewObj || op == Op.MkLambda || op == Op.EnumBegin || op == Op.CallR || op == Op.Concat || op == Op.NewArr || op == Op.RenewS || op == Op.CloneS;
 
         /// <summary>Per op * 1000000 + code offset: how often an allocating op there ran (where the allocations come from).</summary>
         public static readonly System.Collections.Generic.Dictionary<int, long> Sites = new System.Collections.Generic.Dictionary<int, long>();
