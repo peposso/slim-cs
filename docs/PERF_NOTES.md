@@ -1212,4 +1212,6 @@ python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その
   `++d` は d の box を上書き（Recycle）するので、d が data と box を共有すると data も変わる。
 - 減らすには「コピー元がその後読まれないなら移す」生存解析が要り、引数は呼び出し元の変数の box そのもの（CopyParam で複製しない場合）なので
   その判定も要る。誤ると呼び出し元の値を書き換える。約 300 KB / run に対してリスクが大きく、見送り。
+- 比較実験（一時的なスイッチ、取り消し済み）: Recycle を止め、「Recycle するから in-place」の判定も外すと（コピーは共有できる側に倒れる）、
+  CoreCLR で Stb 998 KB → 4,842 KB / run、13.6 → 14.8 ms。MiniJson / Png は割り当て同じ。box の上書き再利用は今の方が明確に得。
 
