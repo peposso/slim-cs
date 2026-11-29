@@ -229,6 +229,8 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P2-1. `ScriptObject.Renew` の一時 List を廃止（88 B → 約 40 B）
 
+**済 (2026-11-29)**: struct フィールド 4 個までローカルに退避（5 個以上だけ List）。struct フィールド入り struct の作り直し ×10: 880 → 0 B（`AllocTests.StructWithStructFieldRenewedInPlace`）。
+
 `ScriptType` に再利用可能な `ScriptObject?[]`（`StructFields.Count` 長）を持たせ、
 再帰呼び出しでは深さごとに 1 本使う（`LamSaved` の `_free` と同じ方式）。
 

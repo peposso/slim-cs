@@ -78,13 +78,25 @@ namespace SlimCs
 #endif
                 return Alloc();
             }
-            List<ScriptObject?>? inner = null;
-            if (StructFields != null) { inner = new List<ScriptObject?>(); foreach (var (f, _) in StructFields) inner.Add(o.GetRef(f) as ScriptObject); }
+            // the boxes of struct fields are kept (renewed in place): up to 4 in locals, more in a list (docs/GC.md P2-1)
+            var sf = StructFields;
+            int n = sf?.Count ?? 0;
+            ScriptObject? a0 = null, a1 = null, a2 = null, a3 = null;
+            List<ScriptObject?>? more = null;
+            for (int i = 0; i < n; i++)
+            {
+                var x = o.GetRef(sf![i].Field) as ScriptObject;
+                if (i == 0) a0 = x; else if (i == 1) a1 = x; else if (i == 2) a2 = x; else if (i == 3) a3 = x; else (more ??= new List<ScriptObject?>()).Add(x);
+            }
             o.R0 = o.R1 = o.R2 = o.R3 = null;
             o.V0 = o.V1 = o.V2 = o.V3 = 0;
             if (o.RX != null) Array.Clear(o.RX, 0, o.RX.Length);
             if (o.VX != null) Array.Clear(o.VX, 0, o.VX.Length);
-            if (StructFields != null) for (int i = 0; i < StructFields.Count; i++) o.SetRef(StructFields[i].Field, StructFields[i].Type.Renew(inner![i]));
+            for (int i = 0; i < n; i++)
+            {
+                var x = i == 0 ? a0 : i == 1 ? a1 : i == 2 ? a2 : i == 3 ? a3 : more![i - 4];
+                o.SetRef(sf![i].Field, sf[i].Type.Renew(x));
+            }
             return o;
         }
 

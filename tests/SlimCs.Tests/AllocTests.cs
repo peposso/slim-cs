@@ -116,6 +116,15 @@ public class AllocTests
     }
 
     [Fact]
+    public void StructWithStructFieldRenewedInPlace()
+    {
+        // a struct variable re-made in a loop: its box and the boxes of its struct fields are reused (Renew, P2-1)
+        var f = SlimScript.Compile<int, int>("n", "struct P { public int X; public string S; } struct Q { public P A; public P B; public int K; } int c = 0; for (int i = 0; i < n; i++) { var q = new Q(); q.A.X = i; q.B.S = \"s\"; c += q.A.X + q.B.S.Length + q.K; } c");
+        Assert.Equal(45 + 10, f(10));
+        Assert.Equal(0, PerCall("struct renew", () => f(10)));
+    }
+
+    [Fact]
     public void CapturingLambdaToTheHostStillGetsAFrame()
     {
         var list = new List<int> { 1, 2, 3, 4 };
