@@ -156,9 +156,9 @@ namespace SlimCs
                         case Op.StrEq: *(int*)(s + ip[1]) = (string?)refs[ip[2]] == (string?)refs[ip[3]] ? 1 : 0; ip += 4; continue;
                         case Op.StrNe: *(int*)(s + ip[1]) = (string?)refs[ip[2]] != (string?)refs[ip[3]] ? 1 : 0; ip += 4; continue;
                         case Op.ToStrI32: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.IntToString(*(int*)(s + ip[2])); ip += 3; continue;
-                        case Op.ToStrI64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = (*(long*)(s + ip[2])).ToString(System.Globalization.CultureInfo.InvariantCulture); ip += 3; continue;
-                        case Op.ToStrF32: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = (*(float*)(s + ip[2])).ToString(System.Globalization.CultureInfo.InvariantCulture); ip += 3; continue;
-                        case Op.ToStrF64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = (*(double*)(s + ip[2])).ToString(System.Globalization.CultureInfo.InvariantCulture); ip += 3; continue;
+                        case Op.ToStrI64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.LongToString(*(long*)(s + ip[2])); ip += 3; continue;
+                        case Op.ToStrF32: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.FloatToString(*(float*)(s + ip[2])); ip += 3; continue;
+                        case Op.ToStrF64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.DoubleToString(*(double*)(s + ip[2])); ip += 3; continue;
                         case Op.ToStrBool: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = VmHelpers.BoolToString(*(int*)(s + ip[2])); ip += 3; continue;
                         case Op.ToStrChar: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.CharToString(*(int*)(s + ip[2])); ip += 3; continue;
                         case Op.LdAddr: *(long*)(s + ip[1]) = (long)(s + ip[2]); ip += 3; continue;
@@ -450,9 +450,9 @@ namespace SlimCs
                             case Op.StrEq: *(int*)(s + ip[1]) = (string?)refs[ip[2]] == (string?)refs[ip[3]] ? 1 : 0; ip += 4; continue;
                             case Op.StrNe: *(int*)(s + ip[1]) = (string?)refs[ip[2]] != (string?)refs[ip[3]] ? 1 : 0; ip += 4; continue;
                             case Op.ToStrI32: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.IntToString(*(int*)(s + ip[2])); ip += 3; continue;
-                            case Op.ToStrI64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = (*(long*)(s + ip[2])).ToString(System.Globalization.CultureInfo.InvariantCulture); ip += 3; continue;
-                            case Op.ToStrF32: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = (*(float*)(s + ip[2])).ToString(System.Globalization.CultureInfo.InvariantCulture); ip += 3; continue;
-                            case Op.ToStrF64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = (*(double*)(s + ip[2])).ToString(System.Globalization.CultureInfo.InvariantCulture); ip += 3; continue;
+                            case Op.ToStrI64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.LongToString(*(long*)(s + ip[2])); ip += 3; continue;
+                            case Op.ToStrF32: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.FloatToString(*(float*)(s + ip[2])); ip += 3; continue;
+                            case Op.ToStrF64: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.DoubleToString(*(double*)(s + ip[2])); ip += 3; continue;
                             case Op.ToStrBool: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = VmHelpers.BoolToString(*(int*)(s + ip[2])); ip += 3; continue;
                             case Op.ToStrChar: System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = SmallStrings.CharToString(*(int*)(s + ip[2])); ip += 3; continue;
                             case Op.LdAddr: *(long*)(s + ip[1]) = (long)(s + ip[2]); ip += 3; continue;

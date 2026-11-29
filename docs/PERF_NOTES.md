@@ -1266,4 +1266,6 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   Vector3.SlimCsPtr -8.8% / -7.0%、MiniRay -7.6% / -1.7%、Stb -3.4% / +0.4%。ほぼ全部が速い側。
 - 教訓: **ホットパスから呼ぶ static メソッドは、静的フィールドを持たないクラスに置く**（または `[Il2CppEagerStaticClassConstruction]`）。
   クラスに静的フィールドを 1 つ足すだけで、そのクラスの全メソッドの呼び出し箇所に判定が入る（P2-3 の SmallStrings の件も同じ）。
+- 続き: 数値の文字列化（ToStrI64 / F32 / F64）の `CultureInfo.InvariantCulture` も使うたびに判定が付く（Vm.Exec に 3 か所）。
+  Eager の `SmallStrings` に一度だけ取り、`SmallStrings.LongToString` などで呼ぶ。Vm.Exec の判定は ScriptObject の 1 か所だけになった（機械語 0x3bfb → 0x3b84 B）。
 

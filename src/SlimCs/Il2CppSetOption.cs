@@ -26,14 +26,19 @@ namespace SlimCs
     internal static class SmallStrings
     {
         // strings of -128..255 and of chars 0..255, made once (a string is only told apart from an equal one by ReferenceEquals)
+        // read once here: CultureInfo.InvariantCulture is a class-initialization check at every use on IL2CPP
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+        public static string LongToString(long v) => v.ToString(Inv);
+        public static string FloatToString(float v) => v.ToString(Inv);
+        public static string DoubleToString(double v) => v.ToString(Inv);
         static readonly string?[] SmallInts = new string?[384];
         static readonly string?[] SmallChars = new string?[256];
 
         public static string IntToString(int v)
         {
             uint i = (uint)(v + 128);
-            if (i < 384u) return SmallInts[i] ??= v.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (i < 384u) return SmallInts[i] ??= v.ToString(Inv);
+            return v.ToString(Inv);
         }
 
         public static string CharToString(int c)
