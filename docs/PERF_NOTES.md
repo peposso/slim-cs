@@ -1193,3 +1193,13 @@ python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その
 - コンパイル（同じ記録の markers）: `IsNamespace` 36 回で 4.8 MB、`FindType` 3422 回で 4.4 MB、`GetExportedTypes` 0.66 MB、
   `AllMethods` イテレータ 1.83 MB。名前解決がアセンブリの型一覧を作り直している可能性（コンパイル時間 C5 と同じ根）。
 
+## 名前解決: GetAssemblies を呼ばない版番号、名前空間は新しいアセンブリだけ走査 (2026-11-29)
+
+- `FindType` はキャッシュの当たり判定のたびに `AppDomain.GetAssemblies()`（全アセンブリの新しい配列）を呼んでいた。
+  `AssemblyLoad` イベントで上げる `_asmVersion` と比べるだけにした。`IsNamespace` は見つからない名前のたびに全アセンブリから作り直していた
+  （Editor は `script eval` ごとにアセンブリが増える）ので、走査済みのアセンブリを覚えて新しい分だけ足す。
+- CoreCLR: Stb のコンパイル 41.73 → 41.46 MB / 204 → 194 ms。IL2CPP (ABBA 7 回): StbCompile 223.3 → 221.4 ms（ノイズ内）、59.7 → 58.2 MB。
+  アセンブリの多い Editor ほど効く（Deep Profile で `IsNamespace` 4.8 MB / `FindType` 4.4 MB だった）。
+- Stb の `CloneStruct`: Editor (Mono) の Deep Profile では 3 run で 11,352 回 / 885 KB だが、CoreCLR の prof では CloneS が 0 回
+  （バイトコードには 63 箇所ある）。実行環境でどの分岐を通るかが違う可能性。未解明。
+

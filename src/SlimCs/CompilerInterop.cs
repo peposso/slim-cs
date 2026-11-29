@@ -63,15 +63,20 @@ namespace SlimCs
         // ---------------- name resolution ----------------
 
         static readonly Dictionary<string, Type?> TypeCache = new Dictionary<string, Type?>();
-        static HashSet<string>? _namespaces;
-        static int _namespacesAsms, _typeCacheAsms; // the assembly count _namespaces was built from (rebuilt when more are loaded)
+        // Assembly loads bump _asmVersion: the caches check a number instead of calling AppDomain.GetAssemblies (a new array
+        // of every assembly on each call: 4.4 MB over one Stb compile in the Editor, docs/PERF_NOTES.md)
+        static int _asmVersion = 1, _typeCacheVersion;
+        static readonly HashSet<string> _namespaces = new HashSet<string>();
+        static readonly HashSet<System.Reflection.Assembly> _nsScanned = new HashSet<System.Reflection.Assembly>();
+        static int _nsVersion;
+        static Compiler() => AppDomain.CurrentDomain.AssemblyLoad += (_, __) => System.Threading.Interlocked.Increment(ref _asmVersion);
 
         static Type? FindType(string fullName)
         {
             lock (TypeCache)
             {
-                if (TypeCache.TryGetValue(fullName, out var t) && (t != null || AppDomain.CurrentDomain.GetAssemblies().Length == _typeCacheAsms)) return t;
-                _typeCacheAsms = AppDomain.CurrentDomain.GetAssemblies().Length; // a miss is retried once more assemblies are loaded
+                if (TypeCache.TryGetValue(fullName, out var t) && (t != null || _asmVersion == _typeCacheVersion)) return t;
+                _typeCacheVersion = _asmVersion; // a miss is retried once more assemblies are loaded
                 t = Type.GetType(fullName);
                 if (t == null)
                     foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
@@ -90,20 +95,18 @@ namespace SlimCs
         {
             lock (TypeCache)
             {
-                var asms = AppDomain.CurrentDomain.GetAssemblies();
-                if (_namespaces == null || (_namespacesAsms != asms.Length && !_namespaces.Contains(ns)))
+                if (_namespaces.Contains(ns)) return true;
+                if (_nsVersion == _asmVersion) return false;
+                _nsVersion = _asmVersion;
+                // only the assemblies not scanned yet (the Editor loads one per script eval)
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
                 {
-                    _namespacesAsms = asms.Length;
-                    _namespaces = new HashSet<string>();
-                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-                    {
-                        if (asm.IsDynamic) continue;
-                        Type[] types;
-                        try { types = asm.GetExportedTypes(); } catch { continue; }
-                        foreach (var t in types)
-                            for (var n = t.Namespace; !string.IsNullOrEmpty(n); n = n!.Contains('.') ? n.Substring(0, n.LastIndexOf('.')) : null)
-                                _namespaces.Add(n!);
-                    }
+                    if (asm.IsDynamic || !_nsScanned.Add(asm)) continue;
+                    Type[] types;
+                    try { types = asm.GetExportedTypes(); } catch { continue; }
+                    foreach (var t in types)
+                        for (var n = t.Namespace; !string.IsNullOrEmpty(n); n = n!.Contains('.') ? n.Substring(0, n.LastIndexOf('.')) : null)
+                            if (!_namespaces.Add(n!)) break; // its parents are in already
                 }
                 return _namespaces.Contains(ns);
             }
