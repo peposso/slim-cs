@@ -20,6 +20,7 @@ namespace SlimCs
             long t = System.Diagnostics.Stopwatch.GetTimestamp();
             Ticks[_prev] += t - _last;
             _last = t;
+            if ((uint)op >= 1024u) return; // Ext sub-ops mapped above the table (900 + sub, ...) must stay below 1024
             Ops[op]++; Pairs[_prev * 1024 + op]++; _prev = op;
         }
 

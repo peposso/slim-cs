@@ -133,8 +133,8 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     public sealed unsafe class ScriptProgram
     {
-        readonly int[] _code;
-        internal readonly int* _codePtr; // unmanaged copy of _code (no pinning per call)
+        readonly int _codeLen;
+        internal readonly int* _codePtr; // the bytecode in unmanaged memory (no pinning per call; no managed copy is kept)
         internal readonly object?[] _pool;
         readonly int _valCount, _refCount, _lambdas;
         internal readonly int[] _params;
@@ -166,7 +166,7 @@ namespace SlimCs
         internal SlimScript? Engine; // null: compiled by the static entry points (exceptions leave as they are)
         internal int Nul; // Nullable<T> (kept in a ref slot) by position: bit i = parameter i, bit 31 = result (see SlotOf.Hot)
         internal EhEntry[]? Eh; // exception table; null when the script has no try (plain, faster VM loop)
-        internal int[] Code => _code;
+        internal int[] Code => new Span<int>(_codePtr, _codeLen).ToArray(); // a copy (Disassemble, tools)
         internal int ValCount => _valCount;
         internal long[] ConstInit => _constInit;
         internal int[] ParamSlots => _params;
@@ -177,7 +177,7 @@ namespace SlimCs
         internal ScriptProgram(int[] code, object?[] pool, int valCount, int refCount, Type resultType, int[] paramSlots, long[] constInit)
         {
             _constInit = constInit;
-            _code = code;
+            _codeLen = code.Length;
             _codePtr = (int*)Marshal.AllocHGlobal(code.Length * sizeof(int));
             code.AsSpan().CopyTo(new Span<int>(_codePtr, code.Length));
             _pool = pool;
@@ -373,6 +373,7 @@ namespace SlimCs
         public string Disassemble()
         {
             var sb = new System.Text.StringBuilder();
+            var _code = Code;
             for (int i = 0; i < _code.Length;)
             {
                 int op = _code[i];

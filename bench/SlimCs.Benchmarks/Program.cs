@@ -23,7 +23,7 @@ static class Dump
     {
         const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
         var prog = (ScriptProgram)typeof(SlimScript).GetMethod("CompileProgram", F)!.Invoke(null, new object[] { src, "n", typeof(int), typeof(long) })!;
-        var code = (int[])typeof(ScriptProgram).GetField("_code", F)!.GetValue(prog)!;
+        var code = (int[])typeof(ScriptProgram).GetProperty("Code", F)!.GetValue(prog)!;
         if (Environment.GetEnvironmentVariable("DUMP_AT") is string at)
         {
             // the source line of each code offset (PosMap: pairs of end offset, source position)
