@@ -40,6 +40,7 @@ SlimBindings.MissingAotHint = h => Debug.LogWarning(h);            // 遅い経�
 - delegate は非ジェネリックメソッド（`Fn<T1,TR>.Invoke` 等）に bind する。ジェネリックメソッドへの delegate は CoreCLR で instantiating stub を経由して遅い。
 - 引数は `Unsafe.Write` でフレームへ直接書き込む（ボクシングなし）。delegate 引数/戻り値の型の名前空間は自動で using される。
 - フレームはプログラムごとに 1 個固定（速度優先）。再入時のみ新フレーム。**同一 delegate のマルチスレッド同時呼び出しは非サポート**。
+- `SlimScript` のインスタンス（Parse / Begin / SetGlobal）はスレッドセーフではない（名前の表・グローバルを共有する）。static の Run / Compile は何も共有しない。
 
 ## プロジェクト構成
 

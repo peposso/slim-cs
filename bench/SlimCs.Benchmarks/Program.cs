@@ -10,6 +10,7 @@ using SlimCs;
 if (args.Length > 0 && args[0] == "quick") { if (args.Length > 1) Quick.Only = args[1]; Quick.Run(); return; }
 if (args.Length > 0 && args[0] == "ctime") { for (int i = 0; i < 8; i++) { long a0 = GC.GetAllocatedBytesForCurrentThread(); var sw = System.Diagnostics.Stopwatch.StartNew(); SlimScript.Compile<int, long>("n", SlimCs.Workloads.StbBench.Script); Console.WriteLine($"Stb compile {sw.Elapsed.TotalMilliseconds:F0} ms, {(GC.GetAllocatedBytesForCurrentThread() - a0) / 1024} KB"); }
     return; }
+if (args.Length > 0 && args[0] == "ctypes") { CompileAllocs.Run(args.Length > 1 ? int.Parse(args[1]) : 30); return; }
 if (args.Length > 1 && args[0] == "dump") { Dump.Run(System.IO.File.ReadAllText(args[1])); return; }
 #if SLIMCS_PROF
 if (args.Length > 0 && args[0] == "prof") { ProfRun.Run(args); return; }

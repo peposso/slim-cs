@@ -314,7 +314,7 @@ namespace SlimCs
                 m.M = new Member { Kind = MemberKind.Property, Property = prop, IsStatic = isStatic };
                 return m.Type = Unerase(prop.PropertyType, isStatic ? null : tt, prop.GetGetMethod(true));
             }
-            if (AllMethods(owner, flags).Any(x => x.Name == m.Name))
+            if (MethodsNamed(owner, flags, m.Name).Length > 0)
             {
                 m.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = owner, IsStatic = isStatic };
                 return m.Type = TMethodGroup;
@@ -378,6 +378,20 @@ namespace SlimCs
                     if (p.Name == name && p.GetIndexParameters().Length == 0) return p;
             if (owner.IsInterface) return owner.GetProperty(name, flags);
             return null;
+        }
+
+        static readonly Dictionary<(Type, BindingFlags, string), MethodInfo[]> MethodsByName = new Dictionary<(Type, BindingFlags, string), MethodInfo[]>();
+
+        /// <summary>AllMethods named name, cached (Type.GetMethods makes a new array of all of them on every call).</summary>
+        static MethodInfo[] MethodsNamed(Type owner, BindingFlags flags, string name)
+        {
+            lock (MethodsByName)
+            {
+                if (MethodsByName.TryGetValue((owner, flags, name), out var r)) return r;
+                var l = new List<MethodInfo>();
+                foreach (var m in AllMethods(owner, flags)) if (m.Name == name) l.Add(m);
+                return MethodsByName[(owner, flags, name)] = l.ToArray();
+            }
         }
 
         static IEnumerable<MethodInfo> AllMethods(Type owner, BindingFlags flags)
@@ -711,7 +725,7 @@ namespace SlimCs
             }
             MethodInfo? method = null;
             if (g.Extensions == null)
-                method = PickOverload(Expand(AllMethods(g.DeclaringType!, flags).Where(x => x.Name == callee.Name), explicitArgs, c.Args), c.Args);
+                method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, c.Args), c.Args);
             bool viaExtension = false;
             if (method == null && !g.IsStatic)
             {
@@ -722,7 +736,7 @@ namespace SlimCs
                 method = PickOverload(Expand(exts, explicitArgs, args2), args2);
                 if (method != null) { c.Args.Clear(); c.Args.AddRange(args2); viaExtension = true; }
             }
-            if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? AllMethods(g.DeclaringType!, flags).Where(x => x.Name == callee.Name) : g.Extensions), c.Pos);
+            if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? MethodsNamed(g.DeclaringType!, flags, callee.Name) : g.Extensions), c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
                 throw new SlimCsException($"戻り値の型 '{method.ReturnType}' は使えません", c.Pos);
             FinalizeRefArgs(method, c.Args, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type);

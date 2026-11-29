@@ -4,7 +4,11 @@ using System.Runtime.CompilerServices;
 
 namespace SlimCs
 {
-    /// <summary>Entry points: run a script string, or compile it to a delegate.</summary>
+    /// <summary>
+    /// Entry points: run a script string, or compile it to a delegate.
+    /// An instance is not thread safe: parse with it (Parse, Begin, Evaluate) and SetGlobal from one thread at a time.
+    /// The static Run / Compile share nothing and can be called from any thread.
+    /// </summary>
     public sealed class SlimScript
     {
         // values the host passes in (SetGlobal). Scripts read them and cannot assign them

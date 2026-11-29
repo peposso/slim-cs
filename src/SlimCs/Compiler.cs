@@ -885,6 +885,13 @@ namespace SlimCs
             return c;
         }
 
+        /// <summary>Whether a script class's base list names the interface (a loop: a lambda here would make Bind allocate a closure on every call).</summary>
+        bool ListsInterface(List<string> bases, Type to)
+        {
+            foreach (var b in bases) if (b == to.Name || b == to.FullName || ResolveType(b) == to) return true;
+            return false;
+        }
+
         Type Bind(Expr e)
         {
             if (e.Type != null) return e.Type;
@@ -1072,7 +1079,7 @@ namespace SlimCs
                     // a script object cast to a host interface its class lists (`class P : IDisposable`): stays the class, so
                     // the interface's methods are the class's own (`((IDisposable)p).Dispose()` of a using statement)
                     if (t is ScriptClassType sct && ce.To.IsInterface && _classBases.TryGetValue(sct, out var bases)
-                        && bases.Exists(b => b == ce.To.Name || b == ce.To.FullName || ResolveType(b) == ce.To))
+                        && ListsInterface(bases, ce.To))
                         return ce.Type = ce.To = t;
                     if (!ExplicitlyConvertible(t, ce.To)) throw new SlimCsException($"{Name(t)} を {Name(ce.To)} にキャストできません", ce.Operand.Pos);
                     return ce.Type = ce.To;
@@ -1389,6 +1396,17 @@ namespace SlimCs
             _posMap.Add(_code.Count); _posMap.Add(pos);
         }
 
+        /// <summary>
+        /// `x = v` / `x op= v` into the box x already holds (Recycle). A method of its own: the lambda's closure would otherwise be
+        /// made on every call of Into (it captures Into's pattern variable).
+        /// </summary>
+        bool RecycleAssign(AssignExpr a, Local rl, Type lt) => Recycle(rl, a.Compound ?? a.Value, a.Pos, t =>
+        {
+            if (a.Compound == null) IntoAs(a.Value, t, lt);
+            else if (a.Compound.Type == lt) Binary(a.Compound, t);
+            else { int c2 = Temp(a.Compound.Type!); Binary(a.Compound, c2); EmitConvert(t, c2, a.Compound.Type!, lt); }
+        });
+
         void Into(Expr e, int dst)
         {
             IntoCore(e, dst);
@@ -1486,12 +1504,7 @@ namespace SlimCs
                     if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
                     else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
                     var lt = a.Target.Type!;
-                    if (dst < 0 && a.Target is NameExpr { Local: { } rl } && Recycle(rl, a.Compound ?? a.Value, a.Pos, t =>
-                        {
-                            if (a.Compound == null) IntoAs(a.Value, t, lt);
-                            else if (a.Compound.Type == lt) Binary(a.Compound, t);
-                            else { int c2 = Temp(a.Compound.Type!); Binary(a.Compound, c2); EmitConvert(t, c2, a.Compound.Type!, lt); }
-                        })) return;
+                    if (dst < 0 && a.Target is NameExpr { Local: { } rl } && RecycleAssign(a, rl, lt)) return;
                     if (a.Compound == null) IntoAs(a.Value, slot, lt);
                     else
                     {
