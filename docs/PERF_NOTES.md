@@ -1042,3 +1042,8 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 - incremental GC では参照の書き込みすべてに書き込みバリアが付く（`RefSlot` 経由のストアも含む）。VM は `refs[]` へのストアが多いので、ネイティブ以上に影響を受ける。
 - 計測の既定は Unity の既定（オン）のまま。利用者向けには「GC スパイクが許容できるならオフで 2〜4 割速い」と案内できる。
 - VM 側の改善の方向: オンのままでも、参照スロットへの不要なストア（同じ値の再書き込み、`null` クリア）を減らすと効く可能性がある。
+
+## 呼び出しヘルパーの null / 範囲チェック無効化は効果なし (2026-11-29)
+
+- `Enter` / `CopyKind` / `CopyArgsSaved` / `ReturnRecursive` と `Frame` / `LambdaInfo` に `Il2CppSetOption(NullChecks/ArrayBoundsChecks, false)`。
+  生成 C++ で `Enter` に NullCheck が 24 個あったため。IL2CPP (ABBA 7 回): BinTrees 158.1 → 156.6 ms (-1%), Fib / Call / MiniRay / AStar もノイズ内。採用しない。
