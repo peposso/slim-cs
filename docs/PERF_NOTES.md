@@ -1100,9 +1100,9 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
   `_code` の二重保持の解消 / `Prof.Hit` のガード
 - 見送り:
   - B2 run アリーナ: BinTrees の時間は CallF/RetF/RetJ が 70%、NewObj は 22%。アリーナは 1 run 分（67 MB）を抱え込む。
-  - B4 virtual のメソッドスロット方式: 派生 3 個以上の virtual 呼び出しがベンチに無く、効果を測れない。
+  - B4 virtual のメソッドスロット方式: Virtual workload（派生 4）で 1 呼び出し約 16.7 ns、大半は呼び出し自体で `JTypeEq` 連鎖は数 ns（下の「B4 / C2 を測るスクリプトで再判定」）。
   - B5 再帰の退避先の変更: IL2CPP +32%（下の一覧）。
-  - C2 `LambdaHint` の再コンパイル削減: ベンチのスクリプトはどれも再試行 0 回（MiniJson / Png / Qoi / Stb / AStar）。
+  - C2 `LambdaHint` の再コンパイル削減: ベンチのスクリプトはどれも再試行 0 回。再試行 8 回の合成スクリプトでもコンパイル 2.3 ms。
   - C3 `PoolIndex` の Dictionary 化: 単体計測でノイズ内。型推論で `_pool` を巻き戻すので整合の手間が増える。
   - C5 `FindExtensions`: 初回だけ（IL2CPP 11.5 ms）。
   - Ext のホット sub-op（ToI16 / LdOF4X / LdOFRefX / StOF4X）を `case Op.Ext:` 内で実行: IL2CPP Stb +6% / +3%、Png +2% / +23%。取り消し。
@@ -1126,6 +1126,7 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
   - P0-5 `Evaluate<T>`: 24 B は結果が object のスクリプト自身の box。
   - P1-3 キャプチャ環境の分離: 残るのは Stb の形だけ。アクセスが 1 段間接になる代償に見合わない。
   - P2-2 object ローカル / P2-4 `SetGlobal` の box 再利用: 既存の box の中身を書き換えるので、以前の値を持つ側から見える値が変わる。
+  - struct コピー（CloneS）の削減: Recycle の下では必要なコピー。Recycle をやめると Stb の割り当てが 5 倍（下の「Stb の struct コピー」）。
 - 回帰テスト: `AllocTests`, `ConcatLoopTests`（漏れる経路で前の run の値を保つことも検査）。
 - 監査の数字（変更前、CoreCLR / 1 呼び出し）: キャプチャ付きラムダ 560 B、ホストへ返す 504 B、再入 338 B / 段、foreach List 40 B、
   ref/out 24 B、`CallR` 約 2 KB、`s += "x"` ×100 12.5 KB、struct の Renew 88 B。
