@@ -1236,4 +1236,9 @@ python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その
 - IL2CPP (`-Base HEAD`, ABBA 7 回 ×2): BinTrees 154.0 → 138.0 (-10%), 163.6 → 140.8 (-14%)、BinTreesHost -11% / -11%、Fib -6% / -5%。
   Virtual（新 workload、派生 4 クラスの virtual 呼び出し）+12% / +9% は、ホットループが `JTypeEq` + 速い `CallGo` で PushSlow / ReturnSlow を通らないので無関係（配置か揺れ）。
 - Virtual: CoreCLR でネイティブ比 6.5x（0.445 / 2.882 ms）。
+- 書き込みバリアの確認: ReturnSlow / Restore の call 先 `il2cpp_value_box+0x20` は pdb の publics で `Il2CppCodeGenWriteBarrier`（+0）。
+  ほかは `memmove` と `il2cpp_codegen_initialize_runtime_metadata`。
+- 追加で試したもの（取り消し）: Restore で退避側の参照を null に戻さない。IL2CPP BinTrees -3% / -6%、BinTreesHost -4% / -5%、Fib -6% / +8%。
+  基準（2 回とも同じ向きに 10% 以上）に届かず、プールが古い参照を持ち続ける副作用もあるので不採用。
+- Virtual の +10% は揺れだった: 同じ組み合わせの次の計測では -8% / -27%（符号が入れ替わる）。
 
