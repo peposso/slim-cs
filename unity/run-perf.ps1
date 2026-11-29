@@ -156,8 +156,10 @@ if ($Mode -eq 'rutt') {
         Build-Player $cur $scriptsOnly (Join-Path $results 'build.log')
         Export-VmCpp
         # machine-code layout of the dispatch loop (docs/PERF_NOTES.md): warn when MSVC fell back to the slow tail block
-        python (Join-Path $root 'tools/check_vm_layout.py') $cur (Join-Path $results 'Vm_Exec.asm') | Out-Host
+        python (Join-Path $root 'tools/check_vm_layout.py') $cur (Join-Path $results 'Vm_Exec.asm') | ForEach-Object { "cur  $_" } | Out-Host
         if ($LASTEXITCODE -eq 2) { Write-Warning 'Vm.Exec dispatch uses the slow tail-block layout (expect +10-25% on VM-bound workloads)' }
+        # the start offset within a 64B line moves cases across lines: a prev/cur difference here alone gives +-10-20% on some workloads
+        if (Test-Path $prev) { python (Join-Path $root 'tools/check_vm_layout.py') $prev | ForEach-Object { "prev $_" } | Out-Host }
     }
 
     $hasPrev = Test-Path (Join-Path $prev 'test.exe')

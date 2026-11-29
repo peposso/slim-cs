@@ -1005,5 +1005,15 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 
 - `tools/vm_case_layout.py` で prev / cur の QSort 上位 11 命令の case を比較: サイズ・命令数・関数先頭からのオフセットはほぼ同一（+6B ずれが一部）。
 - 違いは `Vm.Exec` の開始番地: prev `0x...940`（64B 境界）、cur `0x...a60`（32B ずれ）。リンカが前に置く関数の大きさで決まり、VM の変更では制御できない。
-- つまり AddJLeI64 / AddJLtI64 の case 追加そのものではなく、関数アライメントの運。QSort ±7〜18% 程度はこの種の揺れとして扱う。
+- （下の節で訂正）当初は関数アライメントの運と推定したが、番地を固定しても同程度に揺れたので、原因はこれと断定できない。
 - 同じ番地ずれでも、case の並び（どの case が 64B 線をまたぐか）が workload ごとに勝ち負けを入れ替える（Span / ListFor は逆に -20%）。
+
+## `Vm.Exec` の番地を固定（/ORDER）しても ±15% は残る (2026-11-29)
+
+- `PerfBuild.ConfigureIl2Cpp` で `--linker-flags=/ORDER:@Assets/Editor/vm_order.txt` を渡し、`Vm.Exec` を .text の先頭（4 KB 境界、`0x180333000`）に置く。
+  関数名は `extern "C"` の `Vm_Exec_m<hash>`（シグネチャが変わるとハッシュが変わる → vm_order.txt の更新が必要。外れても単に効かないだけ）。
+- `run-perf.ps1` は cur / prev の開始番地 (`%64`) を表示する。
+- 同一コード・同一番地 (`-Base HEAD -Full`, ABBA 7 回) でも Span +16%, Qoi +16%, Lambda -18%, GenMethod +15%。Native 同士も MiniRay +12%, NBody -12%。
+  → この PC の揺れは関数配置では説明できない（熱・クロック・バックグラウンド等）。7 ラウンドでも単一 workload の 15% 未満の差は判定に使わない。
+  効果の判定は「狙った workload が 2 回の独立した run で同じ向きに 10% 以上」を目安にする（Sieve の AddJLeI64 は -8.5 / -11 / -11%）。
+- /ORDER はコスト 0 で変数を 1 つ減らすので残す。

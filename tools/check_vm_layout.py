@@ -43,7 +43,7 @@ def main():
     hot, n = targets.most_common(1)[0]
     where = hot - start
     tail = where > size // 2
-    print(f'layout: {"TAIL (slow, 2 jmps/op)" if tail else "top (good)"}  hot jmp target +{where:#x} of {size:#x} bytes, {n} jumps'
+    print(f'layout: {"TAIL (slow, 2 jmps/op)" if tail else "top (good)"}  start {start:#x} (%64 = {start % 64}), hot jmp target +{where:#x} of {size:#x} bytes, {n} jumps'
           + (f' -> {out}' if out else ''))
     return 2 if tail else 0
 

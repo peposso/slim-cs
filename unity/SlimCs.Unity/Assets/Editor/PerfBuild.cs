@@ -22,6 +22,10 @@ public static class PerfBuild
         PlayerSettings.SetManagedStrippingLevel(Target, ManagedStrippingLevel.Minimal);
         PlayerSettings.SetApiCompatibilityLevel(Target, Api);
         PlayerSettings.SetScriptingDefineSymbols(Target, "");
+        // Vm.Exec first in .text (a 4 KB-aligned start): its 64-byte line offset otherwise moves with the size of the code before it
+        // and shifts some workloads by 10-20% between builds (docs/PERF_NOTES.md). The name is extern "C" (no C++ mangling).
+        var order = System.IO.Path.GetFullPath("Assets/Editor/vm_order.txt");
+        PlayerSettings.SetAdditionalIl2CppArgs($"--linker-flags=\"/ORDER:@{order}\"");
         PlayerSettings.runInBackground = true;
         PlayerSettings.fullScreenMode = UnityEngine.FullScreenMode.Windowed;
         PlayerSettings.defaultScreenWidth = 640;
@@ -68,6 +72,8 @@ public static class PerfBuild
         finally
         {
             AssetDatabase.DeleteAsset(scenePath);
+            PlayerSettings.SetAdditionalIl2CppArgs(""); // the /ORDER path is machine-specific: not left in ProjectSettings
+            AssetDatabase.SaveAssets();
         }
     }
 
@@ -114,6 +120,8 @@ public static class PerfBuild
         finally
         {
             AssetDatabase.DeleteAsset(scenePath);
+            PlayerSettings.SetAdditionalIl2CppArgs(""); // the /ORDER path is machine-specific: not left in ProjectSettings
+            AssetDatabase.SaveAssets();
         }
     }
 
