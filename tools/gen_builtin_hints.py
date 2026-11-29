@@ -11,6 +11,7 @@ ARGS = {
     2: ['long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
     3: ['long', 'float', 'Abi.F3'],
     4: ['long', 'float'],
+    5: ['long'],  # Array.Copy(Array, int, Array, int, int), Buffer.BlockCopy, Array.Copy-like helpers
 }
 # return classes per arity (None = void; ushort: char results such as string[i], Convert.ToChar, char.ToUpper)
 RETS = {
@@ -19,6 +20,7 @@ RETS = {
     2: [None, 'byte', 'ushort', 'int', 'long', 'float', 'double', 'Abi.F2', 'Abi.F3', 'Abi.F4'],
     3: [None, 'byte', 'int', 'long', 'float', 'Abi.F3'],
     4: [None, 'int', 'long', 'float'],
+    5: [None, 'int', 'long'],
 }
 KINDS = ['PS', 'PV', 'PC']  # static, struct instance, class instance; ctors: PV void (struct), PN (class)
 

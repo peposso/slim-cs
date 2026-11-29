@@ -662,6 +662,9 @@ namespace SlimCs
             AotHint.PSF4<float, float, float, float, int>();
             AotHint.PSF4<float, float, float, float, long>();
             AotHint.PSF4<float, float, float, float, float>();
+            AotHint.PSA5<long, long, long, long, long>();
+            AotHint.PSF5<long, long, long, long, long, int>();
+            AotHint.PSF5<long, long, long, long, long, long>();
             AotHint.PVF0<byte>();
             AotHint.PVF0<ushort>();
             AotHint.PVF0<int>();
@@ -1317,6 +1320,9 @@ namespace SlimCs
             AotHint.PVF4<float, float, float, float, int>();
             AotHint.PVF4<float, float, float, float, long>();
             AotHint.PVF4<float, float, float, float, float>();
+            AotHint.PVA5<long, long, long, long, long>();
+            AotHint.PVF5<long, long, long, long, long, int>();
+            AotHint.PVF5<long, long, long, long, long, long>();
             AotHint.PCF0<byte>();
             AotHint.PCF0<ushort>();
             AotHint.PCF0<int>();
@@ -1972,6 +1978,9 @@ namespace SlimCs
             AotHint.PCF4<float, float, float, float, int>();
             AotHint.PCF4<float, float, float, float, long>();
             AotHint.PCF4<float, float, float, float, float>();
+            AotHint.PCA5<long, long, long, long, long>();
+            AotHint.PCF5<long, long, long, long, long, int>();
+            AotHint.PCF5<long, long, long, long, long, long>();
             AotHint.PNA1<long>();
             AotHint.PNA1<float>();
             AotHint.PNA1<double>();
@@ -2057,6 +2066,7 @@ namespace SlimCs
             AotHint.PNA4<float, float, long, float>();
             AotHint.PNA4<float, float, float, long>();
             AotHint.PNA4<float, float, float, float>();
+            AotHint.PNA5<long, long, long, long, long>();
             AotHint.LambdaA1<int>();
             AotHint.LambdaA1<float>();
             AotHint.LambdaA1<bool>();

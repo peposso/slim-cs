@@ -984,3 +984,11 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
      → 約 205 ms (最初から −68%)。
 - 生成されるバイトコードは同じ (全ワークロードで命令数の変化 0%)。
 - IL2CPP Win (StbCompile の行、変更前のビルドとの ABBA、3 回): 1,478 → 255 ms (−82.7%)。リフレクションが遅い IL2CPP のほうが効果が大きい。
+
+## run-perf.ps1 -Base / 5 引数の AotHint (2026-11-29)
+
+- `run-perf.ps1 -Base <commit>`: prev を `git worktree` で取り出した `<commit>` の src からビルドする（stash / checkout 不要、作業ツリーの未追跡ファイルが混ざらない）。
+- 同一コード同士 (`-Base HEAD`, 1 ラウンド) でも workload ごとに ±10-20% 出る: 判断は 3 ラウンド以上の中央値で。
+- Stb の `Array.Copy(Array, int, Array, int, int)` は共有形 `PSA5<long x5>` で、BuiltinHints に 5 引数の形が無く遅い経路だった。
+  gen_builtin_hints.py に 5 引数 (long のみ、戻り void/int/long) を追加。呼び出し回数が少なく時間差は測定ノイズ内。
+- missing AotHint は cur のものだけ exit code に反映（-Base の prev が古いヒント集合なのは想定内）。

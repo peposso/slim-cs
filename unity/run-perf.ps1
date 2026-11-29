@@ -17,6 +17,7 @@
   ./unity/run-perf.ps1                 # build + A/B 5 rounds
   ./unity/run-perf.ps1 -SkipBuild      # re-measure the existing prev/cur
   ./unity/run-perf.ps1 -Rounds 10 -Full
+  ./unity/run-perf.ps1 -Base HEAD~1    # prev = SlimCs built from that commit (git worktree), cur = working tree
 #>
 param(
     [ValidateSet('rutt', 'utf')] [string] $Mode = 'rutt',
@@ -25,7 +26,8 @@ param(
     [switch] $SkipBuild,
     [switch] $Full,
     [string] $Only = 'SlimCs,Native',  # rutt: workload name filter passed to the player
-    [switch] $All                      # rutt: run every engine (slow: ~20 min)
+    [switch] $All,                     # rutt: run every engine (slow: ~20 min)
+    [string] $Base = ''                # rutt: build prev from src/ of this commit instead of keeping the previous cur
 )
 $ErrorActionPreference = 'Stop'
 if ($All) { $Only = '' }
@@ -40,10 +42,10 @@ function Get-EditorPath {
     return "C:/Program Files/Unity/Hub/Editor/$ver/Editor/Unity.exe"
 }
 
-function Update-SlimCsDll {
-    dotnet build (Join-Path $root 'src/SlimCs') -c Release --nologo -v q | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
-    $out = Join-Path $root 'src/SlimCs/bin/Release/netstandard2.1'
+function Update-SlimCsDll([string] $srcRoot = $root) {
+    dotnet build (Join-Path $srcRoot 'src/SlimCs') -c Release --nologo -v q | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($srcRoot)" }
+    $out = Join-Path $srcRoot 'src/SlimCs/bin/Release/netstandard2.1'
     $dst = Join-Path $proj 'Assets/Plugins/SlimCs'
     New-Item -ItemType Directory -Force $dst | Out-Null
     foreach ($f in 'SlimCs.dll', 'SlimCs.pdb', 'System.Runtime.CompilerServices.Unsafe.dll') {
@@ -62,10 +64,10 @@ function Update-SlimCsDll {
     Copy-Item (Join-Path $root 'tools/wasm/WacsTranspilerRuntime/bin/Release/netstandard2.1/Wacs.Transpiler.Lib.dll') $wacsDst -Force
     Copy-Item (Join-Path $root 'tools/wasm/netstandard/MiniRayLinked.dll') $wacsDst -Force
     Copy-Item (Join-Path $nuget 'wacs.hostbindings.abstractions/0.3.0/lib/netstandard2.0/Wacs.HostBindings.Abstractions.dll') $wacsDst -Force
-    dotnet build (Join-Path $root 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'dotnet build (generator) failed' }
+    dotnet build (Join-Path $srcRoot 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "dotnet build (generator) failed ($srcRoot)" }
     # the .meta next to it (tracked) labels it RoslynAnalyzer
-    Copy-Item (Join-Path $root 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
+    Copy-Item (Join-Path $srcRoot 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
 }
 
 function Export-VmCpp {
@@ -87,6 +89,14 @@ function Export-VmCpp {
     Write-Warning 'Vm_Exec not found in il2cppOutput'
 }
 
+function Build-Player([string] $dir, [bool] $scriptsOnly, [string] $log) {
+    $extra = if ($scriptsOnly) { @('--args', '-scriptsOnly') } else { @() }
+    Write-Host ("build $(Split-Path $dir -Leaf): " + $(if ($scriptsOnly) { 'scripts only' } else { 'full' }))
+    unity build $proj --target StandaloneWindows64 --execute-method PerfBuild.BuildRutt -o (Join-Path $dir 'test.exe') @extra `
+        --allow-dirty-build --no-provenance --no-tail --log-file $log --non-interactive | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "build failed (see $log)" }
+}
+
 $script:MissingHints = @()
 
 function Invoke-Player([string] $dir, [string] $log) {
@@ -101,8 +111,10 @@ function Invoke-Player([string] $dir, [string] $log) {
     $expected = @($hints | Where-Object { $_ -match 'DlcVec' })
     $hints = @($hints | Where-Object { $_ -notmatch 'DlcVec' })
     if ($expected.Count -gt 0 -and -not $script:DlcNoted) { Write-Host "(Dlc: $($expected.Count) calls without AotHint, as intended)"; $script:DlcNoted = $true }
-    foreach ($h in $hints) { Write-Warning "[NG] missing AotHint (slow fallback measured): $h" }
-    if ($hints.Count -gt 0) { $script:MissingHints += $hints }
+    # prev (e.g. -Base) may lack hints added since: report it, but only cur decides the exit code
+    $tag = Split-Path $dir -Leaf
+    foreach ($h in $hints) { Write-Warning "[NG] ${tag}: missing AotHint (slow fallback measured): $h" }
+    if ($hints.Count -gt 0 -and $tag -eq 'cur') { $script:MissingHints += $hints }
     if ($p.ExitCode -ne 0) {
         Get-Content $log | Select-String '^\[NG\]' | ForEach-Object { Write-Warning $_.Line }
         Write-Warning "player reported failures: $dir (log: $log)"
@@ -119,18 +131,29 @@ if ($Mode -eq 'rutt') {
     $cur = Join-Path $players 'cur'
     $prev = Join-Path $players 'prev'
     if (-not $SkipBuild) {
-        Update-SlimCsDll
         $exists = Test-Path (Join-Path $cur 'test.exe')
         $scriptsOnly = $exists -and -not $Full
-        if ($exists) {
+        if ($Base) {
+            # prev from a clean checkout of $Base: no stash, no stale files from the working tree
+            $sha = (git -C $root rev-parse --verify "$Base^{commit}")
+            if ($LASTEXITCODE -ne 0) { throw "unknown commit: $Base" }
+            $wt = Join-Path ([System.IO.Path]::GetTempPath()) "slimcs-base-$($sha.Substring(0, 10))"
+            if (Test-Path $wt) { git -C $root worktree remove --force $wt 2>$null; Remove-Item -Recurse -Force $wt -ErrorAction SilentlyContinue }
+            git -C $root worktree add --detach $wt $sha | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "git worktree add failed ($Base)" }
+            try {
+                Write-Host "prev = $Base ($($sha.Substring(0, 7)))"
+                Update-SlimCsDll $wt
+                Build-Player $prev ((Test-Path (Join-Path $prev 'test.exe')) -and -not $Full) (Join-Path $results 'build-prev.log')
+            } finally {
+                git -C $root worktree remove --force $wt | Out-Host
+            }
+        } elseif ($exists) {
             if (Test-Path $prev) { Remove-Item -Recurse -Force $prev }
             Copy-Item -Recurse $cur $prev
         }
-        $extra = if ($scriptsOnly) { @('--args', '-scriptsOnly') } else { @() }
-        Write-Host ('build: ' + $(if ($scriptsOnly) { 'scripts only' } else { 'full' }))
-        unity build $proj --target StandaloneWindows64 --execute-method PerfBuild.BuildRutt -o (Join-Path $cur 'test.exe') @extra `
-            --allow-dirty-build --no-provenance --no-tail --log-file (Join-Path $results 'build.log') --non-interactive | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "build failed (see $results/build.log)" }
+        Update-SlimCsDll
+        Build-Player $cur $scriptsOnly (Join-Path $results 'build.log')
         Export-VmCpp
         # machine-code layout of the dispatch loop (docs/PERF_NOTES.md): warn when MSVC fell back to the slow tail block
         python (Join-Path $root 'tools/check_vm_layout.py') $cur (Join-Path $results 'Vm_Exec.asm') | Out-Host
