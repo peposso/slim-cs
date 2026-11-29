@@ -74,6 +74,7 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 
 **主な対応範囲**
 - 変数（`var` / 型指定）、すべての演算子、`if` / `while` / `do` / `for` / `foreach` / `switch` 文 / `break` / `continue` / `return`
+- `switch` 式（定数・`< 0` などの関係演算子・`and` / `or` / `not`・`Circle c` などの型のパターン・`var x`・`when`）
 - 数値リテラル（16 進・2 進・`_` 区切り・サフィックス）、文字列（エスケープ、`@"..."`、`$"..."` の補間と書式）
 - クラス（フィールド、コンストラクタ、`: this(...)` / `: base(...)`、メソッド、プロパティ、static メンバー、継承、`virtual` / `override` / `abstract`、演算子のオーバーロード、ホストのインターフェースの実装）
 - struct（C# と同じ値の意味）、enum、スクリプトのジェネリック型（使われる型引数ごとに展開）
@@ -84,7 +85,7 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 - `using` / `namespace`、`#if` / `#elif` / `#else` / `#endif` / `#region` など
 - C# の型・メソッド・プロパティ・インデクサ・ジェネリックメソッド（明示・推論）
 
-**対応していないもの:** `switch` 式、`async` / `await`、`yield`（イテレーター）、`goto`、`unsafe` / ポインタ、`record` など。
+**対応していないもの:** 多次元配列、`catch ... when`、`async` / `await`、`yield`（イテレーター）、`goto`、`unsafe` / ポインタ、`record` など。
 細かい仕様（スクリプトの struct のメモリ上の持ち方など）は [PLAN.md](PLAN.md)、動作の実例は [tests/SlimCs.Tests](tests/SlimCs.Tests) にあります。
 
 ## 性能

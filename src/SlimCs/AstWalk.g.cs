@@ -129,6 +129,11 @@ namespace SlimCs
                 case StructCopyExpr x:
                     if (x.Operand != null) Walk(x.Operand, f);
                     break;
+                case SwitchExpr x:
+                    if (x.Subject != null) Walk(x.Subject, f);
+                    if (x.Hole != null) Walk(x.Hole, f);
+                    if (x.Arms != null) foreach (var e in x.Arms) { if (e.Item1 != null) Walk(e.Item1, f); if (e.Item2 != null) Walk(e.Item2, f); if (e.Item3 != null) Walk(e.Item3, f); }
+                    break;
                 case SwitchStmt x:
                     if (x.Value != null) Walk(x.Value, f);
                     if (x.Sections != null) foreach (var e in x.Sections) { if (e.Item1 != null) foreach (var y in e.Item1) if (y != null) Walk(y, f); if (e.Item2 != null) foreach (var y in e.Item2) if (y != null) Walk(y, f); }

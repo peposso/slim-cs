@@ -153,6 +153,7 @@ namespace SlimCs
                 case IndexExpr x: x.Indexer = null; x.ScriptGet = null; x.CachedArr = x.CachedIdx = -1; break;
                 case LambdaExpr x: x.DelegateType = null; break;
                 case TupleExpr x: x.New = null; break;
+                case SwitchExpr x: x.ArmLocals = null; break;
                 case SpanExpr x: x._copy = null; break;
                 case IsExpr x: x.Decl = null; break;
                 case CallExpr x:
@@ -994,6 +995,8 @@ namespace SlimCs
                     tu.New = n;
                     return tu.Type = Bind(n);
                 }
+                case SwitchExpr se:
+                    return BindSwitch(se);
                 case ThrowExpr te:
                 {
                     var tt = Bind(te.Value);
@@ -1141,6 +1144,41 @@ namespace SlimCs
                 }
             }
             throw new InvalidOperationException(e.GetType().Name);
+        }
+
+        /// <summary>A switch expression: the arms' tests are bools on Hole; the result is the type every arm's value converts to.</summary>
+        Type BindSwitch(SwitchExpr se)
+        {
+            var st = Bind(se.Subject);
+            if (st == TVoid || IsMarker(st)) throw new SlimCsException("値のない式です", se.Subject.Pos);
+            se.Hole.Type = st;
+            se.ArmLocals = new Local?[se.Arms.Count];
+            Type? rt = null;
+            bool sawNull = false;
+            for (int i = 0; i < se.Arms.Count; i++)
+            {
+                var (test, guard, value, decl, declType, pos) = se.Arms[i];
+                if (test != null && Bind(test) != TBool) throw new SlimCsException("このパターンは値と比べられません", pos);
+                int mark = PushScope();
+                if (decl != null)
+                {
+                    var dt = declType == null ? st : ResolveTypeOrThrow(declType, pos);
+                    if (declType != null && !IsRef(dt)) throw new SlimCsException($"switch 式で変数に受けられる型は参照型だけです ({Name(dt)})", pos);
+                    Alias(decl, dt, -1);
+                    se.ArmLocals[i] = _locals[decl];
+                }
+                if (guard != null && Bind(guard) != TBool) throw new SlimCsException("when の条件は bool でなければなりません", guard.Pos);
+                var vt = Bind(value);
+                PopAliases(mark);
+                if (value is ThrowExpr) continue;
+                if (vt == TVoid || IsMarker(vt)) throw new SlimCsException("値のない式です", value.Pos);
+                if (vt == TNull) { sawNull = true; continue; }
+                if (rt == null || ImplicitlyConvertible(rt, vt) && !ImplicitlyConvertible(vt, rt)) rt = vt;
+                else if (!ImplicitlyConvertible(vt, rt) && !ConstFits(value, rt)) throw new SlimCsException($"switch 式の腕の型が合いません ({Name(rt)} と {Name(vt)})", value.Pos);
+            }
+            if (rt == null) rt = sawNull ? typeof(object) : throw new SlimCsException("switch 式に値の腕がありません", se.Pos);
+            if (sawNull && !IsRef(rt)) throw new SlimCsException($"null は {Name(rt)} の腕にできません", se.Pos);
+            return se.Type = rt;
         }
 
         Type BindIs(IsExpr ie)
@@ -1573,6 +1611,25 @@ namespace SlimCs
                         }
                     }
                     if (dst >= 0) EmitMove(dst, slot, type);
+                    return;
+                }
+                case SwitchExpr se:
+                {
+                    se.Hole.Slot = Any(se.Subject);
+                    if (dst < 0 && type != TVoid) dst = Temp(type);
+                    var end = new Label();
+                    for (int i = 0; i < se.Arms.Count; i++)
+                    {
+                        var (test, guard, value, _, _, _) = se.Arms[i];
+                        var next = new Label();
+                        if (test != null) Jump(test, false, next);
+                        if (se.ArmLocals![i] is Local al) al.Slot = se.Hole.Slot;
+                        if (guard != null) Jump(guard, false, next);
+                        if (value is ThrowExpr) Into(value, -1); else IntoAs(value, dst, type);
+                        EmitJump(Op.Jmp, end);
+                        Mark(next);
+                    }
+                    Mark(end);
                     return;
                 }
                 case CondExpr c:

@@ -98,6 +98,17 @@ namespace SlimCs
     /// <summary>`target?.access`: Access is the chain after `?.`, applied to Hole (which reads the evaluated target).</summary>
     internal sealed class NullCondExpr : Expr { public Expr Target = null!; public HoleExpr Hole = null!; public Expr Access = null!; }
     internal sealed class HoleExpr : Expr { public int Slot = -1; }
+    /// <summary>
+    /// `subject switch { pattern [when guard] => value, ... }`: Hole reads the subject (evaluated once). An arm's Test is an
+    /// expression on Hole (null: `_` / `var x`); DeclName (`T x` / `var x`) is another name for Hole's slot while the guard and
+    /// the value are evaluated (a reference type, or the subject's own type).
+    /// </summary>
+    internal sealed class SwitchExpr : Expr
+    {
+        public Expr Subject = null!; public HoleExpr Hole = null!;
+        public List<(Expr? Test, Expr? Guard, Expr Value, string? DeclName, string? DeclTypeName, int Pos)> Arms = new List<(Expr?, Expr?, Expr, string?, string?, int)>();
+        internal Local?[]? ArmLocals; // the DeclName aliases (their slot is Hole's, set when the code is emitted)
+    }
 
     internal abstract class Stmt { public int Pos; }
     internal sealed class BlockStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }

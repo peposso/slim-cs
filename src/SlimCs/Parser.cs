@@ -1651,6 +1651,7 @@ namespace SlimCs
         Expr Binary(int minPrec)
         {
             var left = Unary();
+            while (Cur.Kind == Tk.Keyword && Cur.Text == "switch" && IsPunct(1, "{")) left = SwitchExpression(left);
             while (true)
             {
                 if (Cur.Kind == Tk.Keyword && (Cur.Text == "is" || Cur.Text == "as"))
@@ -1689,6 +1690,62 @@ namespace SlimCs
         }
 
         // ---- value patterns: `x is 3`, `x is > -3 and < 2`, `x is not 3 and not 4` (x: re-read for each test) ----
+
+        /// <summary>`subject switch { ... }` (at `switch`): the arms in order, a throwing arm last unless one takes everything.</summary>
+        Expr SwitchExpression(Expr subject)
+        {
+            var kw = Next(); Expect("{");
+            var se = new SwitchExpr { Pos = kw.Pos, Subject = subject };
+            var hole = se.Hole = new HoleExpr { Pos = kw.Pos };
+            bool all = false;
+            while (!Accept("}"))
+            {
+                if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                int pos = Cur.Pos;
+                Expr? test = null; string? decl = null, declType = null;
+                if (Cur.Kind == Tk.Ident && Cur.Text == "_" && (IsPunct(1, "=>") || IsWhen(1))) Next();
+                else if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && Peek(1).Kind == Tk.Ident && (IsPunct(2, "=>") || IsWhen(2))) { Next(); decl = Next().Text; }
+                else if (TypePattern(out var tt, out var tn, out var name))
+                {
+                    var ie = new IsExpr { Pos = pos, Operand = hole, T = tt, TName = tn };
+                    test = ie;
+                    if (name != null) { decl = name; declType = tn ?? tt!.FullName; }
+                }
+                else test = PatOr(hole);
+                Expr? guard = null;
+                if (IsWhen(0)) { Next(); guard = Expression(); }
+                Expect("=>");
+                var value = Expression();
+                if (test == null && guard == null) all = true;
+                se.Arms.Add((test, guard, value, decl, declType, pos));
+                if (!Accept(",")) { Expect("}"); break; }
+            }
+            if (!all) // C# throws SwitchExpressionException: no arm matched
+                se.Arms.Add((null, null, new ThrowExpr { Pos = kw.Pos, Value = new NewExpr { Pos = kw.Pos, TypeName = "System.InvalidOperationException",
+                    Args = { new LitExpr { Pos = kw.Pos, Value = "switch 式に合う腕がありません", Type = typeof(string) } } } }, null, null, kw.Pos));
+            return se;
+        }
+
+        bool IsWhen(int k) => Peek(k).Kind == Tk.Ident && Peek(k).Text == "when";
+
+        /// <summary>
+        /// A type pattern at the cursor: `T name` (then =>, when), or a bare `T` that is a keyword type or a script class
+        /// (other names are values: Color.Red). Leaves the cursor where it was when it is not one.
+        /// </summary>
+        bool TypePattern(out Type? type, out string? typeName, out string? name)
+        {
+            type = null; typeName = null; name = null;
+            int at = _p, depth = _depth;
+            bool keyword = Cur.Kind == Tk.Keyword;
+            string first = Cur.Text;
+            if (!(Cur.Kind == Tk.Ident || keyword) || Cur.Kind == Tk.Literal) return false;
+            try { TypeRef(out type, out typeName); }
+            catch (SlimCsException) { _p = at; _depth = depth; return false; }
+            if (Cur.Kind == Tk.Ident && Cur.Text != "when" && Cur.Text != "and" && Cur.Text != "or" && (IsPunct(1, "=>") || IsWhen(1))) { name = Next().Text; return true; }
+            if ((Is("=>") || IsWhen(0)) && (keyword || ScanOf.Classes.Contains(first))) return true;
+            _p = at; _depth = depth; type = null; typeName = null;
+            return false;
+        }
 
         bool IsValuePattern()
         {
