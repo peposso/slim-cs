@@ -167,6 +167,16 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P1-1. キャプチャ付きラムダのエスケープ解析（560 B → 0 B）
 
+**第 1 段 済 (2026-11-29)**: 宣言された関数だけが外側の変数を読み、無名ラムダが 1 つもなく、関数が値として読まれない
+（`h = G`、`l.Add(G)` などの emit がない）プログラムは `FreshFrames` にしない。デリゲートが run の外に出る経路はこの 2 つだけ
+（`MkLambda` は無名ラムダと関数宣言でしか出ない。ホストが script を呼び返すのはデリゲート経由のみ）。
+- ベンチ: AStar / MiniJson / Png / Qoi が `FreshFrames` でなくなった（Stb は残る）。関数が外側の変数を読むスクリプトは 0 B / run。
+- テスト: `AllocTests.FunctionReadingOuterVariableReusesTheFrame` と、漏れる 4 経路（関数を値に、関数を呼ぶラムダ、ホストへ渡す、
+  キャプチャ付きラムダ）が前の run の値を保つ `EscapingDelegatesKeepTheirRun`（判定を壊すと 4 件とも落ちることを確認）。
+- IL2CPP (`-Base`, 7 回): AStar / MiniJson / Png / Qoi / Foreach / Dict に悪化なし（ノイズ内）。
+- 残り: 無名ラムダがローカルにだけ入って呼ばれるもの（`Func<int,int> g = x => x + k; g(i)`）は未対応（320 B）。
+
+
 `FreshFrames` を「**外へ漏れるキャプチャ付きラムダがあるとき**」だけ立てる。
 
 - 判定: ラムダ値が (a) ホスト呼び出しの引数、(b) フィールド / 配列 / クラスのメンバーへの保存、

@@ -48,6 +48,31 @@ public class AllocTests
     }
 
     [Fact]
+    public void FunctionReadingOuterVariableReusesTheFrame()
+    {
+        // only direct calls of G: no delegate outlives the run, so the frame is reused (P1-1)
+        var f = SlimScript.Compile<int, int>("n", "int k = n; int G(int x) => x + k; int R(int d) => d == 0 ? k : R(d - 1) + 1; int s = 0; for (int i = 0; i < 10; i++) s += G(i); s + R(3)");
+        Assert.Equal(45 + 10 * 2 + 2 + 3, f(2));
+        Assert.Equal(45 + 10 * 7 + 7 + 3, f(7));
+        Assert.Equal(0, PerCall("function reads outer variable", () => f(3)));
+    }
+
+    // a delegate that escapes keeps the variables of its own run (a frame per run, as before)
+    [Theory]
+    [InlineData("int k = n; int G(int x) => x + k; Func<int, int> h = G; h")]                          // function as a value
+    [InlineData("int k = n; int G(int x) => x + k; Func<int, int> h = x => G(x); h")]                  // a lambda that calls it
+    [InlineData("int k = n; int G(int x) => x + k; var l = new List<Func<int, int>>(); l.Add(G); l[0]")] // passed to the host
+    [InlineData("int k = n; Func<int, int> h = x => x + k; h")]                                         // a capturing lambda
+    public void EscapingDelegatesKeepTheirRun(string src)
+    {
+        var f = SlimScript.Compile<int, Func<int, int>>("n", "using System; using System.Collections.Generic; " + src);
+        var h1 = f(100);
+        var h2 = f(200);
+        Assert.Equal(101, h1(1));
+        Assert.Equal(201, h2(1));
+    }
+
+    [Fact]
     public void CapturingLambdaFrame()
     {
         // FreshFrames: a new frame per call; its call-record array is no longer part of it (P0-1)

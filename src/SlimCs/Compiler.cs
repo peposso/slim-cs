@@ -151,7 +151,7 @@ namespace SlimCs
                 foreach (var l in c._globals.Values)
                     globals[gi++] = new GlobalSlot { G = l.Global!, Slot = l.Slot, Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
             }
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures, PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Source = source, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
+            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Source = source, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
         /// <summary>Which parameters (bit i) and the result (bit 31) are Nullable&lt;T&gt;: they live in ref slots.</summary>
@@ -1263,7 +1263,7 @@ namespace SlimCs
         int Any(Expr e)
         {
             Bind(e);
-            if (e is NameExpr n) return n.Local!.Slot;
+            if (e is NameExpr n) { if (n.Local!.Func != null) _fnValue = true; return n.Local.Slot; }
             if (e is HoleExpr hole) return hole.Slot;
             if (e is MemberExpr me) return AnyMember(me);
             if (e is LitExpr lit && lit.Value != null && !IsRef(e.Type!) && !IsStruct(e.Type!)) return ConstSlot(lit.Value);
@@ -1400,7 +1400,8 @@ namespace SlimCs
                     if (dst >= 0) EmitConst(dst, lit.Value, type);
                     return;
                 case NameExpr n:
-                    if (dst >= 0) EmitMove(dst, n.Local!.Slot, type);
+                    if (n.Local!.Func != null) _fnValue = true;
+                    if (dst >= 0) EmitMove(dst, n.Local.Slot, type);
                     return;
                 case MemberExpr me:
                     IntoMember(me, dst);
@@ -2204,6 +2205,10 @@ namespace SlimCs
         // ---- the result of a script that declares no result type (Run / Evaluate) ----
 
         bool _captures;                                     // a lambda uses a variable declared outside it
+        // A delegate that may outlive the run: an anonymous lambda, or a declared function's delegate read as a value
+        // (f = G, list.Sort(G)). Without either, only direct calls run the functions, all inside the run, so the frame can
+        // be reused even when a function reads a variable of the code around it (docs/GC.md P1-1).
+        bool _anonLambda, _fnValue;
         bool _inferTop;                                     // the script's result type is inferred
         readonly List<Type> _resTypes = new List<Type>();   // pass 1: the types of everything that can be the result
         bool InferTop => _inferTop && _lamDepth == 0;
