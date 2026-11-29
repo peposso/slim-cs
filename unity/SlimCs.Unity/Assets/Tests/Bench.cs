@@ -50,6 +50,33 @@ namespace SlimCs.PerfTests
             return true;
         }
 
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+        // IL2CPP has no allocation counter (GetAllocatedBytesForCurrentThread is 0): the GC is off for the one call, so the
+        // growth of the used heap is what it allocated (Boehm rounds each object up to 16 bytes)
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern void il2cpp_gc_disable();
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern void il2cpp_gc_enable();
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern long il2cpp_gc_get_used_size();
+
+        static string AllocOf(Action action)
+        {
+            il2cpp_gc_disable();
+            try
+            {
+                long u0 = il2cpp_gc_get_used_size();
+                action();
+                return (il2cpp_gc_get_used_size() - u0) + "B";
+            }
+            finally { il2cpp_gc_enable(); }
+        }
+#else
+        static string AllocOf(Action action)
+        {
+            long b0 = GC.GetAllocatedBytesForCurrentThread();
+            action();
+            return (GC.GetAllocatedBytesForCurrentThread() - b0) + "B";
+        }
+#endif
+
         public static void Run(string name, Action action)
         {
             if (PerformanceTest.Active != null)
@@ -63,16 +90,8 @@ namespace SlimCs.PerfTests
             }
 
             for (int i = 0; i < Warmup; i++) action();
-            // bytes allocated by one call after warm-up (docs/PERF_NOTES.md (GC); CoreCLR: AllocTests). IL2CPP has no per-thread counter
-            // (GetAllocatedBytesForCurrentThread is 0): the heap's growth, "gc" when a collection ran in between
-            string alloc;
-            {
-                int gc0 = GC.CollectionCount(0);
-                long t0 = GC.GetTotalMemory(false), b0 = GC.GetAllocatedBytesForCurrentThread();
-                action();
-                long b = GC.GetAllocatedBytesForCurrentThread() - b0, t = GC.GetTotalMemory(false) - t0;
-                alloc = b > 0 ? b + "B" : GC.CollectionCount(0) != gc0 ? "gc" : t + "B";
-            }
+            // bytes allocated by one call after warm-up (CoreCLR: AllocTests)
+            string alloc = AllocOf(action);
             var samples = new List<double>(Measurements);
             var sw = new Stopwatch();
             for (int i = 0; i < Measurements; i++)

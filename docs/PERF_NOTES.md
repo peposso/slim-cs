@@ -1155,3 +1155,12 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
   - なお、この計測は JIT 階層化の影響を受けたため、ウォームアップを増やした専用ハーネスで再測する価値はある。
 
 ---
+
+## IL2CPP の割り当て量: GC を止めて使用ヒープの増分 (2026-11-29)
+
+- `Bench.AllocOf`: `il2cpp_gc_disable` → `il2cpp_gc_get_used_size` の差 → `il2cpp_gc_enable`（`[DllImport("__Internal")]`）。
+  IL2CPP には累計割り当てのカウンタが無く（`GC.GetAllocatedBytesForCurrentThread` は常に 0）、GC が途中で走ると増分が意味を失うため。
+- 粒度は 4 KB 程度（使用ブロック単位）。数百 B の割り当ては 0 B に見えうる。小さい割り当ての回帰は CoreCLR の `AllocTests` で見る。
+- 例（Win IL2CPP, 1 回）: BinTrees 76.7 MB（CoreCLR 68.5 MB）、BinTreesHost 32.5 MB、MiniJson 13.5 MB / Ptr 11.7 MB、StbCompile 50.9 MB、
+  Stb 1.1 MB、AStar 426 KB、Png 377 KB、Dict 328 KB、Concat 20 KB、Fib / Foreach / Lambda 0 B。
+
