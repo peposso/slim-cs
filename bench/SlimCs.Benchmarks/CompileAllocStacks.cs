@@ -10,16 +10,33 @@ using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using SlimCs;
 
 /// <summary>
-/// `cstacks [top] [frames]`: what the compile of the Stb script allocates, by type and by the SlimCs method that allocates it
+/// `cstacks [top] [frames] [workload]`: what the compile of the Stb script (or, with a workload name, runs of that script)
+/// allocates, by type and by the SlimCs method that allocates it
 /// (GC AllocationTick samples, one per ~100 KB, with their stacks: an EventPipe session on this process, read with TraceEvent).
 /// The frames of List / HashSet / Dictionary / reflection are skipped up to the first SlimCs one.
 /// </summary>
 static class CompileAllocStacks
 {
-    public static void Run(int top, int frames)
+    // the bench `prof` programs (name, script, n)
+    static readonly (string Name, string Src, int N)[] Programs =
+    {
+        ("AStar", SlimCs.Workloads.AStar.Script, 40), ("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, 2000),
+        ("Qoi", SlimCs.Workloads.QoiBench.Script, 256), ("Png", SlimCs.Workloads.PngBench.Script, 128), ("Stb", SlimCs.Workloads.StbBench.Script, 1),
+        ("Fnv", SlimCs.Workloads.Fnv.Script, 100000), ("Sieve", SlimCs.Workloads.Sieve.Script, 2000000), ("Dict", SlimCs.Workloads.DictCount.Script, 200000),
+    };
+
+    public static void Run(int top, int frames, string? workload)
     {
         string src = SlimCs.Workloads.StbBench.Script;
-        SlimScript.Compile<int, long>("n", src); // warm up (type caches, extension index, JIT)
+        Action work = () => SlimScript.Compile<int, long>("n", src);
+        if (workload != null)
+        {
+            var (name, wsrc, n) = Array.Find(Programs, p => p.Name == workload);
+            if (name == null) throw new ArgumentException($"no workload {workload}: {string.Join(", ", Programs.Select(p => p.Name))}");
+            var f = SlimScript.Compile<int, long>("n", wsrc);
+            work = () => f(n);
+        }
+        work(); // warm up (type caches, extension index, JIT, first-run frames)
         var file = Path.Combine(Path.GetTempPath(), "slimcs-cstacks.nettrace");
         var providers = new[]
         {
@@ -31,7 +48,7 @@ static class CompileAllocStacks
         using (var session = client.StartEventPipeSession(providers, requestRundown: true))
         {
             var copy = System.Threading.Tasks.Task.Run(() => { using var fs = File.Create(file); session.EventStream.CopyTo(fs); });
-            for (int i = 0; i < N; i++) SlimScript.Compile<int, long>("n", src);
+            for (int i = 0; i < N; i++) work();
             session.Stop();
             copy.Wait();
         }
@@ -59,7 +76,7 @@ static class CompileAllocStacks
             var key = $"{type}  <-  {(path.Count == 0 ? "?" : string.Join(" <- ", path))}";
             bySite[key] = bySite.GetValueOrDefault(key) + bytes;
         }
-        Console.WriteLine($"sampled {all / N / 1024} KB a compile");
+        Console.WriteLine($"sampled {all / N / 1024} KB a {(workload == null ? "compile" : "run")}");
         foreach (var kv in bySite.OrderByDescending(kv => kv.Value).Take(top))
             Console.WriteLine($"{kv.Value / N / 1024,7} KB  {100.0 * kv.Value / all,5:F1}%  {kv.Key}");
     }

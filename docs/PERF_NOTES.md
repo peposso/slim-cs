@@ -1319,3 +1319,10 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - One compile pass instead of two: not done. Pass 1 decides more than the constants: the outer frame's size and every
   lambda's frame size (pass 2 places the lambda frames from them: _lamVal / _lamSizes). One pass would need every slot
   operand relocated after the fact.
+- `bench cstacks [top] [frames] <workload>` (AStar, MiniJson, Qoi, Png, Stb, Fnv, Sieve, Dict): the same for runs of a script
+  (CoreCLR, 5 runs after one warm-up). What runs allocate is almost all the script's own data, not the VM:
+  - Png 385 KB a run, Qoi 882 KB: byte[] the script makes (new byte[], host calls returning arrays, `a[x..y]` copies in ScriptRanges.Slice).
+  - MiniJson 8.6 MB: the strings / StringBuilders / dictionaries of the JSON itself.
+  - Stb 1.0 MB: the script's arrays, plus ScriptObject.CloneStruct 228 KB and ScriptType.Alloc 167 KB (script structs are
+    ScriptObjects: a copy of a struct value is a new object). The one VM-side candidate: copies that are only read
+    (passed to a method that does not change or keep them) could share the object.
