@@ -285,6 +285,8 @@ namespace SlimCs
                         case Op.MulAddI32: *(int*)(s + ip[1]) = unchecked(*(int*)(s + ip[2]) * *(int*)(s + ip[3]) + *(int*)(s + ip[4])); ip += 5; continue;
                         case Op.LdChar: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (str == null || i >= (uint)str.Length) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str[(int)i]; } ip += 4; continue;
                         case Op.StrLen: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; } ip += 3; continue;
+                        case Op.AddJLtI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) < *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
+                        case Op.AddJLeI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) <= *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
                         default: VmHelpers.BadOpcode(*ip); return;
                     }
                 }
@@ -580,6 +582,8 @@ namespace SlimCs
                             case Op.MulAddI32: *(int*)(s + ip[1]) = unchecked(*(int*)(s + ip[2]) * *(int*)(s + ip[3]) + *(int*)(s + ip[4])); ip += 5; continue;
                             case Op.LdChar: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (str == null || i >= (uint)str.Length) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str[(int)i]; } ip += 4; continue;
                             case Op.StrLen: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; } ip += 3; continue;
+                            case Op.AddJLtI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) < *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
+                            case Op.AddJLeI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) <= *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
                             default: VmHelpers.BadOpcode(*ip); return;
                         }
                     }

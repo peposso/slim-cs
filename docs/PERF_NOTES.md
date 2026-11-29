@@ -992,3 +992,11 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 - Stb の `Array.Copy(Array, int, Array, int, int)` は共有形 `PSA5<long x5>` で、BuiltinHints に 5 引数の形が無く遅い経路だった。
   gen_builtin_hints.py に 5 引数 (long のみ、戻り void/int/long) を追加。呼び出し回数が少なく時間差は測定ノイズ内。
 - missing AotHint は cur のものだけ exit code に反映（-Base の prev が古いヒント集合なのは想定内）。
+
+## `AddJLeI64` / `AddJLtI64`: long ループ変数の back-edge 融合 (2026-11-29)
+
+- Sieve の内側ループ `for (long j = ...; j <= n; j += i)` は `StElemU8; AddI64; JLeI64` の 3 命令 → `StElemU8; AddJLeI64` の 2 命令。
+  (ロードマップ A3-b の `AddI64I32` / `JLeI64I32` は、A3-a/c で変換がループ外に出たため不要になっていた。)
+- IL2CPP Win (`-Base HEAD`, ABBA 7 回): Sieve 22.58 → 20.05 ms (-11%)。
+- **case の位置で他の workload が動く**: 新しい case を `AddImmJ..I32` の直後に置くと QSort が 2 回連続 +15〜18%（Span / ListFor は -20〜30%）。
+  ops リストの末尾に移すと QSort +7%、他はほぼ改善側。新しい融合命令はまず末尾に置いて計測する。

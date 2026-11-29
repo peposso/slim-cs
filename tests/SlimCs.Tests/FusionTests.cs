@@ -16,6 +16,10 @@ public class FusionTests
     [InlineData("var a = new long[] { 5, 6 }; a[0] = a[1]; (int)(a[0] + a[1])", 12)]
     [InlineData("var a = new int[2]; try { a[0] = a[2]; return 0; } catch (IndexOutOfRangeException) { return 7; }", 7)]
     [InlineData("int[] a = null; var b = new int[1]; try { b[0] = a[0]; return 0; } catch (NullReferenceException) { return 8; } catch (Exception) { return 9; }", -1)]
+    // long loop back-edge (AddJLeI64 / AddJLtI64)
+    [InlineData("long s = 0; int k = 3; long n = 20; for (long j = 2; j <= n; j += k) s += j; (int)s", 2 + 5 + 8 + 11 + 14 + 17 + 20)]
+    [InlineData("long s = 0; long k = 4; long n = 20; for (long j = 0; j < n; j += k) s += j; (int)s", 0 + 4 + 8 + 12 + 16)]
+    [InlineData("int c = 0; long k = 5; for (long j = 9; j <= 3; j += k) c++; c", 0)]
     // argument pairs + call results (Mov12x2, MovJmp*)
     [InlineData("int Add(int x, int y) => x + y; long L(long x, long y) => x * y; Add(2, 3) + (int)L(4, 5)", 25)]
     public void Fused(string src, int expected)

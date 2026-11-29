@@ -327,7 +327,7 @@ git worktree remove --force ..\SlimCs-exp
 - [x] A1 `LdElem4 + Jcc`（副作用なしの右辺のみ）
 - [x] A2 `MulAddI32`
 - [x] A3-a インデックスの `I64ToI32` 省略
-- [ ] A3-b `AddI64I32` / `JLeI64I32`
+- [x] A3-b → 変換は A3-a/c で消えていたので、代わりに `AddJLeI64` / `AddJLtI64`（Sieve -11%）
 - [x] A3-c 簡易 LICM（変換のループ外 hoist）
 - [x] A4 `StrLenJLtI32` → `.Length` のループ外出しで代替 (`LdCharI64` は未実装)
 - [x] A5 `AddOF4` (`AddFld4` は未実装)

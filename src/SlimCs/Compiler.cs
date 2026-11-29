@@ -497,7 +497,7 @@ namespace SlimCs
 
         void Emit(int op, int a, int b, int c)
         {
-            if ((op == Op.AddI32 || op == Op.AddI32Imm) && a == b) _lastAdd = _code.Count; // v += step: may fuse with the jump that follows
+            if ((op == Op.AddI32 || op == Op.AddI32Imm || op == Op.AddI64) && a == b) _lastAdd = _code.Count; // v += step: may fuse with the jump that follows
             _code.Add(ExtOp(op)); _code.Add(a); _code.Add(b); _code.Add(c);
         }
 
@@ -527,7 +527,9 @@ namespace SlimCs
             if (_lastAdd >= 0 && _lastAdd == _code.Count - 4 && _barrier <= _lastAdd && args.Length == 2
                 && _code[_lastAdd + 1] == args[0] && _code[_lastAdd + 2] == args[0])
             {
-                int fusedAdd = FusedAddJump(op, _code[_lastAdd] == Op.AddI32Imm);
+                int fusedAdd = _code[_lastAdd] == Op.AddI64
+                    ? (op == Op.JLeI64 ? Op.AddJLeI64 : op == Op.JLtI64 ? Op.AddJLtI64 : -1)
+                    : FusedAddJump(op, _code[_lastAdd] == Op.AddI32Imm);
                 if (fusedAdd >= 0)
                 {
                     int step = _code[_lastAdd + 3];
