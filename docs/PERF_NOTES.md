@@ -1218,3 +1218,10 @@ python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その
 - 比較実験（一時的なスイッチ、取り消し済み）: Recycle を止め、「Recycle するから in-place」の判定も外すと（コピーは共有できる側に倒れる）、
   CoreCLR で Stb 998 KB → 4,842 KB / run、13.6 → 14.8 ms。MiniJson / Png は割り当て同じ。box の上書き再利用は今の方が明確に得。
 
+## B4 / C2 を測るスクリプトで再判定 (2026-11-29)
+
+- B4（派生 4 クラスの virtual `Area()` を 1000 要素 × 200 回、CoreCLR）: 3.34 ms、1 呼び出し約 16.7 ns。
+  BinTrees の CallF/RetF 往復（約 35 ns）と同じ桁で、時間は呼び出しそのもの。`JTypeEq` の連鎖は数 ns なのでメソッドスロット方式の利得は小さい。見送りのまま。
+- C2（`var fK = x => x * k + n;` を 8 個、それぞれ呼び出しで型が決まる = 再試行 8 回）: コンパイル 2.28 ms。
+  再試行が効くのは大きなスクリプトで推論が何度も起きる場合だけで、ベンチには無い。見送りのまま。
+
