@@ -196,6 +196,9 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P1-2. 再入フレームのプール（338 B/段 → 約 0 B）
 
+**済 (2026-11-29)**: `ScriptProgram._spare`（最大 16）。10 段の再入で 0 B（`AllocTests.ReentrantRunsReuseSpareFrames`、途中で例外が出ても再利用できる）。
+上限 8 では 10 段で 2 個ずつ新規確保（272 B）になったので 16。
+
 `!FreshFrames` のとき、`RentSlow()` の再入用 Frame をプログラムごとのフリーリストから取る。
 
 - `Frame` は `Unwind(0)` で `Top` / `Calls` / `Depth` を戻し、`Return` でプールへ。

@@ -203,13 +203,28 @@ namespace SlimCs
         {
             if (FreshFrames) return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
             if (_frame == null) { _frame = new Frame(this, _valCount, _refCount, _constInit, _lambdas); _busy = true; return _frame; }
+            // a re-entrant run (script -> C# -> the same script): a frame from the spares, else a new one (docs/GC.md P1-2)
+            if (_nSpare > 0) { var sp = _spare![--_nSpare]!; _spare[_nSpare] = null; return sp; }
             return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
         }
+
+        // frames of re-entrant runs, kept for the next one (as _frame is: lambdas of a run that ended share their slots)
+        Frame?[]? _spare;
+        int _nSpare;
+        const int MaxSpare = 16; // re-entrant depth kept without allocating (each spare holds its value block)
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Return(Frame f)
         {
             if (f == _frame) _busy = false;
+            else if (!FreshFrames) ReturnSpare(f);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void ReturnSpare(Frame f)
+        {
+            if (_nSpare == MaxSpare) return;
+            (_spare ??= new Frame?[MaxSpare])[_nSpare++] = f;
         }
 
         ~ScriptProgram() => Marshal.FreeHGlobal((IntPtr)_codePtr);

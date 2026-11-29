@@ -87,6 +87,24 @@ public class AllocTests
     }
 
     [Fact]
+    public void ReentrantRunsReuseSpareFrames()
+    {
+        // script -> host callback -> the same script, 10 deep: each level needs its own frame; they come from the spares (P1-2)
+        Func<Func<int, int>, int, int> f = null!;
+        f = SlimScript.Compile<Func<int, int>, int, int>("cb", "n", "int a = n * 2; int r = n == 0 ? 0 : n + cb(n - 1); r + a - n * 2");
+        Func<int, int> cb = null!;
+        cb = n => f(cb, n);
+        Assert.Equal(55, f(cb, 10));
+        Assert.Equal(55, f(cb, 10));
+        // an exception on the way down leaves the frames in a usable state
+        Func<int, int> bad = null!;
+        bad = n => n == 3 ? throw new InvalidOperationException() : f(bad, n);
+        Assert.Throws<InvalidOperationException>(() => f(bad, 6));
+        Assert.Equal(55, f(cb, 10));
+        Assert.Equal(0, PerCall("re-entrant x10", () => f(cb, 10)));
+    }
+
+    [Fact]
     public void CapturingLambdaToTheHostStillGetsAFrame()
     {
         var list = new List<int> { 1, 2, 3, 4 };
