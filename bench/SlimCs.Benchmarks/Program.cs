@@ -112,6 +112,7 @@ static class Quick
         Work("Fannkuch", SlimCs.Workloads.Fannkuch.Script, n => SlimCs.Workloads.Fannkuch.Native(n), 9);
         Work("NBody", SlimCs.Workloads.NBody.Script, n => SlimCs.Workloads.NBody.Native(n), 200000);
         Work("BinTrees", SlimCs.Workloads.BinaryTrees.Script, n => SlimCs.Workloads.BinaryTrees.Native(n), 12);
+        Work("Virtual", SlimCs.Workloads.VirtualCalls.Script, n => SlimCs.Workloads.VirtualCalls.Native(n), 200);
         Work("BinTreesHost", SlimCs.Workloads.BinaryTrees.ScriptHost, n => SlimCs.Workloads.BinaryTrees.Native(n), 12);
         Work("AStar", SlimCs.Workloads.AStar.Script, n => SlimCs.Workloads.AStar.Native(n), 40);
         // everyday algorithms (Algorithms.cs)

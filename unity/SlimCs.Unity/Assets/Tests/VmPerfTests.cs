@@ -412,6 +412,13 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(SlimCs.Workloads.NBody.Native(200000), f(200000));
                 return () => _sinkD = f(200000);
             },
+            ["Virtual.Native"] = () => () => _sinkL = SlimCs.Workloads.VirtualCalls.Native(200),
+            ["Virtual.SlimCs"] = () =>
+            {
+                var f = SlimScript.Compile<int, long>("n", SlimCs.Workloads.VirtualCalls.Script);
+                Assert.AreEqual(SlimCs.Workloads.VirtualCalls.Native(200), f(200));
+                return () => _sinkL = f(200);
+            },
             ["BinTrees.Native"] = () => () => _sinkL = SlimCs.Workloads.BinaryTrees.Native(12),
             ["BinTrees.SlimCs"] = () =>
             {

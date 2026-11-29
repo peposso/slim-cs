@@ -206,8 +206,9 @@ namespace SlimCs
             var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
             ref var c = ref f.Calls[tag - 1];
             f.Depth = tag - 1;
+            // c.Info / c.Sv are left as they are: the next PushSlow at this depth sets them (a reference store costs a GC
+            // write barrier call on IL2CPP with the incremental GC)
             var info = c.Info;
-            c.Info = null!;
             if (c.Sv == null)
             {
                 *(int*)(s + info.BusySlot) = 0;
@@ -217,7 +218,6 @@ namespace SlimCs
             {
                 // recursive call, result of at most 16 bytes: kept in locals across the restore (no extra call)
                 var sv = c.Sv;
-                c.Sv = null;
                 int rk = c.Kind, rs = info.ResultSlot;
                 object? rref = rk == 3 ? refs[rs] : null;
                 Abi.B16 r = default;
@@ -240,7 +240,6 @@ namespace SlimCs
         static unsafe void ReturnRecursive(LambdaInfo info, ref CallRec c, byte* s, object?[] refs)
         {
             var sv = c.Sv!;
-            c.Sv = null;
             int rk = c.Kind;
             int size = rk == 0 || rk == 3 ? 0 : rk == 1 ? 4 : rk == 2 ? 8 : rk - 16;
             object? rref = rk == 3 ? refs[info.ResultSlot] : null;

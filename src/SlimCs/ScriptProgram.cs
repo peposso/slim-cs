@@ -72,7 +72,10 @@ namespace SlimCs
         {
             if (Depth == Calls.Length) Array.Resize(ref Calls, Depth == 0 ? 8 : Depth * 2);
             ref var c = ref Calls[Depth++];
-            c.Info = info; c.Kind = kind; c.Dst = dst; c.Sv = sv;
+            // stored only when they change (a recursion at the same depth finds the same ones): no GC write barrier
+            if (!ReferenceEquals(c.Info, info)) c.Info = info;
+            if (!ReferenceEquals(c.Sv, sv)) c.Sv = sv;
+            c.Kind = kind; c.Dst = dst;
             PushRaw(ret, Depth);
         }
 

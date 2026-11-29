@@ -1225,3 +1225,14 @@ python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その
 - C2（`var fK = x => x * k + n;` を 8 個、それぞれ呼び出しで型が決まる = 再試行 8 回）: コンパイル 2.28 ms。
   再試行が効くのは大きなスクリプトで推論が何度も起きる場合だけで、ベンチには無い。見送りのまま。
 
+## 再帰呼び出しの経路の GC 書き込みバリアを減らす (2026-11-29)
+
+- 機械語の目安（`tools/check_vm_layout.py <player> out.asm <関数名>`）: CallFunction（Enter をインライン）68 命令 / call 3、CopyArgsSaved 140 / 4、
+  PushRaw 71 / 6、ReturnSlow 153 / 13、Restore 102 / 7。再帰 1 往復で 300〜400 命令、20 回超の call。
+  ReturnSlow の call のうち 3 回、Restore の 2 回は incremental GC の書き込みバリア（参照フィールドへのストア 1 回ごとの関数呼び出し）。
+- 変更: ReturnSlow は `CallRec.Info` / `Sv` を null に戻さない（次の PushSlow が必ず上書きする）。PushSlow は値が変わるときだけ書く
+  （同じ深さの再帰は同じ LambdaInfo と、LIFO で再利用される同じ LamSaved になる）。
+- IL2CPP (`-Base HEAD`, ABBA 7 回 ×2): BinTrees 154.0 → 138.0 (-10%), 163.6 → 140.8 (-14%)、BinTreesHost -11% / -11%、Fib -6% / -5%。
+  Virtual（新 workload、派生 4 クラスの virtual 呼び出し）+12% / +9% は、ホットループが `JTypeEq` + 速い `CallGo` で PushSlow / ReturnSlow を通らないので無関係（配置か揺れ）。
+- Virtual: CoreCLR でネイティブ比 6.5x（0.445 / 2.882 ms）。
+

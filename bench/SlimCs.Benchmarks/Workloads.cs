@@ -178,6 +178,38 @@ return e;
         public TreeNode(TreeNode? l, TreeNode? r) { L = l; R = r; }
     }
 
+    /// <summary>Virtual calls with four derived classes in a hot loop (Shape.Area): the dispatch chain plus the call.</summary>
+    public static class VirtualCalls
+    {
+        public const string Script = @"
+abstract class Shape { public abstract double Area(); }
+class Sq : Shape { public double S; public Sq(double s) { S = s; } public override double Area() => S * S; }
+class Rect : Shape { public double W, H; public Rect(double w, double h) { W = w; H = h; } public override double Area() => W * H; }
+class Tri : Shape { public double B, H; public Tri(double b, double h) { B = b; H = h; } public override double Area() => 0.5 * B * H; }
+class Circ : Shape { public double R; public Circ(double r) { R = r; } public override double Area() => 3.0 * R * R; }
+var a = new Shape[1000];
+for (int i = 0; i < a.Length; i++) a[i] = (i & 3) == 0 ? (Shape)new Sq(i) : (i & 3) == 1 ? (Shape)new Rect(i, 2) : (i & 3) == 2 ? (Shape)new Tri(i, 4) : (Shape)new Circ(1);
+double s = 0;
+for (int k = 0; k < n; k++) for (int i = 0; i < a.Length; i++) s += a[i].Area();
+return (long)s;
+";
+
+        abstract class Shape { public abstract double Area(); }
+        sealed class Sq : Shape { public double S; public Sq(double s) { S = s; } public override double Area() => S * S; }
+        sealed class Rect : Shape { public double W, H; public Rect(double w, double h) { W = w; H = h; } public override double Area() => W * H; }
+        sealed class Tri : Shape { public double B, H; public Tri(double b, double h) { B = b; H = h; } public override double Area() => 0.5 * B * H; }
+        sealed class Circ : Shape { public double R; public Circ(double r) { R = r; } public override double Area() => 3.0 * R * R; }
+
+        public static long Native(int n)
+        {
+            var a = new Shape[1000];
+            for (int i = 0; i < a.Length; i++) a[i] = (i & 3) == 0 ? new Sq(i) : (i & 3) == 1 ? new Rect(i, 2) : (i & 3) == 2 ? new Tri(i, 4) : (Shape)new Circ(1);
+            double s = 0;
+            for (int k = 0; k < n; k++) for (int i = 0; i < a.Length; i++) s += a[i].Area();
+            return (long)s;
+        }
+    }
+
     /// <summary>binary-trees (Benchmarks Game): allocate and walk many small trees (host objects, GC). Returns the sum of all node counts.</summary>
     public static class BinaryTrees
     {
