@@ -2,7 +2,7 @@ using SlimCs;
 
 namespace SlimCs.Tests;
 
-/// <summary>SlimScript.Parse with several sources (SourceFiles).</summary>
+/// <summary>Several sources in one script (SlimScript.Begin / ScriptBuilder, Parse((name, code), ...)).</summary>
 public class MultiSourceTests
 {
     [Fact]
@@ -46,5 +46,47 @@ public class MultiSourceTests
     {
         var e = Assert.Throws<SlimCsException>(() => new SlimScript().Parse("var z = nope;"));
         Assert.Null(e.File);
+    }
+
+    [Fact]
+    public void BuilderReusesOneBuffer()
+    {
+        var buf = new char[256];
+        var b = new SlimScript().Begin();
+        foreach (var (name, code) in new[] { ("A.cs", "class A { public static int V = 40; }"), ("B.cs", "static int Two() => 2;"), ("Main.cs", "A.V + Two()") })
+        {
+            code.CopyTo(0, buf, 0, code.Length);
+            b.Add(name, buf.AsSpan(0, code.Length));
+            System.Array.Fill(buf, 'x'); // the builder must not read the buffer again
+        }
+        Assert.Equal(42, b.Build().Evaluate<int>());
+    }
+
+    [Fact]
+    public void LexErrorNamesTheSource()
+    {
+        var b = new SlimScript().Begin().Add("a.cs", "var x = 1;".AsSpan());
+        var e = Assert.Throws<SlimCsException>(() => b.Add("b.cs", "var y = 2;\n var s = \"open;".AsSpan()));
+        Assert.Equal("b.cs", e.File);
+        Assert.Equal(2, e.Line);
+        Assert.Equal(10, e.Column);
+    }
+
+    [Fact]
+    public void InterpolationHoleErrorNamesTheSource()
+    {
+        var e = Assert.Throws<SlimCsException>(() => new SlimScript().Parse(("a.cs", "var x = 1;"), ("b.cs", "var s = $\"{x} {nope}\";")));
+        Assert.Equal("b.cs", e.File);
+        Assert.Equal(1, e.Line);
+        Assert.Equal(16, e.Column);
+    }
+
+    [Fact]
+    public void BuildOnce()
+    {
+        var b = new SlimScript().Begin().Add("a", "1".AsSpan());
+        b.Build();
+        Assert.Throws<System.InvalidOperationException>(() => b.Build());
+        Assert.Throws<System.InvalidOperationException>(() => b.Add("b", "2".AsSpan()));
     }
 }

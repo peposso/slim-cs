@@ -20,45 +20,44 @@ namespace SlimCs
             : base(FormattableString.Invariant($"({line},{column}): {message}"), inner) { Line = line; Column = column; Position = position; Text = message; }
         internal SlimCsException(string? file, string message, int line, int column, int position, Exception? inner)
             : base(FormattableString.Invariant($"{file}({line},{column}): {message}"), inner) { File = file; Line = line; Column = column; Position = position; Text = message; }
-
-        /// <summary>The same error with the line and column of its position in the source.</summary>
-        internal static SlimCsException At(string source, int position, string message, Exception? inner = null, SourceFiles? files = null)
-        {
-            int start = 0;
-            string? file = null;
-            if (files != null)
-            {
-                int k = files.Starts.Length - 1;
-                while (k > 0 && files.Starts[k] > position) k--;
-                start = files.Starts[k]; file = files.Names[k];
-            }
-            int line = 1, col = 1;
-            for (int i = start; i < position && i < source.Length; i++)
-            {
-                if (source[i] == '\n') { line++; col = 1; } else col++;
-            }
-            return files == null ? new SlimCsException(message, line, col, position, inner) : new SlimCsException(file, message, line, col, position - start, inner);
-        }
     }
 
-    /// <summary>Several sources parsed as one: each starts at Starts[i] of the joined text (they are joined with a newline).</summary>
-    internal sealed class SourceFiles
+    /// <summary>
+    /// Where the lines of the sources of a script start (positions in all of them, joined): turns a position into a source, line and column.
+    /// The sources themselves are not kept.
+    /// </summary>
+    internal sealed class SourceMap
     {
-        public readonly string[] Names;
-        public readonly int[] Starts;
-        public readonly string Text;
-        public SourceFiles(IReadOnlyList<(string Name, string Code)> sources)
+        readonly List<string?> _names = new List<string?>();
+        readonly List<int> _fileStarts = new List<int>(), _fileLine0 = new List<int>(), _lines = new List<int>();
+        internal int End; // where the next source starts (one past the previous one's end)
+
+        /// <summary>Adds a source at End: records its line starts.</summary>
+        internal int Add(string? name, ReadOnlySpan<char> code)
         {
-            Names = new string[sources.Count]; Starts = new int[sources.Count];
-            var sb = new StringBuilder();
-            for (int i = 0; i < sources.Count; i++)
-            {
-                if (i > 0) sb.Append('\n');
-                Names[i] = sources[i].Name ?? throw new ArgumentNullException("sources", "name");
-                Starts[i] = sb.Length;
-                sb.Append(sources[i].Code ?? throw new ArgumentNullException("sources", "code"));
-            }
-            Text = sb.ToString();
+            int at = End;
+            _names.Add(name); _fileStarts.Add(at); _fileLine0.Add(_lines.Count);
+            _lines.Add(at);
+            for (int i = 0; i < code.Length; i++) if (code[i] == '\n') _lines.Add(at + i + 1);
+            End = at + code.Length + 1;
+            return at;
+        }
+
+        static int Last(List<int> l, int pos)
+        {
+            int lo = 0, hi = l.Count - 1;
+            while (lo < hi) { int m = (lo + hi + 1) >> 1; if (l[m] <= pos) lo = m; else hi = m - 1; }
+            return lo;
+        }
+
+        /// <summary>The error at the position, with the source name (several sources), line and column.</summary>
+        internal SlimCsException At(int position, string message, Exception? inner = null)
+        {
+            if (_lines.Count == 0) return new SlimCsException(message, 1, 1, position, inner);
+            int f = Last(_fileStarts, position), li = Last(_lines, position);
+            int line = li - _fileLine0[f] + 1, col = position - _lines[li] + 1;
+            return _names[f] == null ? new SlimCsException(message, line, col, position, inner)
+                : new SlimCsException(_names[f], message, line, col, position - _fileStarts[f], inner);
         }
     }
 
@@ -97,24 +96,27 @@ namespace SlimCs
 
         // ---- preprocessor: #if / #elif / #else / #endif (no symbols are defined), #region, #pragma, #nullable (ignored) ----
 
-        static bool AtLineStart(string src, int i)
+        static int IndexOf(ReadOnlySpan<char> src, char c, int from) { int k = src.Slice(from).IndexOf(c); return k < 0 ? -1 : from + k; }
+        static int IndexOfEnd(ReadOnlySpan<char> src, int from) { int k = src.Slice(from).IndexOf("*/".AsSpan()); return k < 0 ? -1 : from + k; }
+
+        static bool AtLineStart(ReadOnlySpan<char> src, int i)
         {
             for (int k = i - 1; k >= 0 && src[k] != '\n'; k--) if (!char.IsWhiteSpace(src[k])) return false;
             return true;
         }
 
-        static string Line(string src, ref int i)
+        static string Line(ReadOnlySpan<char> src, ref int i)
         {
-            int e = src.IndexOf('\n', i);
+            int e = IndexOf(src, '\n', i);
             if (e < 0) e = src.Length;
-            var line = src.Substring(i, e - i);
+            var line = src.Slice(i, e - i).ToString();
             int c = line.IndexOf("//", StringComparison.Ordinal);
             i = e;
             return (c >= 0 ? line.Substring(0, c) : line).Trim();
         }
 
         /// <summary>A directive at src[i] ('#'); returns where lexing goes on (past the lines an inactive branch skips).</summary>
-        static int Directive(string src, int i, List<(bool Active, bool Taken)> pp)
+        static int Directive(ReadOnlySpan<char> src, int i, List<(bool Active, bool Taken)> pp)
         {
             int at = i;
             while (true)
@@ -166,7 +168,7 @@ namespace SlimCs
                     int k = i;
                     while (k < src.Length && src[k] != '\n' && char.IsWhiteSpace(src[k])) k++;
                     if (k < src.Length && src[k] == '#') { i = at = k; break; }
-                    int e = src.IndexOf('\n', i);
+                    int e = IndexOf(src, '\n', i);
                     i = e < 0 ? src.Length : e;
                 }
             }
@@ -213,7 +215,7 @@ namespace SlimCs
             return r;
         }
 
-        public static List<Token> Lex(string src)
+        public static List<Token> Lex(ReadOnlySpan<char> src)
         {
             var list = new List<Token>();
             int i = 0, n = src.Length;
@@ -228,7 +230,7 @@ namespace SlimCs
                     else if (c == '/' && i + 1 < n && src[i + 1] == '/') { while (i < n && src[i] != '\n') i++; }
                     else if (c == '/' && i + 1 < n && src[i + 1] == '*')
                     {
-                        int e = src.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                        int e = IndexOfEnd(src, i + 2);
                         if (e < 0) throw new SlimCsException("コメントが閉じていません", i);
                         i = e + 2;
                     }
@@ -240,7 +242,7 @@ namespace SlimCs
                 if (char.IsLetter(ch) || ch == '_')
                 {
                     while (i < n && (char.IsLetterOrDigit(src[i]) || src[i] == '_')) i++;
-                    string id = src.Substring(start, i - start);
+                    string id = src.Slice(start, i - start).ToString();
                     if (Keywords.Contains(id))
                     {
                         if (id == "true") list.Add(new Token(Tk.Literal, id, true, start));
@@ -268,7 +270,7 @@ namespace SlimCs
                     if (ch == '?' && i + 2 < n && src[i + 1] == '.' && !char.IsDigit(src[i + 2])) p = "?.";
                     else
                     foreach (var q in Puncts)
-                        if (string.CompareOrdinal(src, i, q, 0, q.Length) == 0) { p = q; break; }
+                        if (src.Slice(i).StartsWith(q.AsSpan())) { p = q; break; }
                     if (p == null) throw new SlimCsException($"使えない文字 '{ch}' です", i);
                     i += p.Length;
                     list.Add(new Token(Tk.Punct, p, null, start));
@@ -276,7 +278,7 @@ namespace SlimCs
             }
         }
 
-        static Token LexNumber(string src, ref int i)
+        static Token LexNumber(ReadOnlySpan<char> src, ref int i)
         {
             var t = LexNumberCore(src, ref i, out int digitsEnd);
             // a letter or digit right after the number: a suffix that does not exist (1.5L, 5x)
@@ -284,12 +286,12 @@ namespace SlimCs
             {
                 int e = i;
                 while (e < src.Length && (char.IsLetterOrDigit(src[e]) || src[e] == '_')) e++;
-                throw new SlimCsException($"数値の接尾辞 '{src.Substring(digitsEnd, e - digitsEnd)}' は使えません", digitsEnd);
+                throw new SlimCsException($"数値の接尾辞 '{src.Slice(digitsEnd, e - digitsEnd).ToString()}' は使えません", digitsEnd);
             }
             return t;
         }
 
-        static Token LexNumberCore(string src, ref int i, out int digitsEnd)
+        static Token LexNumberCore(ReadOnlySpan<char> src, ref int i, out int digitsEnd)
         {
             int start = i, n = src.Length;
             if (src[i] == '0' && i + 1 < n && (src[i + 1] == 'x' || src[i + 1] == 'X'))
@@ -298,7 +300,7 @@ namespace SlimCs
                 int hs = i;
                 while (i < n && (Uri.IsHexDigit(src[i]) || src[i] == '_')) i++;
                 digitsEnd = i;
-                string hex = src.Substring(hs, i - hs);
+                string hex = src.Slice(hs, i - hs).ToString();
                 if (hex.Length == 0 || hex[0] == '_' || hex[hex.Length - 1] == '_') throw new SlimCsException("数値の書き方が正しくありません", start);
                 if (!ulong.TryParse(hex.Replace("_", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong hv))
                     throw new SlimCsException("整数が大きすぎます", start);
@@ -310,7 +312,7 @@ namespace SlimCs
                 int bs = i;
                 while (i < n && (src[i] == '0' || src[i] == '1' || src[i] == '_')) i++;
                 digitsEnd = i;
-                string bin = src.Substring(bs, i - bs);
+                string bin = src.Slice(bs, i - bs).ToString();
                 if (bin.Length == 0 || bin[0] == '_' || bin[bin.Length - 1] == '_') throw new SlimCsException("数値の書き方が正しくありません", start);
                 bin = bin.Replace("_", "").TrimStart('0');
                 if (bin.Length > 64) throw new SlimCsException("整数が大きすぎます", start);
@@ -332,7 +334,7 @@ namespace SlimCs
                 while (i < n && char.IsDigit(src[i])) i++;
             }
             digitsEnd = i;
-            string raw = src.Substring(start, i - start);
+            string raw = src.Slice(start, i - start).ToString();
             if (raw[raw.Length - 1] == '_' || raw.Contains("_.") || raw.Contains("._") || raw.Contains("_e") || raw.Contains("_E"))
                 throw new SlimCsException("数値の書き方が正しくありません", start);
             string text = raw.Replace("_", "");
@@ -346,7 +348,7 @@ namespace SlimCs
             return IntToken(src, ref i, v, start);
         }
 
-        static Token IntToken(string src, ref int i, ulong v, int start)
+        static Token IntToken(ReadOnlySpan<char> src, ref int i, ulong v, int start)
         {
             // suffixes U / L / UL / LU; without one the type is the first of int, uint, long, ulong that fits (C#)
             bool isLong = false, isUnsigned = false;
@@ -363,7 +365,7 @@ namespace SlimCs
             return new Token(Tk.Literal, "ulong", v, start);
         }
 
-        static string LexString(string src, ref int i, char q)
+        static string LexString(ReadOnlySpan<char> src, ref int i, char q)
         {
             int start = i++;
             var sb = new StringBuilder();
@@ -378,7 +380,7 @@ namespace SlimCs
         }
 
         /// <summary>The character of an escape sequence; i is just after the backslash.</summary>
-        static char Escape(string src, ref int i, int start)
+        static char Escape(ReadOnlySpan<char> src, ref int i, int start)
         {
             if (i >= src.Length) throw new SlimCsException("文字列が閉じていません", start);
             char e = src[i++];
@@ -398,7 +400,7 @@ namespace SlimCs
                 case 'u':
                 {
                     if (i + 4 > src.Length) throw new SlimCsException("使えないエスケープです", i);
-                    char u = (char)Convert.ToInt32(src.Substring(i, 4), 16);
+                    char u = (char)Convert.ToInt32(src.Slice(i, 4).ToString(), 16);
                     i += 4;
                     return u;
                 }
@@ -407,7 +409,7 @@ namespace SlimCs
         }
 
         // @"..." : no escapes, "" is a quote, may span lines
-        static string LexVerbatim(string src, ref int i)
+        static string LexVerbatim(ReadOnlySpan<char> src, ref int i)
         {
             int start = i;
             i += 2;
@@ -423,7 +425,7 @@ namespace SlimCs
         }
 
         // $"text {expr,align:format} text" / $@"..."
-        static Token LexInterp(string src, ref int i)
+        static Token LexInterp(ReadOnlySpan<char> src, ref int i)
         {
             int start = i++;
             bool verbatim = src[i] == '@';
@@ -461,7 +463,7 @@ namespace SlimCs
             return new Token(Tk.Interp, "$\"", parts, start);
         }
 
-        static InterpHole LexHole(string src, ref int i, int start)
+        static InterpHole LexHole(ReadOnlySpan<char> src, ref int i, int start)
         {
             int hs = ++i, depth = 0, colon = -1, comma = -1;
             while (true)
@@ -477,9 +479,9 @@ namespace SlimCs
                 i++;
             }
             int exprEnd = comma >= 0 ? comma : colon >= 0 ? colon : i;
-            var h = new InterpHole { Src = src.Substring(hs, exprEnd - hs), Pos = hs };
-            if (comma >= 0) h.Align = src.Substring(comma + 1, (colon >= 0 ? colon : i) - comma - 1).Trim();
-            if (colon >= 0) h.Format = src.Substring(colon + 1, i - colon - 1);
+            var h = new InterpHole { Src = src.Slice(hs, exprEnd - hs).ToString(), Pos = hs };
+            if (comma >= 0) h.Align = src.Slice(comma + 1, (colon >= 0 ? colon : i) - comma - 1).ToString().Trim();
+            if (colon >= 0) h.Format = src.Slice(colon + 1, i - colon - 1).ToString();
             i++;
             return h;
         }

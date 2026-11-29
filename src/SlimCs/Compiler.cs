@@ -68,11 +68,15 @@ namespace SlimCs
             _outerMaxRef = 1;
         }
 
-        public static ScriptProgram Compile(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, SourceFiles? files = null)
+        public static ScriptProgram Compile(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
+            => ScriptBuilder.Compile(engine, source, paramNames, paramTypes, result, isVoid);
+
+        /// <summary>The tokens of the sources (ending with Eof) and where their lines start (the sources are not kept).</summary>
+        public static ScriptProgram Compile(SlimScript? engine, List<Token> tokens, SourceMap map, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
         {
-            if (engine == null && files == null) return Compile2(engine, source, paramNames, paramTypes, result, isVoid);
-            try { var p = Compile2(engine, source, paramNames, paramTypes, result, isVoid); p.Files = files; return p; }
-            catch (SlimCsException e) when (e.Line == 0) { throw SlimCsException.At(source, e.Position, e.Text, null, files); }
+            if (engine == null) return Compile2(engine, tokens, map, paramNames, paramTypes, result, isVoid);
+            try { return Compile2(engine, tokens, map, paramNames, paramTypes, result, isVoid); }
+            catch (SlimCsException e) when (e.Line == 0) { throw map.At(e.Position, e.Text); }
         }
 
         /// <summary>The first call of `var f = x => ...` tells the parameter types: the compile starts over with them.</summary>
@@ -84,14 +88,14 @@ namespace SlimCs
 
         Dictionary<int, Type[]> _hints = null!;
 
-        static ScriptProgram Compile2(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
+        static ScriptProgram Compile2(SlimScript? engine, List<Token> tokens, SourceMap map, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
         {
             var hints = new Dictionary<int, Type[]>();
             var used = new List<string>();
-            var pre = Parser.Prepare(source, engine?.Globals, used); // lexed and scanned once for every parse below
+            var pre = Parser.Prepare(tokens, engine?.Globals, used); // lexed and scanned once for every parse below
             for (;;)
             {
-                try { return Compile3(engine, source, pre, used, paramNames, paramTypes, result, isVoid, hints); }
+                try { return Compile3(engine, map, tokens[tokens.Count - 1].Pos, pre, used, paramNames, paramTypes, result, isVoid, hints); }
                 catch (LambdaHint h)
                 {
                     if (hints.ContainsKey(h.Pos)) throw new SlimCsException("ラムダの引数の型が決まりません", h.Pos);
@@ -121,17 +125,17 @@ namespace SlimCs
             return one;
         }
 
-        static ScriptProgram Compile3(SlimScript? engine, string source, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
+        static ScriptProgram Compile3(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
         {
             int nesting = engine?.MaxNesting ?? 64;
             var stmts = Parser.Parse(pre, nesting);
             // pass 1 discovers the constants, pass 2 emits with the constant slots reserved
-            var c1 = Compile(engine, used, stmts, source, paramNames, paramTypes, result, isVoid, null, -1, -1, hints);
+            var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, null, -1, -1, hints);
             var decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
             var consts = c1._consts;
             stmts = Parser.Parse(pre, nesting); // the binder annotates the AST, so start fresh
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
-            var c = Compile(engine, used, stmts, source, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided);
+            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided);
             var constInit = new long[c._resBytes / 8 + consts.Count];
             foreach (var kv in consts) constInit[kv.Value / 8] = kv.Key;
             var resType = isVoid ? typeof(void) : c._result ?? typeof(void);
@@ -151,7 +155,7 @@ namespace SlimCs
                 foreach (var l in c._globals.Values)
                     globals[gi++] = new GlobalSlot { G = l.Global!, Slot = l.Slot, Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
             }
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Source = source, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
+            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Map = map, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
         /// <summary>Which parameters (bit i) and the result (bit 31) are Nullable&lt;T&gt;: they live in ref slots.</summary>
@@ -169,7 +173,7 @@ namespace SlimCs
 
         int[] _paramSlots = Array.Empty<int>();
 
-        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, Dictionary<int, Type[]> hints, List<(int Val, int Ref)>? lamSizes = null, Type? decided = null)
+        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, Dictionary<int, Type[]> hints, List<(int Val, int Ref)>? lamSizes = null, Type? decided = null)
         {
             var c = new Compiler(result, isVoid, consts);
             c._engine = engine;
@@ -241,7 +245,7 @@ namespace SlimCs
                 else c.Statement(stmts[i]);
             }
             if (result != null && !(lastIndex >= 0 && (stmts[lastIndex] is ExprStmt || stmts[lastIndex] is ReturnStmt)))
-                throw new SlimCsException("スクリプトは return か式で終わらなければなりません", source.Length);
+                throw new SlimCsException("スクリプトは return か式で終わらなければなりません", sourceEnd);
             c.Mark(c._end);
             c.Emit(Op.Ret);
             c.ApplyFixups();

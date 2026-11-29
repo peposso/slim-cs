@@ -49,13 +49,16 @@ namespace SlimCs
             Compiler.Compile(this, code ?? throw new ArgumentNullException(nameof(code)), Array.Empty<string>(), Type.EmptyTypes, null, false);
 
         /// <summary>
-        /// Compiles several sources into one script, as if they were one text in this order (each name is used in errors:
-        /// SlimCsException.File). Classes, functions and `using` of any source are seen by all; top-level statements run in source order.
+        /// Starts a script made of several sources: Add each (it is lexed at once, the buffer can be reused), then Build.
         /// </summary>
+        public ScriptBuilder Begin() => new ScriptBuilder(this);
+
+        /// <summary>Compiles several sources (name, code) into one script, in this order (ScriptBuilder).</summary>
         public ScriptProgram Parse(params (string Name, string Code)[] sources)
         {
-            var files = new SourceFiles(sources ?? throw new ArgumentNullException(nameof(sources)));
-            return Compiler.Compile(this, files.Text, Array.Empty<string>(), Type.EmptyTypes, null, false, files);
+            var b = Begin();
+            foreach (var (name, code) in sources ?? throw new ArgumentNullException(nameof(sources))) b.Add(name, (code ?? throw new ArgumentNullException(nameof(sources))).AsSpan());
+            return b.Build();
         }
 
         /// <summary>Compiles and runs the code (the result is dropped).</summary>

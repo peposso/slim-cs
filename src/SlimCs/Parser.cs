@@ -21,8 +21,11 @@ namespace SlimCs
 
         /// <summary>Lex + Expand + Scan once; <see cref="Parse(Prepared, int)"/> can then run any number of times (the compiler parses twice).</summary>
         public static Prepared Prepare(string src, Dictionary<string, Global>? globals = null, List<string>? used = null)
+            => Prepare(Lexer.Lex(src), globals, used);
+
+        /// <summary>The same from the tokens of the sources (ScriptBuilder; the list is changed in place).</summary>
+        public static Prepared Prepare(List<Token> tokens, Dictionary<string, Global>? globals, List<string>? used)
         {
-            var tokens = Lexer.Lex(src);
             if (globals != null && globals.Count > 0)
                 foreach (var t in tokens)
                     if (t.Kind == Tk.Ident && globals.ContainsKey(t.Text) && !used!.Contains(t.Text)) used.Add(t.Text);
