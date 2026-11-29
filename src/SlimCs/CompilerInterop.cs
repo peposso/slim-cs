@@ -501,6 +501,45 @@ namespace SlimCs
             return ArgScore(arg, param);
         }
 
+        // the return type a lambda's body has with given parameter types (null: it did not compile with them)
+        Dictionary<LambdaExpr, List<(Type[] Params, Type? Ret)>>? _lamReturns;
+
+        /// <summary>
+        /// A lambda for a delegate whose Invoke returns a value: scored by what its body returns with the delegate's parameter
+        /// types (Sum(x => x.Area()) with a double body picks Func&lt;T, double&gt;, not the first of the Sum overloads).
+        /// </summary>
+        int LambdaScore(LambdaExpr lam, ParameterInfo p)
+        {
+            var param = p.ParameterType;
+            var inv = param.GetMethod("Invoke")!; // the real delegate type's (a script type stands for ScriptObject / BitsN in it)
+            if (inv.ReturnType == TVoid) return 2;
+            var ps = Params(inv);
+            var types = new Type[ps.Length];
+            var want = inv.ReturnType;
+            for (int i = 0; i < ps.Length; i++) types[i] = ps[i].ParameterType;
+            // List<C>.Sort / Enumerable.Sum(List<C>, ..): the script's types (C, not ScriptObject) as the binder sees them later
+            if (p.Member is MethodInfo pm)
+            {
+                var owner = pm.IsStatic ? (pm.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false) && _pickArgs is { Count: > 0 } pa ? pa[0].Type : null) : _pickOwner;
+                if (owner != null && Unerase(param, owner, pm, p.Position) is ScriptGenericType dt)
+                {
+                    for (int i = 0; i < ps.Length; i++) types[i] = Unerase(ps[i].ParameterType, dt, inv, i);
+                    want = Unerase(want, dt, inv);
+                }
+            }
+            var cache = (_lamReturns ??= new Dictionary<LambdaExpr, List<(Type[], Type?)>>()).TryGetValue(lam, out var l) ? l : _lamReturns[lam] = new List<(Type[], Type?)>();
+            Type? ret = null; bool found = false;
+            foreach (var (cps, cr) in cache) if (System.Linq.Enumerable.SequenceEqual(cps, types)) { ret = cr; found = true; break; }
+            if (!found)
+            {
+                try { ret = InferLambdaReturn(lam, types); } catch (SlimCsException) { ret = null; }
+                cache.Add((types, ret));
+            }
+            if (ret == null) return 2; // it does not compile with these types: left to the binder as before
+            if (ret == want) return 3;
+            return ret == TVoid || !(ImplicitlyConvertible(ret, want) || ret == TNull && IsRef(want)) ? -1 : 1;
+        }
+
         int ArgScore(Expr arg, Type param)
         {
             var at = Bind(arg);
@@ -517,8 +556,14 @@ namespace SlimCs
         T? PickOverload<T>(IEnumerable<T> candidates, List<Expr> args) where T : MethodBase
         {
             var list = candidates as IList<T> ?? candidates.ToList();
-            return PickExact(list, args) ?? PickExpanded(list, args, false) ?? PickExpanded(list, args, true);
+            var saved = _pickArgs; _pickArgs = args;
+            try { return PickExact(list, args) ?? PickExpanded(list, args, false) ?? PickExpanded(list, args, true); }
+            finally { _pickArgs = saved; }
         }
+
+        // while PickOverload scores candidates: the arguments, and the receiver's type of an instance method (LambdaScore)
+        List<Expr>? _pickArgs;
+        Type? _pickOwner;
 
         T? PickExpanded<T>(IList<T> candidates, List<Expr> args, bool paramsForm) where T : MethodBase
         {
@@ -626,6 +671,7 @@ namespace SlimCs
         {
             T? best = null;
             int bestScore = -1;
+            List<T>? tied = null;
             foreach (var c in candidates)
             {
                 if (c.IsGenericMethodDefinition) continue;
@@ -640,7 +686,25 @@ namespace SlimCs
                     if (s < 0) { score = -1; break; }
                     score += s;
                 }
-                if (score > bestScore || (score == bestScore && score >= 0 && Better(c, best!))) { best = c; bestScore = score; }
+                if (score < 0) continue;
+                if (score > bestScore) tied?.Clear();
+                if (score >= bestScore) (tied ??= new List<T>()).Add(c);
+                if (score > bestScore || (score == bestScore && Better(c, best!))) { best = c; bestScore = score; }
+            }
+            // candidates that differ only in what a lambda argument returns (Sum(x => ..) for int / long / float / double):
+            // the lambda's body decides (compiling it is costly, so only for such ties)
+            if (tied != null && tied.Count > 1 && args.Exists(a => a is LambdaExpr))
+            {
+                T? pick = null; int pickScore = -1;
+                foreach (var c in tied)
+                {
+                    var ps = Params(c);
+                    int score = 0;
+                    for (int i = 0; i < ps.Length && score >= 0; i++)
+                        if (args[i] is LambdaExpr lam) { int s = LambdaScore(lam, ps[i]); score = s < 0 ? -1 : score + s; }
+                    if (score > pickScore || (score == pickScore && score >= 0 && Better(c, pick!))) { pick = c; pickScore = score; }
+                }
+                if (pick != null) best = pick;
             }
             return best;
         }
@@ -742,8 +806,11 @@ namespace SlimCs
                 for (int i = 0; i < explicitArgs.Length; i++) explicitArgs[i] = ResolveTypeOrThrow(callee.TypeArgs[i], c.Pos);
             }
             MethodInfo? method = null;
+            var savedOwner = _pickOwner;
+            _pickOwner = g.IsStatic ? null : callee.Target.Type; // instance methods: the receiver's type un-erases lambda parameter types (LambdaScore)
             if (g.Extensions == null)
                 method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, c.Args), c.Args);
+            _pickOwner = savedOwner;
             bool viaExtension = false;
             if (method == null && !g.IsStatic)
             {

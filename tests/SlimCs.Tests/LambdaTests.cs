@@ -91,3 +91,20 @@ public class LambdaTests
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "LamApi.Apply(x => \"s\", 1)"));
     }
 }
+
+/// <summary>Overloads that differ only in what a lambda returns (Enumerable.Sum / Max / Average): the lambda's body decides.</summary>
+public class LambdaReturnOverloadTests
+{
+    const string Pre = "using System.Linq; using System.Collections.Generic; class C { public double R; public C(double r) { R = r; } public double A() => R * R; }\n"
+        + "var l = new List<C> { new C(1.5), new C(2) }; var d = new List<double> { 1.5, 2.5 }; var i = new List<int> { 1, 2 };\n";
+
+    [Theory]
+    [InlineData("l.Sum(c => c.A())", 6.25)]
+    [InlineData("d.Sum(x => x * 2)", 8.0)]
+    [InlineData("i.Sum(x => x * 0.5)", 1.5)]
+    [InlineData("i.Average(x => x * 1.0)", 1.5)]
+    [InlineData("(double)i.Sum(x => x * 2)", 6.0)]
+    [InlineData("(double)i.Max(x => (long)x * 10)", 20.0)]
+    [InlineData("(double)l.Count(c => c.R > 1.6)", 1.0)]
+    public void Picks(string expr, double expected) => Assert.Equal(expected, System.Convert.ToDouble(SlimScript.Run(Pre + expr)));
+}
