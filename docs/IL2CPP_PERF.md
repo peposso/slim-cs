@@ -2,7 +2,6 @@
 
 SlimCs を IL2CPP（Unity 6000.3、主に Windows x64 / MSVC、一部 Android ARM64 / clang）で速くするときに分かったことを、
 テーマ別にまとめる。時系列の記録と細かい数字は [PERF_NOTES.md](PERF_NOTES.md)。
-別プロジェクト（Gumi.CsLite2）の一般的な知見は `Gumi.CsLite2/il2cpp-performance.md` にあり、ここではこのプロジェクトで確かめたものを書く。
 
 ## 1. 測り方
 
