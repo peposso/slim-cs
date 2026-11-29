@@ -270,7 +270,8 @@ add('EnumBegin', 3, 'refs[ip[1]] = ' + U + '.As<EnumAdapter>(pool[ip[3]])!.Begin
 add('EnumMove', 3, 'if (!' + U + '.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; }')
 add('EnumMoveJ', 3, 'if (' + U + '.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; }')
 add('EnumCur', 3, U + '.As<EnumAdapter>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]);')
-add('EnumEnd', 2, U + '.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]);')
+# the slot is cleared: the adapter may hand the box to the next loop (StructEnum), a second End must not see it
+add('EnumEnd', 2, U + '.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]); refs[ip[1]] = null;')
 # function call result: Mov dst result; Jmp end (the fast path of EmitFuncCall)
 add('MovJmp4', 3, '*(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;')
 add('MovJmp', 3, '*(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;')

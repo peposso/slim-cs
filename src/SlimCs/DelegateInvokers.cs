@@ -82,19 +82,33 @@ namespace SlimCs
     /// </summary>
     internal sealed unsafe class StructEnum<TEnum, T> : EnumAdapter where TEnum : struct, System.Collections.Generic.IEnumerator<T>
     {
-        readonly Func<object, object> _begin;
-        public StructEnum(Func<object, object> begin) => _begin = begin;
-        public override object Begin(object coll) => _begin(coll);
+        readonly Func<object, TEnum> _begin;
+        object? _free; // the box of the last loop that ended: the next Begin writes its enumerator into it (docs/GC.md P0-2)
+        public StructEnum(Func<object, TEnum> begin) => _begin = begin;
+        public override object Begin(object coll)
+        {
+            // a loop inside a loop (or another thread) finds none and boxes its own
+            var box = System.Threading.Interlocked.Exchange(ref _free, null) ?? (object)default(TEnum);
+            Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(box)) = _begin(coll);
+            return box;
+        }
         // the box's value in place (no Unbox type check: the box is the one Begin made)
         public override bool Move(object e) => Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).MoveNext();
         public override void Read(object e, byte* s, object?[] r, int dst) => V.W(s, r, dst, Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).Current);
-        public override void End(object? e) { if (e != null) Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).Dispose(); }
+        public override void End(object? e)
+        {
+            if (e == null) return;
+            ref var en = ref Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e));
+            en.Dispose();
+            en = default; // do not keep the collection alive through the pooled box
+            _free = e;
+        }
     }
 
     /// <summary>coll.GetEnumerator() boxed (once per loop), typed: the hot StructEnum methods do not depend on the collection type.</summary>
     internal static class EnumBegin<TColl, TEnum> where TColl : class where TEnum : struct
     {
-        public static Func<object, object> Make(System.Reflection.MethodInfo getEnumerator)
+        public static Func<object, TEnum> Make(System.Reflection.MethodInfo getEnumerator)
         {
             var get = (Func<TColl, TEnum>)getEnumerator.CreateDelegate(typeof(Func<TColl, TEnum>));
             return coll => get(Unsafe.As<TColl>(coll));

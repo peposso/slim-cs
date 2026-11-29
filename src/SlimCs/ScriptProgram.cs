@@ -65,12 +65,12 @@ namespace SlimCs
         }
 
         // calls that have more to do on return than a fast call: recursive ones, and calls made by CallL / CallF
-        public CallRec[] Calls = new CallRec[8];
+        public CallRec[] Calls = Array.Empty<CallRec>(); // allocated on the first slow call (most frames never make one: docs/GC.md P0-1)
         public int Depth;
 
         public void PushSlow(LambdaInfo info, int ret, int kind, int dst, LamSaved? sv)
         {
-            if (Depth == Calls.Length) Array.Resize(ref Calls, Depth * 2);
+            if (Depth == Calls.Length) Array.Resize(ref Calls, Depth == 0 ? 8 : Depth * 2);
             ref var c = ref Calls[Depth++];
             c.Info = info; c.Kind = kind; c.Dst = dst; c.Sv = sv;
             PushRaw(ret, Depth);

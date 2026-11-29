@@ -109,7 +109,7 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ## 3. 提案（優先度順）
 
-### P0-1. `Frame.Calls` を遅延確保（-208 B / フレーム）
+### P0-1. `Frame.Calls` を遅延確保（-208 B / フレーム）— **済 (2026-11-29)**: キャプチャ付きラムダ 560 → 320 B（`AllocTests`）
 
 `public CallRec[] Calls = new CallRec[8];` を `CallRec[]? Calls;` にし、`PushSlow` の先頭で
 `??= new CallRec[8]` する。`Unwind` / `ReturnSlow` は `Calls!` を読む（`PushSlow` の後だけなので安全）。
@@ -118,7 +118,10 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 - リスク: 小さい。`Depth == 0` のとき `Calls` を触らないことを確認する。
 - テスト: 既存のゼロアロケーション試験に「キャプチャ付きラムダ」を追加して 300 B 以下を確認。
 
-### P0-2. 列挙子 box の再利用（-40〜48 B / ループ）
+### P0-2. 列挙子 box の再利用（-40〜48 B / ループ）— **済 (2026-11-29)**: List / Dictionary / HashSet の foreach 0 B
+
+実装: `StructEnum` が空き box を 1 個持つ（`Interlocked.Exchange` で取得、`End` で返す）。使用中なら新しく box。
+`EnumEnd` はスロットを null にする（2 回目の End が他のループの box を Dispose しない）。busy フラグは不要だった。
 
 `StructEnum<TEnum,T>`（`DelegateInvokers.cs:83-92`）が box を 1 個保持し、`Begin` で
 新しい列挙子を**その box の値へ上書き**する。

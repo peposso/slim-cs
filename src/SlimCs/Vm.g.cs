@@ -271,7 +271,7 @@ namespace SlimCs
                         case Op.EnumMove: if (!System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
                         case Op.EnumMoveJ: if (System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
                         case Op.EnumCur: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]); ip += 4; continue;
-                        case Op.EnumEnd: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]); ip += 3; continue;
+                        case Op.EnumEnd: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]); System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = null; ip += 3; continue;
                         case Op.MovJmp4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;
                         case Op.MovJmp: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;
                         case Op.MovJmp12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); ip = code + ip[3]; continue; }
@@ -569,7 +569,7 @@ namespace SlimCs
                             case Op.EnumMove: if (!System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
                             case Op.EnumMoveJ: if (System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.Move(refs[ip[1]]!)) { ip = code + ip[3]; continue; } ip += 4; continue;
                             case Op.EnumCur: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[3]])!.Read(refs[ip[2]]!, s, refs, ip[1]); ip += 4; continue;
-                            case Op.EnumEnd: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]); ip += 3; continue;
+                            case Op.EnumEnd: System.Runtime.CompilerServices.Unsafe.As<EnumAdapter>(pool[ip[2]])!.End(refs[ip[1]]); System.Runtime.CompilerServices.Unsafe.As<RefSlot[]>(refs)[ip[1]].V = null; ip += 3; continue;
                             case Op.MovJmp4: *(int*)(s + ip[1]) = *(int*)(s + ip[2]); ip = code + ip[3]; continue;
                             case Op.MovJmp: *(long*)(s + ip[1]) = *(long*)(s + ip[2]); ip = code + ip[3]; continue;
                             case Op.MovJmp12: { byte* d = s + ip[1], a = s + ip[2]; *(long*)d = *(long*)a; *(int*)(d + 8) = *(int*)(a + 8); ip = code + ip[3]; continue; }
