@@ -13,6 +13,7 @@ namespace SlimCs
         readonly SlimScript? _engine;
         readonly List<Token> _tokens = new List<Token>();
         readonly SourceMap _map = new SourceMap();
+        readonly NameTable _names = new NameTable(); // one string per name across the sources
         int _end;
         bool _built;
 
@@ -30,14 +31,10 @@ namespace SlimCs
             if (_built) throw new InvalidOperationException("Build の後には追加できません");
             int at = _map.Add(name, code);
             List<Token> toks;
-            try { toks = Lexer.Lex(code); }
+            try { toks = Lexer.Lex(code, _names, at); }
             catch (SlimCsException e) when (e.Line == 0) { throw _map.At(at + Math.Max(0, e.Position), e.Text); }
-            for (int k = 0; k < toks.Count - 1; k++) // the last one is Eof
-            {
-                var t = toks[k];
-                if (t.Kind == Tk.Interp) foreach (var part in (List<object>)t.Value!) if (part is InterpHole h) h.Pos += at;
-                _tokens.Add(new Token(t.Kind, t.Text, t.Value, t.Pos + at));
-            }
+            toks.RemoveAt(toks.Count - 1); // Eof
+            _tokens.AddRange(toks);
             _end = at + code.Length;
         }
 

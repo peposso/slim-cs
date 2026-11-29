@@ -1280,3 +1280,11 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 | Ctor | 0.591 ms | 1.315 ms | - | 0.313 ms |
 
 - The generated wrappers are still 2.2x faster than the method-pointer path (the call target is inlined into the wrapper). Keep the generator for hot types.
+
+## Lexer without intermediate strings (2026-11-29, CoreCLR)
+
+- Names go through a NameTable looked up by the characters (one string per distinct name; keywords never make one),
+  numbers are parsed from the span (a stack copy only when they have `_`), `\u` escapes from the span, and
+  interpolation holes are lexed with their string (no hole source string, no re-lex at each of the two parses).
+- Stb compile (`bench ctime`): 43.6 MB -> 42.4 MB allocated (-1.1 MB, -2.7%); time within noise (100-230 ms either way).
+  The lexer is a small part of compile allocations: the rest is the parser / binder (AST, lists) run twice.

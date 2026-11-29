@@ -64,7 +64,62 @@ namespace SlimCs
     internal enum Tk { Eof, Ident, Keyword, Punct, Literal, Interp }
 
     /// <summary>`{expr,align:format}` of an interpolated string (the token's Value is a list of strings and holes).</summary>
-    internal sealed class InterpHole { public string Src = ""; public int Pos; public string? Align, Format; }
+    internal sealed class InterpHole { public List<Token> Tokens = null!; public int Pos; public string? Align, Format; } // Tokens: positions from Pos
+
+    /// <summary>
+    /// The one string of each name (identifiers, keywords): a lexed name that was seen before costs no new string.
+    /// Looked up by the characters, so no string is made to look a name up.
+    /// </summary>
+    internal sealed class NameTable
+    {
+        string?[] _s = new string?[256];
+        int _n;
+
+        static int Hash(ReadOnlySpan<char> k)
+        {
+            uint h = 2166136261;
+            foreach (char c in k) h = (h ^ c) * 16777619;
+            return (int)(h & 0x7fffffff);
+        }
+
+        /// <summary>The name already in the table, or null.</summary>
+        public string? Find(ReadOnlySpan<char> k)
+        {
+            int m = _s.Length - 1;
+            for (int i = Hash(k) & m; ; i = (i + 1) & m)
+            {
+                var e = _s[i];
+                if (e == null) return null;
+                if (k.SequenceEqual(e.AsSpan())) return e;
+            }
+        }
+
+        /// <summary>The name in the table (added if new).</summary>
+        public string Get(ReadOnlySpan<char> k)
+        {
+            int m = _s.Length - 1;
+            for (int i = Hash(k) & m; ; i = (i + 1) & m)
+            {
+                var e = _s[i];
+                if (e == null) { e = k.ToString(); _s[i] = e; if (++_n * 2 > _s.Length) Grow(); return e; }
+                if (k.SequenceEqual(e.AsSpan())) return e;
+            }
+        }
+
+        void Grow()
+        {
+            var old = _s;
+            _s = new string?[old.Length * 2];
+            int m = _s.Length - 1;
+            foreach (var e in old)
+                if (e != null)
+                {
+                    int i = Hash(e.AsSpan()) & m;
+                    while (_s[i] != null) i = (i + 1) & m;
+                    _s[i] = e;
+                }
+        }
+    }
 
     internal readonly struct Token
     {
@@ -78,13 +133,15 @@ namespace SlimCs
 
     internal static class Lexer
     {
-        static readonly HashSet<string> Keywords = new HashSet<string>
+        static readonly NameTable Keywords = MakeKeywords(new[]
         {
             "var", "int", "long", "float", "double", "bool", "string", "char",
             "true", "false", "null", "if", "else", "while", "do", "for", "break", "continue", "return", "new", "using", "foreach", "in", "ref", "out", "try", "catch", "finally", "throw",
             "byte", "sbyte", "short", "ushort", "uint", "ulong", "decimal",
             "void", "object", "is", "as", "switch", "case", "default", "typeof",
-        };
+        });
+
+        static NameTable MakeKeywords(string[] ks) { var t = new NameTable(); foreach (var k in ks) t.Get(k.AsSpan()); return t; } // read only after this: shared by all threads
 
         // longest first
         static readonly string[] Puncts =
@@ -215,7 +272,13 @@ namespace SlimCs
             return r;
         }
 
-        public static List<Token> Lex(ReadOnlySpan<char> src)
+        public static List<Token> Lex(ReadOnlySpan<char> src) => Lex(src, new NameTable(), 0);
+
+        /// <summary>
+        /// names: the strings of the names seen so far (ScriptBuilder shares one across its sources).
+        /// at: where src starts in the script (token positions are in the script; errors thrown here are in src).
+        /// </summary>
+        public static List<Token> Lex(ReadOnlySpan<char> src, NameTable names, int at)
         {
             var list = new List<Token>();
             int i = 0, n = src.Length;
@@ -236,27 +299,38 @@ namespace SlimCs
                     }
                     else break;
                 }
-                if (i >= n) { list.Add(new Token(Tk.Eof, "<eof>", null, i)); return list; }
+                if (i >= n)
+                {
+                    list.Add(new Token(Tk.Eof, "<eof>", null, i));
+                    if (at != 0)
+                        for (int k = 0; k < list.Count; k++)
+                        {
+                            var t = list[k];
+                            if (t.Kind == Tk.Interp) foreach (var part in (List<object>)t.Value!) if (part is InterpHole h) h.Pos += at;
+                            list[k] = new Token(t.Kind, t.Text, t.Value, t.Pos + at);
+                        }
+                    return list;
+                }
                 int start = i;
                 char ch = src[i];
                 if (char.IsLetter(ch) || ch == '_')
                 {
                     while (i < n && (char.IsLetterOrDigit(src[i]) || src[i] == '_')) i++;
-                    string id = src.Slice(start, i - start).ToString();
-                    if (Keywords.Contains(id))
+                    var span = src.Slice(start, i - start);
+                    if (Keywords.Find(span) is string id)
                     {
                         if (id == "true") list.Add(new Token(Tk.Literal, id, true, start));
                         else if (id == "false") list.Add(new Token(Tk.Literal, id, false, start));
                         else if (id == "null") list.Add(new Token(Tk.Literal, id, null, start));
                         else list.Add(new Token(Tk.Keyword, id, null, start));
                     }
-                    else list.Add(new Token(Tk.Ident, id, null, start));
+                    else list.Add(new Token(Tk.Ident, names.Get(span), null, start));
                 }
                 else if (char.IsDigit(ch) || (ch == '.' && i + 1 < n && char.IsDigit(src[i + 1])))
                     list.Add(LexNumber(src, ref i));
                 else if (ch == '"') list.Add(new Token(Tk.Literal, "string", LexString(src, ref i, '"'), start));
                 else if (ch == '@' && i + 1 < n && src[i + 1] == '"') list.Add(new Token(Tk.Literal, "string", LexVerbatim(src, ref i), start));
-                else if (ch == '$' && i + 1 < n && (src[i + 1] == '"' || (src[i + 1] == '@' && i + 2 < n && src[i + 2] == '"'))) list.Add(LexInterp(src, ref i));
+                else if (ch == '$' && i + 1 < n && (src[i + 1] == '"' || (src[i + 1] == '@' && i + 2 < n && src[i + 2] == '"'))) list.Add(LexInterp(src, ref i, names, at));
                 else if (ch == '\'')
                 {
                     string s = LexString(src, ref i, '\'');
@@ -300,10 +374,16 @@ namespace SlimCs
                 int hs = i;
                 while (i < n && (Uri.IsHexDigit(src[i]) || src[i] == '_')) i++;
                 digitsEnd = i;
-                string hex = src.Slice(hs, i - hs).ToString();
+                var hex = src.Slice(hs, i - hs);
                 if (hex.Length == 0 || hex[0] == '_' || hex[hex.Length - 1] == '_') throw new SlimCsException("数値の書き方が正しくありません", start);
-                if (!ulong.TryParse(hex.Replace("_", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong hv))
-                    throw new SlimCsException("整数が大きすぎます", start);
+                ulong hv = 0;
+                int hd = 0;
+                foreach (char d in hex)
+                {
+                    if (d == '_' || (hd == 0 && d == '0')) continue;
+                    if (++hd > 16) throw new SlimCsException("整数が大きすぎます", start);
+                    hv = hv << 4 | (uint)(d <= '9' ? d - '0' : (d | 0x20) - 'a' + 10);
+                }
                 return IntToken(src, ref i, hv, start);
             }
             if (src[i] == '0' && i + 1 < n && (src[i + 1] == 'b' || src[i + 1] == 'B'))
@@ -312,12 +392,16 @@ namespace SlimCs
                 int bs = i;
                 while (i < n && (src[i] == '0' || src[i] == '1' || src[i] == '_')) i++;
                 digitsEnd = i;
-                string bin = src.Slice(bs, i - bs).ToString();
+                var bin = src.Slice(bs, i - bs);
                 if (bin.Length == 0 || bin[0] == '_' || bin[bin.Length - 1] == '_') throw new SlimCsException("数値の書き方が正しくありません", start);
-                bin = bin.Replace("_", "").TrimStart('0');
-                if (bin.Length > 64) throw new SlimCsException("整数が大きすぎます", start);
                 ulong bv = 0;
-                foreach (char d in bin) bv = bv << 1 | (uint)(d - '0');
+                int bd = 0;
+                foreach (char d in bin)
+                {
+                    if (d == '_' || (bd == 0 && d == '0')) continue;
+                    if (++bd > 64) throw new SlimCsException("整数が大きすぎます", start);
+                    bv = bv << 1 | (uint)(d - '0');
+                }
                 return IntToken(src, ref i, bv, start);
             }
             bool real = false;
@@ -334,15 +418,25 @@ namespace SlimCs
                 while (i < n && char.IsDigit(src[i])) i++;
             }
             digitsEnd = i;
-            string raw = src.Slice(start, i - start).ToString();
-            if (raw[raw.Length - 1] == '_' || raw.Contains("_.") || raw.Contains("._") || raw.Contains("_e") || raw.Contains("_E"))
+            var raw = src.Slice(start, i - start);
+            if (raw[raw.Length - 1] == '_' || raw.IndexOf("_.".AsSpan()) >= 0 || raw.IndexOf("._".AsSpan()) >= 0 || raw.IndexOf("_e".AsSpan()) >= 0 || raw.IndexOf("_E".AsSpan()) >= 0)
                 throw new SlimCsException("数値の書き方が正しくありません", start);
-            string text = raw.Replace("_", "");
+            // without the '_' separators (a copy only when there are some)
+            bool sep = raw.IndexOf('_') >= 0;
+            Span<char> buf = !sep ? default : raw.Length <= 128 ? stackalloc char[raw.Length] : new char[raw.Length];
+            ReadOnlySpan<char> text = buf;
+            if (!sep) text = raw;
+            else
+            {
+                int bn = 0;
+                foreach (char d in raw) if (d != '_') buf[bn++] = d;
+                text = buf.Slice(0, bn);
+            }
             char suf = i < n ? char.ToLowerInvariant(src[i]) : '\0';
-            if (suf == 'f') { i++; return new Token(Tk.Literal, "float", float.Parse(text, CultureInfo.InvariantCulture), start); }
-            if (suf == 'd') { i++; return new Token(Tk.Literal, "double", double.Parse(text, CultureInfo.InvariantCulture), start); }
+            if (suf == 'f') { i++; return new Token(Tk.Literal, "float", float.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture), start); }
+            if (suf == 'd') { i++; return new Token(Tk.Literal, "double", double.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture), start); }
             if (suf == 'm') { i++; return new Token(Tk.Literal, "decimal", decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture), start); }
-            if (real) return new Token(Tk.Literal, "double", double.Parse(text, CultureInfo.InvariantCulture), start);
+            if (real) return new Token(Tk.Literal, "double", double.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture), start);
             if (!ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var v))
                 throw new SlimCsException("整数が大きすぎます", start);
             return IntToken(src, ref i, v, start);
@@ -400,7 +494,8 @@ namespace SlimCs
                 case 'u':
                 {
                     if (i + 4 > src.Length) throw new SlimCsException("使えないエスケープです", i);
-                    char u = (char)Convert.ToInt32(src.Slice(i, 4).ToString(), 16);
+                    if (!ushort.TryParse(src.Slice(i, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort uv)) throw new SlimCsException("使えないエスケープです", i);
+                    char u = (char)uv;
                     i += 4;
                     return u;
                 }
@@ -425,7 +520,7 @@ namespace SlimCs
         }
 
         // $"text {expr,align:format} text" / $@"..."
-        static Token LexInterp(ReadOnlySpan<char> src, ref int i)
+        static Token LexInterp(ReadOnlySpan<char> src, ref int i, NameTable names, int at)
         {
             int start = i++;
             bool verbatim = src[i] == '@';
@@ -447,7 +542,7 @@ namespace SlimCs
                 {
                     if (i + 1 < src.Length && src[i + 1] == '{') { sb.Append('{'); i += 2; continue; }
                     if (sb.Length > 0) { parts.Add(sb.ToString()); sb.Clear(); }
-                    parts.Add(LexHole(src, ref i, start));
+                    parts.Add(LexHole(src, ref i, start, names, at));
                     continue;
                 }
                 if (c == '}')
@@ -463,7 +558,7 @@ namespace SlimCs
             return new Token(Tk.Interp, "$\"", parts, start);
         }
 
-        static InterpHole LexHole(ReadOnlySpan<char> src, ref int i, int start)
+        static InterpHole LexHole(ReadOnlySpan<char> src, ref int i, int start, NameTable names, int at)
         {
             int hs = ++i, depth = 0, colon = -1, comma = -1;
             while (true)
@@ -479,7 +574,10 @@ namespace SlimCs
                 i++;
             }
             int exprEnd = comma >= 0 ? comma : colon >= 0 ? colon : i;
-            var h = new InterpHole { Src = src.Slice(hs, exprEnd - hs).ToString(), Pos = hs };
+            List<Token> toks;
+            try { toks = Lex(src.Slice(hs, exprEnd - hs), names, at + hs); } // positions in the script already
+            catch (SlimCsException e) when (e.Line == 0 && e.Position >= 0) { throw new SlimCsException(e.Text, e.Position + hs); }
+            var h = new InterpHole { Tokens = toks, Pos = hs };
             if (comma >= 0) h.Align = src.Slice(comma + 1, (colon >= 0 ? colon : i) - comma - 1).ToString().Trim();
             if (colon >= 0) h.Format = src.Slice(colon + 1, i - colon - 1).ToString();
             i++;
