@@ -336,7 +336,7 @@ git worktree remove --force ..\SlimCs-exp
 - [ ] B2 run アリーナ → 見送り（BinTrees の NewObj は時間の 22%、CallF/RetF/RetJ が 70%。§8）
 - [ ] B3 `FreshFrames` の絞り込み
 - [ ] B4 virtual のメソッドスロット方式（派生 3 個以上のとき）
-- [ ] C1 トークン列キャッシュ
+- [x] C1 トークン列キャッシュ（`Parser.Prepare` を 1 回、パースごとにコピー。IL2CPP StbCompile −8〜10%）
 - [ ] C2 `LambdaHint` 再コンパイル削減
 - [ ] C3 `PoolIndex` の Dictionary 化
 - [ ] C4 インライン予算

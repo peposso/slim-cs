@@ -87,9 +87,11 @@ namespace SlimCs
         static ScriptProgram Compile2(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
         {
             var hints = new Dictionary<int, Type[]>();
+            var used = new List<string>();
+            var pre = Parser.Prepare(source, engine?.Globals, used); // lexed and scanned once for every parse below
             for (;;)
             {
-                try { return Compile3(engine, source, paramNames, paramTypes, result, isVoid, hints); }
+                try { return Compile3(engine, source, pre, used, paramNames, paramTypes, result, isVoid, hints); }
                 catch (LambdaHint h)
                 {
                     if (hints.ContainsKey(h.Pos)) throw new SlimCsException("ラムダの引数の型が決まりません", h.Pos);
@@ -119,16 +121,15 @@ namespace SlimCs
             return one;
         }
 
-        static ScriptProgram Compile3(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
+        static ScriptProgram Compile3(SlimScript? engine, string source, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
         {
-            var used = new List<string>();
             int nesting = engine?.MaxNesting ?? 64;
-            var stmts = Parser.Parse(source, engine?.Globals, used, nesting);
+            var stmts = Parser.Parse(pre, nesting);
             // pass 1 discovers the constants, pass 2 emits with the constant slots reserved
             var c1 = Compile(engine, used, stmts, source, paramNames, paramTypes, result, isVoid, null, -1, -1, hints);
             var decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
             var consts = c1._consts;
-            stmts = Parser.Parse(source, nesting); // the binder annotates the AST, so start fresh
+            stmts = Parser.Parse(pre, nesting); // the binder annotates the AST, so start fresh
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
             var c = Compile(engine, used, stmts, source, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided);
             var constInit = new long[c._resBytes / 8 + consts.Count];

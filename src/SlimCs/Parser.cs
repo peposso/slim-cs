@@ -14,14 +14,28 @@ namespace SlimCs
 
         /// <summary>globals / used: the names of `globals` that appear in the source are added to `used`.</summary>
         public static List<Stmt> Parse(string src, Dictionary<string, Global>? globals, List<string>? used, int maxNesting = 64)
+            => Parse(Prepare(src, globals, used), maxNesting);
+
+        /// <summary>Tokens of a source after the passes that do not depend on the parse (generic `>` split, class scan).</summary>
+        internal sealed class Prepared { public List<Token> Tokens = null!; public ScanInfo Scan = null!; }
+
+        /// <summary>Lex + Expand + Scan once; <see cref="Parse(Prepared, int)"/> can then run any number of times (the compiler parses twice).</summary>
+        public static Prepared Prepare(string src, Dictionary<string, Global>? globals = null, List<string>? used = null)
         {
             var tokens = Lexer.Lex(src);
             if (globals != null && globals.Count > 0)
                 foreach (var t in tokens)
                     if (t.Kind == Tk.Ident && globals.ContainsKey(t.Text) && !used!.Contains(t.Text)) used.Add(t.Text);
-            var p = new Parser(tokens) { _maxNesting = maxNesting };
             ParserGenerics.Expand(tokens);
-            p._scan = Scan(tokens);
+            return new Prepared { Tokens = tokens, Scan = Scan(tokens) };
+        }
+
+        public static List<Stmt> Parse(Prepared pre, int maxNesting = 64)
+        {
+            // a copy: the parser splits `>>` in its list
+            var tokens = new List<Token>(pre.Tokens);
+            Scans.AddOrUpdate(tokens, pre.Scan); // lambdas re-parsed later (Reparse) look the scan up by their token list
+            var p = new Parser(tokens) { _maxNesting = maxNesting, _scan = pre.Scan };
             var list = new List<Stmt>();
             while (p.Cur.Kind != Tk.Eof)
             {

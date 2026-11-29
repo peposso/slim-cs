@@ -1058,3 +1058,9 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
   MiniRay +5% / +7%（同じ向きだが 10% 未満、未採否判断の範囲）。
   - MiniRay 上位 12 命令の case は prev / cur でオフセット・サイズ・機械語とも同一（`Vm.Exec` 開始番地も同じ、差は追加 case の 74 行だけ）。
     VM のコードでは説明できない（ホスト側の関数の配置かノイズ）。
+
+## C1: Lex / Expand / Scan を 1 回に (2026-11-29)
+
+- `Parser.Prepare`（Lex + ParserGenerics.Expand + Scan）を `Compile2` で 1 回だけ実行し、2 回のパースと LambdaHint の再試行はトークン列のコピーから。
+  コピーは `Scans` にも登録する（`Reparse` がトークン列をキーに ScanInfo を引くため。登録しないとテスト 4 件が落ちた）。
+- IL2CPP StbCompile (`-Base HEAD`, ABBA 7 回 ×2): 242.4 → 222.3 ms (-8%), 224.2 → 202.1 (-10%)。
