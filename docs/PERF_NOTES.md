@@ -1271,3 +1271,12 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - 続き: 数値の文字列化（ToStrI64 / F32 / F64）の `CultureInfo.InvariantCulture` も使うたびに判定が付く（Vm.Exec に 3 か所）。
   Eager の `SmallStrings` に一度だけ取り、`SmallStrings.LongToString` などで呼ぶ。Vm.Exec の判定は ScriptObject の 1 か所だけになった（機械語 0x3bfb → 0x3b84 B）。
 
+
+## Generated wrappers vs method pointers, re-measured (2026-11-29, IL2CPP Win x64, 7 rounds)
+
+| Workload | Generated (CallW) | Method pointer | Delegate | Native |
+|---|---|---|---|---|
+| Vector3 100k | 0.843 ms | 1.884 ms | 2.771 ms | 0.316 ms |
+| Ctor | 0.591 ms | 1.315 ms | - | 0.313 ms |
+
+- The generated wrappers are still 2.2x faster than the method-pointer path (the call target is inlined into the wrapper). Keep the generator for hot types.
