@@ -1166,6 +1166,9 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 
 ## Editor の Deep Profile（unity CLI だけで、2026-11-29）
 
+**まとめて実行: `./tools/deepprofile/run.ps1`**（Editor を開き、記録して、割り当ての多いマーカーを出し、Deep Profile を戻して Editor を閉じる。`-KeepOpen` で開いたまま）。
+名前解決の修正後は、コンパイル側の上位から `IsNamespace` / `FindType` が消えた。
+
 手順（Editor は `unity open unity/SlimCs.Unity`、プロジェクトに `com.unity.pipeline` を追加済み）:
 
 ```
