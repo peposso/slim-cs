@@ -1164,3 +1164,32 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 - 例（Win IL2CPP, 1 回）: BinTrees 76.7 MB（CoreCLR 68.5 MB）、BinTreesHost 32.5 MB、MiniJson 13.5 MB / Ptr 11.7 MB、StbCompile 50.9 MB、
   Stb 1.1 MB、AStar 426 KB、Png 377 KB、Dict 328 KB、Concat 20 KB、Fib / Foreach / Lambda 0 B。
 
+## Editor の Deep Profile（unity CLI だけで、2026-11-29）
+
+手順（Editor は `unity open unity/SlimCs.Unity`、プロジェクトに `com.unity.pipeline` を追加済み）:
+
+```
+C="unity command --project-path <abs>/unity/SlimCs.Unity"
+$C script eval --code 'UnityEditorInternal.ProfilerDriver.deepProfiling = true; return 0;'   # スクリプト再読み込み
+$C editor set_auto_tick --enabled true          # Edit mode はフレームが進まないと記録が 0 フレーム
+$C diagnostics profiler_record --frames 0 --deep-profile true --callstacks GCAlloc --output-path deep.data
+#   profiler_record_status が recording になってから
+$C script eval --file tools/deepprofile/bench_eval.cs --timeout 600
+$C diagnostics profiler_record_stop
+$C diagnostics profiler_session --capture deep.data --confirm true     # sessionId
+$C diagnostics profiler_markers --session <id> --sort gc --result-only # マーカー別 GC（コンパイルも含む）
+python tools/deepprofile/walk.py <id> <frame> <BENCH の sampleId>      # その区間だけ、割り当てたメソッド別
+```
+
+- Editor は Mono（IL2CPP の関数ポインタ呼び出し・NativeEnum・BuiltinHints が無効）なので、ホスト呼び出しの経路の割り当ては IL2CPP と違う。
+  時間も Deep Profile の計測コストで歪む。使いどころは「割り当ての出どころ」。VM 内の命令別は `prof` の方が細かい。
+- Stb 3 回（3.30 MB、IL2CPP の 1.1 MB / 回と一致）の割り当て元（self）:
+  - `Vm.ExecEh` 直接 1.28 MB（スクリプトの `new` 配列 / オブジェクト / 連結）
+  - `ScriptObject.CloneStruct` 885 KB + `ScriptType.Alloc` 646 KB: struct（FakePtr など）のコピーが box を作る
+  - `LambdaInfo.Create` 265 KB + `Frame..ctor` 49 KB: Stb は FreshFrames（メソッドをデリゲートでフィールドに入れる）なので、
+    run ごとにフレームとデリゲートを作り直す（約 105 KB / run）
+  - `Convert.FromBase64` 86 KB（入力画像のデコード、ベンチの入力）、`Interop.Invoke` 66 KB（Editor ではリフレクション経路）
+- AStar 3 回: 1.22 MB すべて `Vm.Exec` 直接（スクリプトの配列・リスト）。
+- コンパイル（同じ記録の markers）: `IsNamespace` 36 回で 4.8 MB、`FindType` 3422 回で 4.4 MB、`GetExportedTypes` 0.66 MB、
+  `AllMethods` イテレータ 1.83 MB。名前解決がアセンブリの型一覧を作り直している可能性（コンパイル時間 C5 と同じ根）。
+
