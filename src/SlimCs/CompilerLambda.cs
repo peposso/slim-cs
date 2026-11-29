@@ -118,7 +118,8 @@ namespace SlimCs
                     throw new SlimCsException($"ラムダの引数 '{lam.Params[i].Name}' は {Name(ps[i].ParameterType)} でなければなりません", lam.Params[i].Pos);
             if (dst < 0) dst = Temp(dt);
             var info = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, SigParams = sig, SigRet = sigRet };
-            _anonLambda = true;
+            if (!_lamIntoLocal) _anonLambda = true;
+            _lamIntoLocal = false; // a lambda inside this one is not the variable's
             int cacheSlot = CompileLambda(lam, info);
             Emit(Op.MkLambda, dst, PoolIndex(info), cacheSlot);
         }

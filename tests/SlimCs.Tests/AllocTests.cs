@@ -63,6 +63,10 @@ public class AllocTests
     [InlineData("int k = n; int G(int x) => x + k; Func<int, int> h = x => G(x); h")]                  // a lambda that calls it
     [InlineData("int k = n; int G(int x) => x + k; var l = new List<Func<int, int>>(); l.Add(G); l[0]")] // passed to the host
     [InlineData("int k = n; Func<int, int> h = x => x + k; h")]                                         // a capturing lambda
+    [InlineData("int k = n; Func<int, int> g = x => x + k; Func<int, int> h = g; h")]                  // the variable copied
+    [InlineData("int k = n; Func<int, int> g = x => x + k; var l = new List<Func<int, int>>(); l.Add(g); l[0]")] // the variable to the host
+    [InlineData("int k = n; Func<int, int> g = x => x + k; Func<int, int> w = y => g(y); w")]          // a lambda that calls it
+    [InlineData("int k = n; Func<int, int> g = x => x + k; g = y => y + k; g")]                        // assigned again, then returned
     public void EscapingDelegatesKeepTheirRun(string src)
     {
         var f = SlimScript.Compile<int, Func<int, int>>("n", "using System; using System.Collections.Generic; " + src);
@@ -73,10 +77,21 @@ public class AllocTests
     }
 
     [Fact]
-    public void CapturingLambdaFrame()
+    public void LambdaVariableOnlyCalledReusesTheFrame()
     {
-        // FreshFrames: a new frame per call; its call-record array is no longer part of it (P0-1)
+        // g is only called: the lambda cannot outlive the run (P1-1, second step)
         var f = SlimScript.Compile<int, int>("n", "int k = n; Func<int, int> g = x => x + k; int s = 0; for (int i = 0; i < 100; i++) s += g(i); s");
-        Assert.True(PerCall("capturing lambda", () => f(3)) <= 400);
+        Assert.Equal(4950 + 300, f(3));
+        Assert.Equal(4950 + 500, f(5));
+        Assert.Equal(0, PerCall("lambda variable only called", () => f(3)));
+    }
+
+    [Fact]
+    public void CapturingLambdaToTheHostStillGetsAFrame()
+    {
+        var list = new List<int> { 1, 2, 3, 4 };
+        var f = SlimScript.Compile<List<int>, int, int>("l", "k", "using System.Linq; l.Count(x => x > k)");
+        Assert.Equal(2, f(list, 2));
+        Assert.Equal(1, f(list, 3));
     }
 }

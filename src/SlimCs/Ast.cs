@@ -167,6 +167,7 @@ namespace SlimCs
         public int Slot;
         public int Size; // bytes reserved in the value area (0 for ref locals)
         public LambdaInfo? Func; // a declared function: the local always holds this lambda (it cannot be assigned)
+        public bool LamOnly;     // declared with a lambda (`Func<int, int> g = x => ...`): reads other than g(...) let it escape (Compiler._anonLambda)
         public LambdaExpr? Pending; // `var f = x => ...`: the parameter types come from the first call (the compile restarts with them)
         public Global? Global;   // a value of the host (SetGlobal): copied into the slot when a run starts (it cannot be assigned)
         public bool ReadOnly => Func != null || Global != null || Alias;

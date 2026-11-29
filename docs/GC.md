@@ -174,7 +174,12 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 - テスト: `AllocTests.FunctionReadingOuterVariableReusesTheFrame` と、漏れる 4 経路（関数を値に、関数を呼ぶラムダ、ホストへ渡す、
   キャプチャ付きラムダ）が前の run の値を保つ `EscapingDelegatesKeepTheirRun`（判定を壊すと 4 件とも落ちることを確認）。
 - IL2CPP (`-Base`, 7 回): AStar / MiniJson / Png / Qoi / Foreach / Dict に悪化なし（ノイズ内）。
-- 残り: 無名ラムダがローカルにだけ入って呼ばれるもの（`Func<int,int> g = x => x + k; g(i)`）は未対応（320 B）。
+
+**第 2 段 済 (2026-11-29)**: 宣言の初期化子でラムダを入れた変数（`Local.LamOnly`）が `g(...)` の呼び出し先としてしか読まれないなら、
+そのラムダは run の外に出ない（`_calleeRecv` で呼び出しの読みを区別、それ以外の読みで `_anonLambda`）。`Func<int,int> g = x => x + k; g(i)` が 0 B。
+- 漏れる経路（別変数へコピー、ホストへ渡す、呼ぶラムダを返す、再代入して返す）は `EscapingDelegatesKeepTheirRun` に追加。
+- 残り: Stb はクラスのメソッドをデリゲートでフィールドに入れる（`idct_block_kernel = stbi__idct_block`）ので対象外のまま。
+  オブジェクトが run の外に出ないことの解析が要る（P1-3 か、フィールド経由の到達解析）。
 
 
 `FreshFrames` を「**外へ漏れるキャプチャ付きラムダがあるとき**」だけ立てる。

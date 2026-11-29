@@ -1267,7 +1267,13 @@ namespace SlimCs
                     writeBackTo = receiver;
                     ops.Add(writeBackSlot = Any(receiver));
                 }
-                else ops.Add(IsStruct(recvType) ? StructAddr(receiver) : Any(receiver));
+                else
+                {
+                    // g(x) on a lambda variable: reading g to call it does not let the lambda escape (NoteRead)
+                    var callee = method.Name == "Invoke" && typeof(Delegate).IsAssignableFrom(method.DeclaringType) ? receiver as NameExpr : null;
+                    var savedCallee = _calleeRecv; _calleeRecv = callee;
+                    try { ops.Add(IsStruct(recvType) ? StructAddr(receiver) : Any(receiver)); } finally { _calleeRecv = savedCallee; }
+                }
                 recvType = method.DeclaringType!.IsValueType ? recvType : method.DeclaringType;
                 if (ListRead(method, ops, argOps)) return;
             }

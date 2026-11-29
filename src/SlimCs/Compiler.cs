@@ -1263,7 +1263,7 @@ namespace SlimCs
         int Any(Expr e)
         {
             Bind(e);
-            if (e is NameExpr n) { if (n.Local!.Func != null) _fnValue = true; return n.Local.Slot; }
+            if (e is NameExpr n) { NoteRead(n); return n.Local!.Slot; }
             if (e is HoleExpr hole) return hole.Slot;
             if (e is MemberExpr me) return AnyMember(me);
             if (e is LitExpr lit && lit.Value != null && !IsRef(e.Type!) && !IsStruct(e.Type!)) return ConstSlot(lit.Value);
@@ -1400,8 +1400,8 @@ namespace SlimCs
                     if (dst >= 0) EmitConst(dst, lit.Value, type);
                     return;
                 case NameExpr n:
-                    if (n.Local!.Func != null) _fnValue = true;
-                    if (dst >= 0) EmitMove(dst, n.Local.Slot, type);
+                    NoteRead(n);
+                    if (dst >= 0) EmitMove(dst, n.Local!.Slot, type);
                     return;
                 case MemberExpr me:
                     IntoMember(me, dst);
@@ -1990,7 +1990,14 @@ namespace SlimCs
                             }
                         }
                         var local = Declare(name, t, pos);
-                        if (init != null)
+                        if (init is LambdaExpr && typeof(Delegate).IsAssignableFrom(t))
+                        {
+                            // Func<int, int> g = x => ...: only g(...) may read it (NoteRead), then the lambda stays in the run
+                            local.LamOnly = true;
+                            _lamIntoLocal = true;
+                            try { IntoAs(init, local.Slot, t); } finally { _lamIntoLocal = false; }
+                        }
+                        else if (init != null)
                         {
                             var iv = StructValue(init, t, name);
                             if (!Recycle(local, iv, d.Pos, tt => IntoAs(iv, tt, t))) IntoAs(iv, local.Slot, t);
@@ -2209,6 +2216,16 @@ namespace SlimCs
         // (f = G, list.Sort(G)). Without either, only direct calls run the functions, all inside the run, so the frame can
         // be reused even when a function reads a variable of the code around it (docs/GC.md P1-1).
         bool _anonLambda, _fnValue;
+        bool _lamIntoLocal;  // compiling the lambda initializer of a LamOnly local (IntoLambda does not count it)
+        NameExpr? _calleeRecv; // the delegate of the call being emitted (`g` in g(x)): reading it is a call, not an escape
+
+        /// <summary>A variable read as a value: a function's or a lambda variable's delegate may leave the run.</summary>
+        void NoteRead(NameExpr n)
+        {
+            var l = n.Local!;
+            if (l.Func != null) _fnValue = true;
+            else if (l.LamOnly && !ReferenceEquals(n, _calleeRecv)) _anonLambda = true;
+        }
         bool _inferTop;                                     // the script's result type is inferred
         readonly List<Type> _resTypes = new List<Type>();   // pass 1: the types of everything that can be the result
         bool InferTop => _inferTop && _lamDepth == 0;
