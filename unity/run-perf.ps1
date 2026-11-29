@@ -27,7 +27,8 @@ param(
     [switch] $Full,
     [string] $Only = 'SlimCs,Native',  # rutt: workload name filter passed to the player
     [switch] $All,                     # rutt: run every engine (slow: ~20 min)
-    [string] $Base = ''                # rutt: build prev from src/ of this commit instead of keeping the previous cur
+    [string] $Base = '',               # rutt: build prev from src/ of this commit instead of keeping the previous cur
+    [ValidateSet('Normal', 'AboveNormal', 'High')] [string] $Priority = 'Normal'  # the player's process priority (High did not reduce the spread: docs/PERF_NOTES.md)
 )
 $ErrorActionPreference = 'Stop'
 if ($All) { $Only = '' }
@@ -100,7 +101,10 @@ function Build-Player([string] $dir, [bool] $scriptsOnly, [string] $log) {
 $script:MissingHints = @()
 
 function Invoke-Player([string] $dir, [string] $log) {
-    $p = Start-Process (Join-Path $dir 'test.exe') -ArgumentList (@('-batchmode', '-nographics', '-logFile', "`"$log`"") + $(if ($Only) { @('-perfFilter', $Only) } else { @() })) -PassThru -Wait
+    $p = Start-Process (Join-Path $dir 'test.exe') -ArgumentList (@('-batchmode', '-nographics', '-logFile', "`"$log`"") + $(if ($Only) { @('-perfFilter', $Only) } else { @() })) -PassThru
+    # less preemption by other processes (docs/PERF_NOTES.md: same-code runs still vary +-15%); Normal / AboveNormal / High
+    try { $p.PriorityClass = $Priority } catch { Write-Warning "priority $Priority not set: $_" }
+    $p.WaitForExit()
     $r = @{}
     foreach ($m in (Get-Content $log | Select-String '^\[PERF\] (\S+) median=([\d.]+)ms')) {
         $r[$m.Matches[0].Groups[1].Value] = [double]$m.Matches[0].Groups[2].Value
