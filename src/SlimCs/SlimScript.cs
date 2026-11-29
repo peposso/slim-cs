@@ -40,7 +40,7 @@ namespace SlimCs
                 throw new InvalidOperationException($"'{name}' は {g.Type.Name} として登録してあります。{typeof(T).Name} には変えられません (SetGlobal<{g.Type.Name}> で渡すか、別の名前にします)");
             if (SlotOf<T>.IsRef) g.Obj = value; // references, structs holding them, Nullable<T>
             else if (Unsafe.SizeOf<T>() <= 8) { long bits = 0; Unsafe.As<long, T>(ref bits) = value; g.Bits = bits; }
-            else if (g.Obj != null) Unsafe.As<byte, T>(ref SlimBindings.Payload(g.Obj)) = value; // reuse the box
+            else if (g.Obj != null) Unsafe.As<byte, T>(ref Boxes.Payload(g.Obj)) = value; // reuse the box
             else g.Obj = value;
         }
 

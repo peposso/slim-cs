@@ -243,7 +243,7 @@ namespace SlimCs
             {
                 if (g.Kind == 0) f.Refs[g.Slot] = g.G.Obj;
                 else if (g.Kind < 0) *(long*)(f.S + g.Slot) = g.G.Bits;
-                else if (g.G.Obj != null) Unsafe.CopyBlockUnaligned(ref *(f.S + g.Slot), ref SlimBindings.Payload(g.G.Obj), (uint)g.Kind);
+                else if (g.G.Obj != null) Unsafe.CopyBlockUnaligned(ref *(f.S + g.Slot), ref Boxes.Payload(g.G.Obj), (uint)g.Kind);
             }
         }
 

@@ -50,7 +50,7 @@ namespace SlimCs
                 var l = Activator.CreateInstance(lt, 3)!;
                 object arr = fi.GetValue(l)!;
                 int items = SlimBindings.UnityFieldOffset(fi);
-                ref byte p = ref SlimBindings.Payload(l);
+                ref byte p = ref Boxes.Payload(l);
                 for (int i = 0; items < 0 && i < 64; i += IntPtr.Size)
                     if (ReferenceEquals(System.Runtime.CompilerServices.Unsafe.As<byte, object>(ref System.Runtime.CompilerServices.Unsafe.Add(ref p, i)), arr)) { items = i; break; }
                 return (items, size);

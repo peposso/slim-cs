@@ -1257,3 +1257,13 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - まだ残るもの: `Enter_inline` / `Save_inline` / `Restore_inline` は AggressiveInlining でも MSVC が展開せず関数呼び出しのまま（大きすぎる）。
   ReturnSlow から Restore が 3 回、Save / Restore の参照の写しに書き込みバリア。
 
+## `SlimBindings.Payload` を静的フィールドの無いクラスへ: Vm.Exec のクラス初期化の判定 23 → 4 (2026-11-29)
+
+- `Vm.Exec` の C++ に `il2cpp_codegen_runtime_class_init_inline(SlimBindings…)` が 19 か所。box の中身の参照を返すだけの
+  `SlimBindings.Payload`（38 か所から呼ぶ）が、静的フィールドの多い SlimBindings にあったため（呼ぶたびに判定が付く）。
+- 静的フィールドの無い `Boxes.Payload`（AggressiveInlining）に移し、VM / StructEnum / NativeEnum などから呼ぶ。`SlimBindings.Payload` は転送で残す。
+- IL2CPP (`-Base HEAD`, ABBA 7 回 ×2): Foreach -18.7% / -5.3%、Foreach.SlimCsPtr -16.5% / -5.1%、Qoi -7.9% / -9.7%、Png -8.7% / -6.1%、
+  Vector3.SlimCsPtr -8.8% / -7.0%、MiniRay -7.6% / -1.7%、Stb -3.4% / +0.4%。ほぼ全部が速い側。
+- 教訓: **ホットパスから呼ぶ static メソッドは、静的フィールドを持たないクラスに置く**（または `[Il2CppEagerStaticClassConstruction]`）。
+  クラスに静的フィールドを 1 つ足すだけで、そのクラスの全メソッドの呼び出し箇所に判定が入る（P2-3 の SmallStrings の件も同じ）。
+

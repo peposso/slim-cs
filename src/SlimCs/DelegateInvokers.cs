@@ -89,16 +89,16 @@ namespace SlimCs
         {
             // a loop inside a loop (or another thread) finds none and boxes its own
             var box = System.Threading.Interlocked.Exchange(ref _free, null) ?? (object)default(TEnum);
-            Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(box)) = _begin(coll);
+            Unsafe.As<byte, TEnum>(ref Boxes.Payload(box)) = _begin(coll);
             return box;
         }
         // the box's value in place (no Unbox type check: the box is the one Begin made)
-        public override bool Move(object e) => Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).MoveNext();
-        public override void Read(object e, byte* s, object?[] r, int dst) => V.W(s, r, dst, Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e)).Current);
+        public override bool Move(object e) => Unsafe.As<byte, TEnum>(ref Boxes.Payload(e)).MoveNext();
+        public override void Read(object e, byte* s, object?[] r, int dst) => V.W(s, r, dst, Unsafe.As<byte, TEnum>(ref Boxes.Payload(e)).Current);
         public override void End(object? e)
         {
             if (e == null) return;
-            ref var en = ref Unsafe.As<byte, TEnum>(ref SlimBindings.Payload(e));
+            ref var en = ref Unsafe.As<byte, TEnum>(ref Boxes.Payload(e));
             en.Dispose();
             en = default; // do not keep the collection alive through the pooled box
             _free = e;

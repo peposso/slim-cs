@@ -125,7 +125,7 @@ for nm, o in [('Lt', '<'), ('Gt', '>')]:
     add(f'J{nm}Elem4', 4, '{ ' + chk('int[]', 1) + f'if (a[i] {o} {r("int",3)}) {{ ip = code + ip[4]; continue; }} }}')
 # List<T>.Count / list[i] read straight from its fields (_size, _items at measured offsets): LdListCnt dst list offSize;
 # LdList* dst list idx offItems offSize
-LP = U + '.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[{0}])'
+LP = U + '.AddByteOffset(ref Boxes.Payload(o!), (System.IntPtr)ip[{0}])'
 LOBJ = 'var o = refs[ip[2]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); '
 add('LdListCnt', 3, '{ ' + LOBJ + '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref ' + LP.format(3) + '); }')
 for n, t, ld in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];'), ('8', 'long[]', '*(long*)(s + ip[1]) = a[i];'), ('Ref', 'object?[]', 'refs[ip[1]] = a[i];')]:
@@ -218,7 +218,7 @@ for n, t, ld, st in [('4', 'int[]', '*(int*)(s + ip[1]) = a[i];', 'a[i] = *(int*
     add('LdElem' + n + 'I', 4, '{ ' + chki(t, 2) + ld + ' }')
     add('StElem' + n + 'I', 4, '{ ' + chki(t, 1) + st + ' }')
 # fields of an object, read and written in place (the offset is found once per field: SlimBindings.ClassFieldOffset)
-FLD = 'var o = refs[ip[{0}]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref ' + U + '.AddByteOffset(ref SlimBindings.Payload(o!), (System.IntPtr)ip[{1}]); '
+FLD = 'var o = refs[ip[{0}]]; if (o == null) VmHelpers.ThrowNull(s, (int)(ip - code)); ref byte p = ref ' + U + '.AddByteOffset(ref Boxes.Payload(o!), (System.IntPtr)ip[{1}]); '
 for n, ld, st in [('4', '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref p);', U + '.As<byte, int>(ref p) = *(int*)(s + ip[3]);'),
                   ('8', '*(long*)(s + ip[1]) = ' + U + '.As<byte, long>(ref p);', U + '.As<byte, long>(ref p) = *(long*)(s + ip[3]);'),
                   ('U8', '*(int*)(s + ip[1]) = p;', 'p = (byte)*(int*)(s + ip[3]);'),

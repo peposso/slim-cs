@@ -61,11 +61,11 @@ namespace SlimCs
         public override void End(object? e) => _plain.End(e);
 
         public override bool Move(object e) =>
-            ((delegate* unmanaged[Cdecl]<void*, IntPtr, byte>)_move)(Unsafe.AsPointer(ref SlimBindings.Payload(e)), _moveMi) != 0;
+            ((delegate* unmanaged[Cdecl]<void*, IntPtr, byte>)_move)(Unsafe.AsPointer(ref Boxes.Payload(e)), _moveMi) != 0;
 
         public override void Read(object e, byte* s, object?[] r, int dst)
         {
-            TR v = ((delegate* unmanaged[Cdecl]<void*, IntPtr, TR>)_cur)(Unsafe.AsPointer(ref SlimBindings.Payload(e)), _curMi);
+            TR v = ((delegate* unmanaged[Cdecl]<void*, IntPtr, TR>)_cur)(Unsafe.AsPointer(ref Boxes.Payload(e)), _curMi);
             if (_isRef) { r[dst] = Unsafe.As<TR, object?>(ref v); return; }
             if (sizeof(TR) < 4) *(int*)(s + dst) = 0;
             *(TR*)(s + dst) = v;

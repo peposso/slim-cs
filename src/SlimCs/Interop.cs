@@ -6,6 +6,18 @@ using System.Runtime.InteropServices;
 namespace SlimCs
 {
     /// <summary>
+    /// Box contents without a class-initialization check: a static method of SlimBindings (a class with static fields) gets
+    /// one at every call site on IL2CPP (19 in Vm.Exec, docs/PERF_NOTES.md). This class has no static fields.
+    /// </summary>
+    internal static class Boxes
+    {
+        sealed class RawBox { public byte First; }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal static ref byte Payload(object box) => ref System.Runtime.CompilerServices.Unsafe.As<RawBox>(box).First;
+    }
+
+    /// <summary>
     /// Registry of fast C# wrappers (usually emitted by SlimCs.Generator) and struct layouts.
     /// Wrapper ABI: <c>static void W(byte* frame, object?[] refs, int* operands)</c>; operands are
     /// [result?][receiver?][args...] as byte offsets (value types) or refs[] indices (reference types).
@@ -114,10 +126,8 @@ namespace SlimCs
         static readonly MethodInfo SizeOfDefinition = typeof(SlimBindings).GetMethod(nameof(SizeOfT), BindingFlags.NonPublic | BindingFlags.Static)!;
         static int SizeOfT<T>() => System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
 
-        sealed class RawBox { public byte First; }
-
-        /// <summary>The first byte of a boxed value (just after the object header).</summary>
-        internal static ref byte Payload(object box) => ref System.Runtime.CompilerServices.Unsafe.As<RawBox>(box).First;
+        /// <summary>The first byte of a boxed value (just after the object header). Hot code calls <see cref="Boxes.Payload"/>.</summary>
+        internal static ref byte Payload(object box) => ref Boxes.Payload(box);
 
         internal static int SizeOf(Type t)
         {
