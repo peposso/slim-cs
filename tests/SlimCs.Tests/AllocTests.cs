@@ -105,6 +105,17 @@ public class AllocTests
     }
 
     [Fact]
+    public void SmallNumberAndCharStrings()
+    {
+        // ToStrI32 / ToStrChar of small values come from a cache (P2-3); "" + x is x itself
+        var f = SlimScript.Compile<int, int>("n", "int c = 0; for (int i = -128; i < 256; i++) { string t = \"\" + i; string u = \"\" + (char)(i & 255); c += t.Length + u.Length; } c");
+        int expect = 0; for (int i = -128; i < 256; i++) expect += i.ToString(System.Globalization.CultureInfo.InvariantCulture).Length + 1;
+        Assert.Equal(expect, f(0));
+        Assert.Equal(0, PerCall("small number / char strings", () => f(0)));
+        Assert.Equal("-129|256|Ā", SlimScript.Run("\"\" + (-129) + \"|\" + 256 + \"|\" + (char)256"));
+    }
+
+    [Fact]
     public void CapturingLambdaToTheHostStillGetsAFrame()
     {
         var list = new List<int> { 1, 2, 3, 4 };

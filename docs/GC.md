@@ -240,6 +240,8 @@ script struct の `Renew` と同じ発想で、「外へ漏れない `object` �
 
 ### P2-3. 小さい数値・char の文字列キャッシュ
 
+**済 (2026-11-29)**: `VmHelpers.IntToString`（-128..255）/ `CharToString`（0..255）。`AllocTests.SmallNumberAndCharStrings` で 0 B。
+
 `Op.ToStrI32`（`Vm.g.cs:158`）は毎回 string を確保する。`-128..255` 程度の
 文字列をキャッシュすると、HUD / ログの数値で効く。`ReferenceEquals` でのみ観測可能な差。
 `ToStrChar`（`Vm.g.cs:163`）も 256 文字分キャッシュできる。

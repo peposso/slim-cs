@@ -18,6 +18,23 @@ namespace SlimCs
     internal static class VmHelpers
     {
         public static string BoolToString(int v) => v != 0 ? "True" : "False";
+
+        // strings of -128..255 and of chars 0..255, made once (a string is only told apart from an equal one by ReferenceEquals)
+        static readonly string?[] SmallInts = new string?[384];
+        static readonly string?[] SmallChars = new string?[256];
+
+        public static string IntToString(int v)
+        {
+            uint i = (uint)(v + 128);
+            if (i < 384u) return SmallInts[i] ??= v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        public static string CharToString(int c)
+        {
+            if ((uint)c < 256u) return SmallChars[c] ??= ((char)c).ToString();
+            return ((char)c).ToString();
+        }
         // the VM runs without IL2CPP null/bounds checks: arrays are checked explicitly
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public static byte[] Arr(object? o) => o != null ? System.Runtime.CompilerServices.Unsafe.As<byte[]>(o) : throw new System.NullReferenceException();
