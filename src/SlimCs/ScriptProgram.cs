@@ -162,6 +162,7 @@ namespace SlimCs
 
         internal bool FreshFrames; // a lambda captures a variable: every run gets its own frame (delegates keep it alive)
         internal string Source = "";
+        internal SourceFiles? Files; // several sources joined into Source: errors name the one they are in
         internal int[] PosMap = Array.Empty<int>(); // pairs (end code offset, source position): where an error at a code offset is reported
 
         int SourcePos(int ip)
@@ -303,10 +304,10 @@ namespace SlimCs
             int at = *(int*)(f.S - 24);
             *(int*)(f.S - 24) = -1;
             f.Unwind(0); Return(f);
-            if (e is SlimCsException ce) return ce.Line != 0 ? null : SlimCsException.At(Source, ce.Position, ce.Text, ce.InnerException);
+            if (e is SlimCsException ce) return ce.Line != 0 ? null : SlimCsException.At(Source, ce.Position, ce.Text, ce.InnerException, Files);
             if (Engine == null) return null;
             while (e is System.Reflection.TargetInvocationException && e.InnerException != null) e = e.InnerException;
-            return SlimCsException.At(Source, at < 0 ? 0 : SourcePos(at), $"{e.GetType().Name}: {e.Message}", e);
+            return SlimCsException.At(Source, at < 0 ? 0 : SourcePos(at), $"{e.GetType().Name}: {e.Message}", e, Files);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

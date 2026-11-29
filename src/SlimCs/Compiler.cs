@@ -68,11 +68,11 @@ namespace SlimCs
             _outerMaxRef = 1;
         }
 
-        public static ScriptProgram Compile(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
+        public static ScriptProgram Compile(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, SourceFiles? files = null)
         {
-            if (engine == null) return Compile2(engine, source, paramNames, paramTypes, result, isVoid);
-            try { return Compile2(engine, source, paramNames, paramTypes, result, isVoid); }
-            catch (SlimCsException e) when (e.Line == 0) { throw SlimCsException.At(source, e.Position, e.Text); }
+            if (engine == null && files == null) return Compile2(engine, source, paramNames, paramTypes, result, isVoid);
+            try { var p = Compile2(engine, source, paramNames, paramTypes, result, isVoid); p.Files = files; return p; }
+            catch (SlimCsException e) when (e.Line == 0) { throw SlimCsException.At(source, e.Position, e.Text, null, files); }
         }
 
         /// <summary>The first call of `var f = x => ...` tells the parameter types: the compile starts over with them.</summary>

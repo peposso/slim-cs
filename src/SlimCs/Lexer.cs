@@ -12,20 +12,53 @@ namespace SlimCs
         /// <summary>1-based line and column in the source (0: unknown).</summary>
         public int Line { get; }
         public int Column { get; }
+        /// <summary>The name of the source the error is in, when several sources were parsed together (null: one source).</summary>
+        public string? File { get; }
         internal readonly string Text = "";
         public SlimCsException(string message, int position) : base($"{message} (at {position})") { Position = position; Text = message; }
         public SlimCsException(string message, int line, int column, int position, Exception? inner = null)
             : base(FormattableString.Invariant($"({line},{column}): {message}"), inner) { Line = line; Column = column; Position = position; Text = message; }
+        internal SlimCsException(string? file, string message, int line, int column, int position, Exception? inner)
+            : base(FormattableString.Invariant($"{file}({line},{column}): {message}"), inner) { File = file; Line = line; Column = column; Position = position; Text = message; }
 
         /// <summary>The same error with the line and column of its position in the source.</summary>
-        internal static SlimCsException At(string source, int position, string message, Exception? inner = null)
+        internal static SlimCsException At(string source, int position, string message, Exception? inner = null, SourceFiles? files = null)
         {
+            int start = 0;
+            string? file = null;
+            if (files != null)
+            {
+                int k = files.Starts.Length - 1;
+                while (k > 0 && files.Starts[k] > position) k--;
+                start = files.Starts[k]; file = files.Names[k];
+            }
             int line = 1, col = 1;
-            for (int i = 0; i < position && i < source.Length; i++)
+            for (int i = start; i < position && i < source.Length; i++)
             {
                 if (source[i] == '\n') { line++; col = 1; } else col++;
             }
-            return new SlimCsException(message, line, col, position, inner);
+            return files == null ? new SlimCsException(message, line, col, position, inner) : new SlimCsException(file, message, line, col, position - start, inner);
+        }
+    }
+
+    /// <summary>Several sources parsed as one: each starts at Starts[i] of the joined text (they are joined with a newline).</summary>
+    internal sealed class SourceFiles
+    {
+        public readonly string[] Names;
+        public readonly int[] Starts;
+        public readonly string Text;
+        public SourceFiles(IReadOnlyList<(string Name, string Code)> sources)
+        {
+            Names = new string[sources.Count]; Starts = new int[sources.Count];
+            var sb = new StringBuilder();
+            for (int i = 0; i < sources.Count; i++)
+            {
+                if (i > 0) sb.Append('\n');
+                Names[i] = sources[i].Name ?? throw new ArgumentNullException("sources", "name");
+                Starts[i] = sb.Length;
+                sb.Append(sources[i].Code ?? throw new ArgumentNullException("sources", "code"));
+            }
+            Text = sb.ToString();
         }
     }
 
