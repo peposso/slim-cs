@@ -23,7 +23,10 @@ namespace SlimCs
             Ops[op]++; Pairs[_prev * 1024 + op]++; _prev = op;
         }
 
-        /// <summary>Per code offset: how often a NewObj there ran (where the allocations come from).</summary>
+        /// <summary>Ops that may allocate (docs/GC.md P2-5): their sites are counted.</summary>
+        public static bool Allocates(int op) => op == Op.NewObj || op == Op.MkLambda || op == Op.EnumBegin || op == Op.CallR || op == Op.Concat || op == Op.NewArr || op == Op.RenewS;
+
+        /// <summary>Per op * 1000000 + code offset: how often an allocating op there ran (where the allocations come from).</summary>
         public static readonly System.Collections.Generic.Dictionary<int, long> Sites = new System.Collections.Generic.Dictionary<int, long>();
         /// <summary>Per function entry: how often CallGo called it (functions that are not inlined).</summary>
         public static readonly System.Collections.Generic.Dictionary<int, long> Calls = new System.Collections.Generic.Dictionary<int, long>();

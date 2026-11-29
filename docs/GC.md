@@ -136,6 +136,8 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P0-3. `Ref<T>` セルのプール（-24 B / ref・out 呼び出し）
 
+**見送り (2026-11-29)**: Rent / Return は静的メソッド呼び出しになり、IL2CPP で T ごとの AotHint が無いと `CallR`（約 2 KB / 回）に落ちる。24 B を減らして 2 KB を足す危険がある。
+
 `Ref<T>` に `[ThreadStatic]` のフリーリスト（`Rent` / `Return`）を追加し、
 `CompilerLambda.ExpandRefArgs` の `new Ref<T>()` を `Rent()` に、`After` の最後に
 `Return()` を足す。
@@ -148,6 +150,8 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P0-4. `CallR` の引数配列をキャッシュ（-40 B / 呼び出し）
 
+**見送り (2026-11-29)**: `CallR` は最終手段で、出ること自体がまれ（AotHint の不足は `MissingAotHint` で通知済み）。配列を減らしても 2 KB の大半は残る。
+
 `Interop.cs:334` の `new object?[n]` をコールサイト（`CallSite` はプログラム内で静的）に
 持たせ、使用中フラグが立っていなければ再利用する。再入時のみ新規確保。
 
@@ -157,6 +161,8 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 - リスク: 再入で同じ配列を使い回すと壊れる → busy フラグ必須。
 
 ### P0-5. `Evaluate<T>` の直接変換（-24 B / 呼び出し）
+
+**見送り (2026-11-29)**: 24 B は結果が object 型のスクリプト自身が値を box する分で、`Evaluate<T>` 側では消えない。
 
 `ScriptProgram.Evaluate<TReturn>`（`ScriptProgram.cs:239-250`）は型が違うと
 `BoxResult` → `ConvertResult` と box を経由する。`ResultType` ごとにフレームから
@@ -210,6 +216,8 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P1-3. 漏れるキャプチャ付きラムダ: キャプチャ環境の分離（504 B → 100 B 級）
 
+**見送り (2026-11-29)**: P1-1 / P1-2 で AStar / MiniJson / Png / Qoi は 0 B になり、残るのはメソッドをデリゲートでフィールドに入れる Stb の形だけ。キャプチャ変数のアクセスが 1 段間接になる代償に見合わない。
+
 `FreshFrames` の構造的な解決。キャプチャされる変数だけを
 「run ごとの小さな環境（値配列 + 参照配列）」に置き、Frame 自体は再利用する。
 
@@ -242,6 +250,8 @@ CoreCLR で Count + インデクサより速いため）。その `EnumBegin` �
 
 ### P2-2. `object` ローカルの box 再利用（24 B/box → 0 B）
 
+**見送り (2026-11-29)**: 既存の box の中身を書き換えるので、以前の値を持っている側（リスト・フィールド・ホスト）から見える値が変わる。エスケープ解析と opt-in が要り、効果は 24 B / box。
+
 script struct の `Renew` と同じ発想で、「外へ漏れない `object` ローカル」の box を
 `BoxInto`（旧 box の型が同じなら中身を上書き）で再利用する。エスケープ解析が必要。
 `ReferenceEquals` の観測があると意味が変わるため、既定オフの opt-in が無難。
@@ -256,11 +266,15 @@ script struct の `Renew` と同じ発想で、「外へ漏れない `object` �
 
 ### P2-4. `SetGlobal` の box 再利用
 
+**見送り (2026-11-29)**: P2-2 と同じく、前の `SetGlobal` の値をスクリプトが保持していると中身が変わって見える。
+
 `SlimScript.cs:41` は参照を含む struct / `Nullable<T>` を毎回 box する。
 `g.Type.IsValueType && Nullable.GetUnderlyingType(g.Type) == null && g.Obj != null` なら
 `Payload` に上書きする（`>8 バイト` の経路と同じ）。`Nullable` はレイアウトが違うので除外。
 
 ### P2-5. 割り当ての可視化
+
+**済 (2026-11-29)**: `Prof.Allocates`（NewObj / MkLambda / EnumBegin / CallR / Concat / NewArr / RenewS）の実行回数をコード位置ごとに数える（`PROF_SITES=<workload>` で表示）。回帰テストは `AllocTests` / `ConcatLoopTests`。IL2CPP の割り当ての計測は未（`ProfilerRecorder`）。
 
 - 既存の `SLIMCS_PROF` の `Prof.Sites`（`Prof.cs:26-33`）を拡張し、
   `NewObj` だけでなく `MkLambda` / `EnumBegin` / `Ref` セル / `CallR` の回数を
