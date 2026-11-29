@@ -132,4 +132,25 @@ public class AllocTests
         Assert.Equal(2, f(list, 2));
         Assert.Equal(1, f(list, 3));
     }
+
+    /// <summary>
+    /// Compiling SafeStbImageSharp (the bench Stb script) allocates under a budget: a closure made on every Bind call, a reflection
+    /// array per lookup or a copied scope set shows up as megabytes here (docs/PERF_NOTES.md: compile allocations by type).
+    /// </summary>
+    [Fact]
+    public void CompileStaysUnderBudget()
+    {
+        var dir = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Projects", "SafeStbImageSharp");
+        var files = new List<string>(System.IO.Directory.GetFiles(dir, "*.cs"));
+        files.Sort(System.StringComparer.Ordinal);
+        var sb = new System.Text.StringBuilder();
+        foreach (var f in files) sb.Append(System.IO.File.ReadAllText(f)).Append('\n');
+        string src = sb + System.IO.File.ReadAllText(System.IO.Path.Combine(dir, "driver.txt"));
+        SlimScript.Compile<int, long>("n", src); // warm up (type caches, extension index)
+        long a0 = GC.GetAllocatedBytesForCurrentThread();
+        SlimScript.Compile<int, long>("n", src);
+        long kb = (GC.GetAllocatedBytesForCurrentThread() - a0) / 1024;
+        _out.WriteLine($"compile: {kb} KB");
+        Assert.True(kb < 33 * 1024, $"compiling Stb allocated {kb} KB (budget 33 MB; 29 MB when this test was written)");
+    }
 }
