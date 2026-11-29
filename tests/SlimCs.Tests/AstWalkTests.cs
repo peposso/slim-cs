@@ -46,7 +46,9 @@ namespace SlimCs.Tests
                         if (Node(et)) lines.Add($"if (x.{fi.Name} != null) foreach (var e in x.{fi.Name}) if (e != null) Walk(e, f);");
                         else if (et.FullName!.StartsWith("System.ValueTuple"))
                         {
-                            var parts = et.GetFields().Select((tf, i) => (tf, i)).Where(p => Node(p.tf.FieldType)).Select(p => $"if (e.{p.tf.Name} != null) Walk(e.{p.tf.Name}, f);").ToList();
+                            bool NodeList(Type lt) => lt.IsGenericType && lt.GetGenericTypeDefinition() == typeof(List<>) && Node(lt.GetGenericArguments()[0]);
+                            var parts = et.GetFields().Where(tf => Node(tf.FieldType) || NodeList(tf.FieldType))
+                                .Select(tf => Node(tf.FieldType) ? $"if (e.{tf.Name} != null) Walk(e.{tf.Name}, f);" : $"if (e.{tf.Name} != null) foreach (var y in e.{tf.Name}) if (y != null) Walk(y, f);").ToList();
                             if (parts.Count > 0) lines.Add($"if (x.{fi.Name} != null) foreach (var e in x.{fi.Name}) {{ {string.Join(" ", parts)} }}");
                         }
                     }

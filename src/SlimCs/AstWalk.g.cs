@@ -131,6 +131,7 @@ namespace SlimCs
                     break;
                 case SwitchStmt x:
                     if (x.Value != null) Walk(x.Value, f);
+                    if (x.Sections != null) foreach (var e in x.Sections) { if (e.Item1 != null) foreach (var y in e.Item1) if (y != null) Walk(y, f); if (e.Item2 != null) foreach (var y in e.Item2) if (y != null) Walk(y, f); }
                     break;
                 case ThrowExpr x:
                     if (x.Value != null) Walk(x.Value, f);

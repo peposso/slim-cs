@@ -350,6 +350,7 @@ namespace SlimCs
         /// <summary>A span argument passes its array, start and length (-1: to the end) to the parameters x`a, x`o, x`n.</summary>
         static void ExpandSpanArgs(CallExpr c, bool[] spanAt)
         {
+            Snap(c);
             var args = new List<Expr>();
             int k = 0;
             for (int j = 0; j < spanAt.Length && k < c.Args.Count; k++)
@@ -371,6 +372,7 @@ namespace SlimCs
         /// <summary>out / ref arguments of a script function: a new cell per call (Before), then the value copied back (After).</summary>
         void ExpandRefArgs(CallExpr c, Type?[] refAt)
         {
+            Snap(c);
             for (int k = 0; k < c.Args.Count && k < refAt.Length; k++)
             {
                 var et = refAt[k];
@@ -461,6 +463,7 @@ namespace SlimCs
                 foreach (var o in ovs)
                     if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(Params(_locals[o].Func!.DelegateType.GetMethod("Invoke")!), q => q.ParameterType), args.GetRange(0, n)))
                         throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
+                var plain = fd.Name; Undo(() => fd.Name = plain);
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
             var local = Declare(fd.Name, dt, fd.Pos);
@@ -694,6 +697,7 @@ namespace SlimCs
                         int saved = _recycle; _recycle = -10 - site;
                         try { IntoAs(a, tmp, a.Type!); } finally { _recycle = saved; }
                         (back ??= new List<(int, int)>()).Add((site, tmp));
+                        Snap(call);
                         call.Args[i] = new HoleExpr { Pos = a.Pos, Type = a.Type, Slot = tmp };
                     }
                 }

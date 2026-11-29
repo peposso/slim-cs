@@ -125,6 +125,46 @@ namespace SlimCs
             return one;
         }
 
+        // rewrites of the parsed tree that pass 2 must not see (it binds the same tree again): run backwards before pass 2.
+        // A rewrite that pass 2 leaves alone (it checks for its own result: DeclareValueStruct, LayOut) needs none.
+        List<Action>? _undo;
+        void Undo(Action a) => (_undo ??= new List<Action>()).Add(a);
+
+        static readonly bool VerifyReuse = Environment.GetEnvironmentVariable("SLIMCS_VERIFY_REUSE") == "1";
+
+        /// <summary>Keeps a call's arguments and callee as parsed before the binder first rewrites them (ResetBinding puts them back).</summary>
+        internal static void Snap(CallExpr c)
+        {
+            if (c.OrigArgs != null) return;
+            c.OrigArgs = new List<Expr>(c.Args); c.OrigCallee = c.Callee; c.OrigHasThis = c.HasThis;
+        }
+
+        /// <summary>Clears what pass 1's binder wrote into a node that pass 2 must decide again (slots, locals, functions).</summary>
+        static void ResetBinding(object n)
+        {
+            switch (n)
+            {
+                case NameExpr x: x.Local = null; x.M = null; break;
+                case MemberExpr x: x.M = null; break;
+                case UnaryExpr x: x.OpMethod = null; x.Compound = null; break;
+                case BinaryExpr x: x.OpMethod = null; x.OpType = null!; x.Lifted = null; x.ScriptOp = null; break;
+                case AssignExpr x: x.Compound = null; x.ScriptSet = null; break;
+                case NewExpr x: x.Ctor = null; x.Factory = null; x.ScriptCtor = null; break;
+                case IndexExpr x: x.Indexer = null; x.ScriptGet = null; x.CachedArr = x.CachedIdx = -1; break;
+                case LambdaExpr x: x.DelegateType = null; break;
+                case TupleExpr x: x.New = null; break;
+                case SpanExpr x: x._copy = null; break;
+                case IsExpr x: x.Decl = null; break;
+                case CallExpr x:
+                    if (x.OrigArgs != null) { x.Args.Clear(); x.Args.AddRange(x.OrigArgs); x.Callee = x.OrigCallee!; x.HasThis = x.OrigHasThis; }
+                    x.Func = null; x.Before = x.After = null; x.Branches = null; x.Known = null; x.Fallback = null; x.Recv = null; x.Method = null; x.Receiver = null;
+                    break;
+                case RefArgExpr x: if (x.DeclName != null) x.Operand = null; x.Finalized = false; break;
+                case FuncDeclStmt x: x.Info = null; break;
+            }
+            if (n is Expr e && !(e is LitExpr) && !(e is HoleExpr)) e.Type = null; // literals and holes are typed where they are made
+        }
+
         static ScriptProgram Compile3(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
         {
             int nesting = engine?.MaxNesting ?? 64;
@@ -133,9 +173,20 @@ namespace SlimCs
             var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, null, -1, -1, hints, null, null, pre.Tokens.Count * 2, pre.Tokens.Count / 2); // Stb: 2.0 code ints, 0.46 position ints a token
             var decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
             var consts = c1._consts;
-            stmts = Parser.Parse(pre, nesting); // the binder annotates the AST, so start fresh
+            // pass 2 binds the same tree again: pass 1's rewrites undone, its annotations cleared (one parse instead of two)
+            if (c1._undo != null) for (int u = c1._undo.Count - 1; u >= 0; u--) c1._undo[u]();
+            foreach (var st in stmts) Walk(st, ResetBinding);
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
             var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided, c1._code.Count + 64, c1._posMap.Count + 64);
+            if (VerifyReuse)
+            {
+                // SLIMCS_VERIFY_REUSE=1: pass 2 on a freshly parsed tree must give the same program (after a change to the binder)
+                var cf = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided);
+                int k = 0, n = Math.Min(c._code.Count, cf._code.Count);
+                while (k < n && c._code[k] == cf._code[k]) k++;
+                if (k != c._code.Count || k != cf._code.Count || c._pool.Count != cf._pool.Count || c._maxVal != cf._maxVal || c._maxRef != cf._maxRef)
+                    throw new InvalidOperationException($"pass 2 on the reused tree differs from a fresh parse: code at {k} of {c._code.Count} / {cf._code.Count}, pool {c._pool.Count} / {cf._pool.Count}");
+            }
             var constInit = new long[c._resBytes / 8 + consts.Count];
             foreach (var kv in consts) constInit[kv.Value / 8] = kv.Key;
             var resType = isVoid ? typeof(void) : c._result ?? typeof(void);
@@ -917,7 +968,7 @@ namespace SlimCs
                     // struct arguments are copies (a method's receiver is not)
                     var cp = (ce2.Callee as NameExpr)?.Local?.Func?.CopyParam;
                     for (int i = ce2.HasThis ? 1 : 0; i < ce2.Args.Count; i++)
-                        if (IsScriptStruct(ce2.Args[i].Type) && IsStructPlace(ce2.Args[i]) && (cp == null || i >= cp.Length || cp[i])) ce2.Args[i] = StructValue(ce2.Args[i], ce2.Args[i].Type!);
+                        if (IsScriptStruct(ce2.Args[i].Type) && IsStructPlace(ce2.Args[i]) && (cp == null || i >= cp.Length || cp[i])) { Snap(ce2); ce2.Args[i] = StructValue(ce2.Args[i], ce2.Args[i].Type!); }
                     return ct;
                 }
                 case StructCopyExpr sce:
@@ -1029,6 +1080,7 @@ namespace SlimCs
                     if (a.Op == "=")
                     {
                         TargetLambda(a.Value, tt);
+                        var av0 = a.Value; Undo(() => a.Value = av0);
                         a.Value = StructValue(a.Value, tt, a.Target is NameExpr { Local: { } } atn ? atn.Name : null);
                         var vt = Bind(a.Value);
                         if (!ImplicitlyConvertible(vt, tt) && !ConstFits(a.Value, tt)) throw new SlimCsException((a.Target is MemberExpr am ? $"{Name(vt)} を {Name(tt)} 型の '{am.Name}' に代入できません" : a.Target is NameExpr ? $"{Name(vt)} を {Name(tt)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)" : $"{Name(vt)} を配列の要素に代入できません ({Name(tt)})"), a.Target is MemberExpr ? a.Target.Pos : a.Pos);
@@ -1180,8 +1232,8 @@ namespace SlimCs
                     var nt = IsNullable(l) ? l : r;
                     if ((l != nt && !ImplicitlyConvertible(l, nt)) || (r != nt && !ImplicitlyConvertible(r, nt)))
                         throw new SlimCsException($"{Name(l)} {b.Op} {Name(r)} は計算できません", b.Pos);
-                    if (l != nt) b.Left = new CastExpr { Pos = b.Left.Pos, To = nt, Operand = b.Left, Type = nt };
-                    if (r != nt) b.Right = new CastExpr { Pos = b.Right.Pos, To = nt, Operand = b.Right, Type = nt };
+                    if (l != nt) { var bl = b.Left; Undo(() => b.Left = bl); b.Left = new CastExpr { Pos = b.Left.Pos, To = nt, Operand = b.Left, Type = nt }; }
+                    if (r != nt) { var br = b.Right; Undo(() => b.Right = br); b.Right = new CastExpr { Pos = b.Right.Pos, To = nt, Operand = b.Right, Type = nt }; }
                     b.OpMethod = typeof(VmHelpers).GetMethod(b.Op == "==" ? nameof(VmHelpers.BoxEquals) : nameof(VmHelpers.BoxNotEquals))!;
                     return b.Type = TBool;
                 }
@@ -1339,8 +1391,8 @@ namespace SlimCs
                     Bind(ne);
                     return ne;
                 }
-                if (H(b.Left) is { } nl) b.Left = nl;
-                if (H(b.Right) is { } nr) b.Right = nr;
+                if (H(b.Left) is { } nl) { var ol = b.Left; Undo(() => b.Left = ol); b.Left = nl; }
+                if (H(b.Right) is { } nr) { var or = b.Right; Undo(() => b.Right = or); b.Right = nr; }
             });
             if (hoisted) EndStatement();
             var found = new List<Local>();

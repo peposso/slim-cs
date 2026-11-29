@@ -23,6 +23,7 @@ namespace SlimCs
         // classes known to use it (Known), else Fallback (the method table of a class this compile does not know)
         public List<(ScriptType Class, CallExpr Call)>? Branches; public List<ScriptType>? Known; public CallExpr? Fallback; public HoleExpr? Recv;
         public bool HasThis; /* Args[0] is a method's receiver (not copied) */ public List<Expr>? Before, After; /* out / ref arguments of a script function: the cells (Compiler.ExpandRefArgs) */ public Expr Callee = null!; public List<Expr> Args = new List<Expr>(); public System.Reflection.MethodBase? Method; public Expr? Receiver; public LambdaInfo? Func;
+        internal List<Expr>? OrigArgs; internal Expr? OrigCallee; internal bool OrigHasThis; // as parsed, before the binder rewrote Args / Callee (Compiler.Snap: pass 2 binds it again)
     }
     internal sealed class NewExpr : Expr { public string TypeName = ""; public List<Expr> Args = new List<Expr>(); public System.Reflection.ConstructorInfo? Ctor; public System.Reflection.MethodInfo? Factory; /* new string(...): StringCtors (IL2CPP cannot invoke string constructors) */
         // `{ A = 1 }` / `{ 1, 2 }` / `{ ["k"] = v }`: assignments and Add calls on Hole (the new object)
@@ -33,7 +34,7 @@ namespace SlimCs
     /// locals s`a / s`o / s`n (Parser.SpanVar); where an array is needed the span is copied (Materialize).</summary>
     internal sealed class SpanExpr : Expr
     {
-        public Expr Arr = null!, Off = null!; public Expr? Len; Expr? _copy;
+        public Expr Arr = null!, Off = null!; public Expr? Len; internal Expr? _copy; // Materialize's call (Compiler.ResetBinding drops it)
         public Expr Materialize()
         {
             if (_copy != null) return _copy;

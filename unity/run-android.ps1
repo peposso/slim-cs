@@ -14,12 +14,14 @@
 .EXAMPLE
   ./unity/run-android.ps1
   ./unity/run-android.ps1 -SkipBuild -Rounds 5 -Only Loop,Call
+  ./unity/run-android.ps1 -Src 710bc3d -Only StbCompile    # SlimCs / the generator built from src/ of that commit (a worktree)
 #>
 param(
     [int] $Rounds = 3,
     [switch] $SkipBuild,
     [string] $Only = 'Native,SlimCs',   # workload name filter (substrings, comma separated)
-    [int] $TimeoutSec = 1800
+    [int] $TimeoutSec = 1800,
+    [string] $Src = ''                  # build SlimCs and the generator from src/ of this commit instead of the working tree
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -31,10 +33,18 @@ New-Item -ItemType Directory -Force $results | Out-Null
 
 if (-not (adb get-state 2>$null)) { throw 'no Android device (adb get-state)' }
 
+$srcRoot = $root
+if ($Src) {
+    $srcRoot = Join-Path ([System.IO.Path]::GetTempPath()) "slimcs-android-src"
+    if (Test-Path $srcRoot) { git -C $root worktree remove --force $srcRoot 2>$null | Out-Null; Remove-Item -Recurse -Force $srcRoot -ErrorAction SilentlyContinue }
+    git -C $root worktree add -f --detach $srcRoot $Src | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git worktree add $Src failed" }
+}
+
 if (-not $SkipBuild) {
-    dotnet build (Join-Path $root 'src/SlimCs') -c Release --nologo -v q | Out-Host
+    dotnet build (Join-Path $srcRoot 'src/SlimCs') -c Release --nologo -v q | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
-    $out = Join-Path $root 'src/SlimCs/bin/Release/netstandard2.1'
+    $out = Join-Path $srcRoot 'src/SlimCs/bin/Release/netstandard2.1'
     $dst = Join-Path $proj 'Assets/Plugins/SlimCs'
     New-Item -ItemType Directory -Force $dst | Out-Null
     foreach ($f in 'SlimCs.dll', 'SlimCs.pdb', 'System.Runtime.CompilerServices.Unsafe.dll') { Copy-Item (Join-Path $out $f) $dst -Force }
@@ -51,9 +61,9 @@ if (-not $SkipBuild) {
     Copy-Item (Join-Path $root 'tools/wasm/WacsTranspilerRuntime/bin/Release/netstandard2.1/Wacs.Transpiler.Lib.dll') $wacsDst -Force
     Copy-Item (Join-Path $root 'tools/wasm/netstandard/MiniRayLinked.dll') $wacsDst -Force
     Copy-Item (Join-Path $nuget 'wacs.hostbindings.abstractions/0.3.0/lib/netstandard2.0/Wacs.HostBindings.Abstractions.dll') $wacsDst -Force
-    dotnet build (Join-Path $root 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
+    dotnet build (Join-Path $srcRoot 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'dotnet build (generator) failed' }
-    Copy-Item (Join-Path $root 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
+    Copy-Item (Join-Path $srcRoot 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
 
     Write-Host 'build: android apk'
     unity build $proj --target Android --execute-method PerfBuild.BuildAndroid -o $apk `

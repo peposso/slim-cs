@@ -251,6 +251,7 @@ namespace SlimCs
             if (tt.IsGenericType && tt.FullName!.StartsWith("System.ValueTuple`") && _tupleNames.TryGetValue(m.Name, out int ti))
             {
                 if (ti < 0) throw new SlimCsException($"タプルの要素名 '{m.Name}' は位置が一つに決まりません", m.Pos);
+                var named = m.Name; Undo(() => m.Name = named);
                 m.Name = "Item" + ti;
             }
             var tm = MemberOf(m.Target);
@@ -268,7 +269,7 @@ namespace SlimCs
                 if (sct.Class.Fields.TryGetValue(m.Name, out var sf))
                 {
                     // a value struct's field: a struct field at its byte offset ((T)cell.Value of a ref parameter: the cell's BitsN itself)
-                    if (sct.Class.Value != null && m.Target is CastExpr vc && ReferenceEquals(Bind(vc.Operand), sct.Class.Value)) m.Target = vc.Operand;
+                    if (sct.Class.Value != null && m.Target is CastExpr vc && ReferenceEquals(Bind(vc.Operand), sct.Class.Value)) { Undo(() => m.Target = vc); m.Target = vc.Operand; }
                     m.M = sct.Class.Value != null ? new Member { Kind = MemberKind.StructField, Field = new ScriptValueField(sf, sct), Offset = sf.Offset } : new Member { Kind = MemberKind.ScriptField, SField = sf };
                     return m.Type = sf.Type;
                 }
@@ -650,12 +651,14 @@ namespace SlimCs
             if (c.Callee is MemberExpr em && _scriptExt.TryGetValue(em.Name, out var extFn) && Bind(em.Target) is Type ett && !IsMarker(ett)
                 && !(ett is ScriptClassType esc && esc.Class.MethodOwner(em.Name) != null) && (ett is ScriptClassType || ett.IsArray || ett.GetMember(em.Name).Length == 0))
             {
+                Snap(c);
                 c.Args.Insert(0, em.Target);
                 c.Callee = new NameExpr { Pos = em.Pos, Name = extFn };
             }
             if (c.Callee is MemberExpr { Name: "HasFlag" } hf && c.Args.Count == 1 && Bind(hf.Target) == TInt)
             {
                 // a script enum is an int: ScriptRanges.HasFlag(e, f)
+                Snap(c);
                 c.Args.Insert(0, hf.Target);
                 c.Callee = new MemberExpr { Pos = hf.Pos, Target = new NameExpr { Pos = hf.Pos, Name = "SlimCs.ScriptRanges" }, Name = "HasFlag" };
             }
@@ -665,6 +668,7 @@ namespace SlimCs
                 var self = new NameExpr { Pos = bn.Pos, Name = "this" };
                 if (!(Bind(self) is ScriptClassType bt) || bt.Class.Base?.MethodOwner(bm.Name) is not ScriptType bo)
                     throw new SlimCsException($"base.{bm.Name} が見つかりません", bm.Pos);
+                Snap(c);
                 c.Args.Insert(0, self);
                 c.HasThis = true;
                 c.Callee = new NameExpr { Pos = bm.Pos, Name = bo.Name + "." + bm.Name };
@@ -672,6 +676,7 @@ namespace SlimCs
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodOwner(sm.Name) is ScriptType owner)
             {
+                Snap(c);
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
                 c.Callee = new NameExpr { Pos = sm.Pos, Name = owner.Name + "." + sm.Name };
@@ -687,11 +692,11 @@ namespace SlimCs
             if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup)
             {
                 // invoking a delegate value: d(args) == d.Invoke(args)
-                if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) on.Name = PickScriptOverload(ovs, c.Args, c.Pos);
+                if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) { var plain = on.Name; Undo(() => on.Name = plain); on.Name = PickScriptOverload(ovs, c.Args, c.Pos); }
                 if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
                 if (c.Before == null && c.Callee is NameExpr rn && _locals.TryGetValue(rn.Name, out var rl) && rl.Func?.RefAt is Type?[] refAt) ExpandRefArgs(c, refAt);
                 if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
-                    for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) c.Args.Add(defs[i]!); // default arguments
+                    for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) { Snap(c); c.Args.Add(defs[i]!); } // default arguments
                 if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)
                 {
                     var types = new Type[c.Args.Count];
@@ -747,7 +752,7 @@ namespace SlimCs
                 var args2 = new List<Expr>(c.Args.Count + 1) { callee.Target };
                 args2.AddRange(c.Args);
                 method = PickOverload(Expand(exts, explicitArgs, args2), args2);
-                if (method != null) { c.Args.Clear(); c.Args.AddRange(args2); viaExtension = true; }
+                if (method != null) { Snap(c); c.Args.Clear(); c.Args.AddRange(args2); viaExtension = true; }
             }
             if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? MethodsNamed(g.DeclaringType!, flags, callee.Name) : g.Extensions), c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))

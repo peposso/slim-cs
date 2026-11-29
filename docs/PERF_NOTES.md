@@ -1326,3 +1326,18 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - Stb 1.0 MB: the script's arrays, plus ScriptObject.CloneStruct 228 KB and ScriptType.Alloc 167 KB (script structs are
     ScriptObjects: a copy of a struct value is a new object). The one VM-side candidate: copies that are only read
     (passed to a method that does not change or keep them) could share the object.
+
+## One parse instead of two (2026-11-30)
+
+- Pass 2 binds pass 1's tree again instead of a fresh parse: Stb compile 24.9 -> 23.1 MB (CoreCLR).
+  - Before pass 2: the binder's rewrites of the tree are undone (Compiler.Undo records them: overload renames, `Item1` for
+    tuple names, hoisted `.Length` reads, casts around operands / indexes, struct copies around assigned values; a call's
+    Args / Callee are kept as parsed by Compiler.Snap before the first rewrite), then ResetBinding (a Walk) clears the
+    annotations pass 2 decides again (Type, Local, M, Func, OpMethod, ScriptOp / ScriptSet / ScriptGet / ScriptCtor, ...).
+  - Rewrites pass 2 skips by itself (value structs' constructors, class layout: ScriptClassType is kept across the passes)
+    stay as they are.
+  - `SLIMCS_VERIFY_REUSE=1 dotnet test`: every compile also runs pass 2 on a fresh parse and throws when the code differs.
+    Run it after changing the binder (only the allocation budget test fails then, from the extra compile).
+- Found on the way: Compiler.Walk did not go into switch sections (labels / bodies: a tuple holding lists), so the
+  analyses built on it (in-place struct changes, names captured by lambdas, ...) missed code inside a switch.
+  AstWalkTests now generates the walk for lists inside tuples too.

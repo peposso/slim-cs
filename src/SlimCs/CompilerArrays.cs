@@ -32,6 +32,7 @@ namespace SlimCs
                 if (!ImplicitlyConvertible(it, TInt))
                 {
                     if (!IsIntegral(it)) throw new SlimCsException($"{Name(it)} は添字にできません (int が必要です)", ix.Args[0].Pos);
+                    var i0 = ix.Args[0]; Undo(() => ix.Args[0] = i0);
                     ix.Args[0] = new CastExpr { Pos = ix.Args[0].Pos, To = TInt, Operand = ix.Args[0], Type = TInt }; // uint / long / ulong
                 }
                 ix.Elem = e;
