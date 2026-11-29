@@ -291,6 +291,10 @@ add('StrLen', 2, '{ var str = ' + U + '.As<string>(refs[ip[2]]); if (str == null
 # AddI64 + J{Lt,Le}I64 loop back-edge (as AddJ..I32 above) for a long loop variable (for (long j = ...; j <= n; j += i)): step and limit are long slots
 for name, o in [('Lt', '<'), ('Le', '<=')]:
     add(f'AddJ{name}I64', 4, f'if ((({r("long",1)}) += {r("long",2)}) {o} {r("long",3)}) {{ ip = code + ip[4]; continue; }}')
+# a[i] - b[j] on double arrays (NBody: dx = x[i] - x[j]): the left element is checked first, as two LdElem8 would
+add('SubElemF64', 5, '{ var a = ' + U + '.As<double[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); '
+    'var b = ' + U + '.As<double[]>(refs[ip[4]]); uint j = (uint)*(int*)(s + ip[5]); if (b == null || j >= (uint)b.Length) VmHelpers.ThrowIndex(b, s, (int)(ip - code)); '
+    '*(double*)(s + ip[1]) = a[i] - b[j]; }')
 ext = [o for o in ops if o[0] in EXT]
 ops = [o for o in ops if o[0] not in EXT]
 assert len(ext) == len(EXT), EXT - {o[0] for o in ext}
@@ -305,7 +309,7 @@ PURE_FAMILIES = re.compile(r'^(Add|Sub|Mul|Div|Rem|Neg|Lt|Le|Gt|Ge|Eq|Ne|And|Or|
                            r'|^(Inc)?J(Lt|Le|Gt|Ge|Eq|Ne)I32(Imm)?$|^J(Lt|Le|Gt|Ge|Eq|Ne)I64$|^Add(Imm)?J(Lt|Le|Gt|Ge)I32(Imm)?$|^AddJ(Lt|Le)I64$'
                            r'|^(I32|I64|F32|F64|U32|U64)To(I32|I64|F32|F64|U32|U64)$'
                            r'|^(Ld|St)(Elem|Fld)(4|8|U8|U16|Ref|S)I?$')
-PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'RenewS', 'LdOF4', 'AddOF4', 'LdOF8', 'LdOFRef', 'LdOFElemU8', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddI32', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
+PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'NewObj', 'RenewS', 'LdOF4', 'AddOF4', 'LdOF8', 'LdOFRef', 'LdOFElemU8', 'LdOFS', 'StOF4', 'StOF8', 'StOFRef', 'StOFS', 'ElemAddI32', 'ElemSubI32', 'ElemAddF32', 'ElemSubF32', 'ElemMulAddF32', 'ElemMulSubF32', 'ElemAddF64', 'ElemSubF64', 'ElemMulAddF64', 'ElemMulSubF64', 'SubElemF64', 'Mov12x2', 'CpElem4', 'CpElem8', 'MovJmp4', 'MovJmp', 'MovJmp12', 'MovJmpRef', 'MulAddI32', 'MulAddF32', 'MulSubF32', 'SubMulF32', 'MulAddF64', 'MulSubF64', 'SubMulF64', 'Jmp', 'JmpIf', 'JmpIfNot', 'JmpNull', 'JmpNotNull', 'IncI32',
         'Mov', 'Mov2', 'Mov4', 'Mov4x2', 'Mov12', 'MovBytes', 'MovRef', 'Const', 'Const4', 'ConstRef', 'ZeroBytes',
         'LdU8', 'StU8', 'LdU16', 'StU16', 'LdAddr', 'RefToPtr', 'RecvPtr', 'ChkPtr', 'PtrToRef', 'RefEq', 'RefNe',
         'ToChar', 'ToI8', 'ToI16', 'Concat', 'StrEq', 'StrNe', 'LdChar', 'StrLen', 'ArrLen', 'NewArr', 'CastRef',

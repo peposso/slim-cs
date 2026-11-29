@@ -1049,3 +1049,10 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 
 - `Enter` / `CopyKind` / `CopyArgsSaved` / `ReturnRecursive` と `Frame` / `LambdaInfo` に `Il2CppSetOption(NullChecks/ArrayBoundsChecks, false)`。
   生成 C++ で `Enter` に NullCheck が 24 個あったため。IL2CPP (ABBA 7 回): BinTrees 158.1 → 156.6 ms (-1%), Fib / Call / MiniRay / AStar もノイズ内。採用しない。
+
+## `SubElemF64`: `a[i] - b[j]` を 1 命令に (2026-11-29)
+
+- `LdElem8; LdElem8; SubF64` → `SubElemF64 dst arrA iA arrB iB`（範囲チェックは左が先、右の式に副作用がないときだけ）。
+  `a[i + k]` の Off は `ArrIdx` の後に決まるので、Off があれば従来の 2 ロード + SubF64 に戻す（事前判定では常に 0 に見える）。
+- NBody の内側ループ 31 → 25 命令。IL2CPP (`-Base HEAD`, ABBA 7 回 ×2): NBody 86.8 → 74.2 ms (-15%), 80.4 → 73.2 (-9%)。
+  MiniRay +5% / +7%（同じ向きだが 10% 未満、未採否判断の範囲）。

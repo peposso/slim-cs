@@ -331,9 +331,9 @@ git worktree remove --force ..\SlimCs-exp
 - [x] A3-c 簡易 LICM（変換のループ外 hoist）
 - [x] A4 `StrLenJLtI32` → `.Length` のループ外出しで代替 (`LdCharI64` は未実装)
 - [x] A5 `AddOF4` (`AddFld4` は未実装)
-- [ ] A6 `SubElem8`
+- [x] A6 `SubElemF64`（`a[i] - b[j]`、NBody 内側ループ 31 → 25 命令、IL2CPP −9〜15%）
 - [x] B1 → 汎用の box の使い回し (Recycle) と戻り値 box (sret) で代替 (Stb の割り当て −73%)
-- [ ] B2 run アリーナ（エスケープ解析とセット）
+- [ ] B2 run アリーナ → 見送り（BinTrees の NewObj は時間の 22%、CallF/RetF/RetJ が 70%。§8）
 - [ ] B3 `FreshFrames` の絞り込み
 - [ ] B4 virtual のメソッドスロット方式（派生 3 個以上のとき）
 - [ ] C1 トークン列キャッシュ

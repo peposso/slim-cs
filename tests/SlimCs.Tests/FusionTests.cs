@@ -20,6 +20,11 @@ public class FusionTests
     [InlineData("long s = 0; int k = 3; long n = 20; for (long j = 2; j <= n; j += k) s += j; (int)s", 2 + 5 + 8 + 11 + 14 + 17 + 20)]
     [InlineData("long s = 0; long k = 4; long n = 20; for (long j = 0; j < n; j += k) s += j; (int)s", 0 + 4 + 8 + 12 + 16)]
     [InlineData("int c = 0; long k = 5; for (long j = 9; j <= 3; j += k) c++; c", 0)]
+    // a[i] - b[j] on double arrays (SubElemF64)
+    [InlineData("var a = new double[] { 5.5, 1 }; var b = new double[] { 2, 0.25 }; int i = 0, j = 1; (int)((a[i] - b[j]) * 4 + (a[1] - a[0]) * 100)", 21 - 450)]
+    [InlineData("var a = new double[2]; int i = 5; try { double d = a[i] - a[0]; return 0; } catch (IndexOutOfRangeException) { return 3; }", 3)]
+    [InlineData("var a = new double[2]; double[] b = null; try { double d = a[0] - b[0]; return 0; } catch (NullReferenceException) { return 8; } catch (Exception) { return 9; }", -1)]
+    [InlineData("var a = new double[] { 1, 2, 4 }; int i = 0; (int)((a[i + 2] - a[i + 1]) * 10)", 20)]
     // argument pairs + call results (Mov12x2, MovJmp*)
     [InlineData("int Add(int x, int y) => x + y; long L(long x, long y) => x * y; Add(2, 3) + (int)L(4, 5)", 25)]
     public void Fused(string src, int expected)

@@ -287,6 +287,7 @@ namespace SlimCs
                         case Op.StrLen: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; } ip += 3; continue;
                         case Op.AddJLtI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) < *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
                         case Op.AddJLeI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) <= *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
+                        case Op.SubElemF64: { var a = System.Runtime.CompilerServices.Unsafe.As<double[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); var b = System.Runtime.CompilerServices.Unsafe.As<double[]>(refs[ip[4]]); uint j = (uint)*(int*)(s + ip[5]); if (b == null || j >= (uint)b.Length) VmHelpers.ThrowIndex(b, s, (int)(ip - code)); *(double*)(s + ip[1]) = a[i] - b[j]; } ip += 6; continue;
                         default: VmHelpers.BadOpcode(*ip); return;
                     }
                 }
@@ -584,6 +585,7 @@ namespace SlimCs
                             case Op.StrLen: { var str = System.Runtime.CompilerServices.Unsafe.As<string>(refs[ip[2]]); if (str == null) VmHelpers.ThrowIndex(str, s, (int)(ip - code)); *(int*)(s + ip[1]) = str.Length; } ip += 3; continue;
                             case Op.AddJLtI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) < *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
                             case Op.AddJLeI64: if (((*(long*)(s + ip[1])) += *(long*)(s + ip[2])) <= *(long*)(s + ip[3])) { ip = code + ip[4]; continue; } ip += 5; continue;
+                            case Op.SubElemF64: { var a = System.Runtime.CompilerServices.Unsafe.As<double[]>(refs[ip[2]]); uint i = (uint)*(int*)(s + ip[3]); if (a == null || i >= (uint)a.Length) VmHelpers.ThrowIndex(a, s, (int)(ip - code)); var b = System.Runtime.CompilerServices.Unsafe.As<double[]>(refs[ip[4]]); uint j = (uint)*(int*)(s + ip[5]); if (b == null || j >= (uint)b.Length) VmHelpers.ThrowIndex(b, s, (int)(ip - code)); *(double*)(s + ip[1]) = a[i] - b[j]; } ip += 6; continue;
                             default: VmHelpers.BadOpcode(*ip); return;
                         }
                     }

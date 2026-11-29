@@ -506,6 +506,8 @@ namespace SlimCs
         int _lastAdd = -1; // position of the last `AddI32 v v step` / `AddI32Imm v v n` (for the loop back-edge peephole)
 
         /// <summary>The fused `v += step; if (v op limit) goto` for a compare-and-jump op, or -1.</summary>
+        bool IsPlainElemF64(IndexExpr ix) => ix.ScriptGet == null && ix.Indexer == null && ix.Args.Count == 1 && Bind(ix) == TDouble && ix.Elem == TDouble && Bind(ix.Target) == typeof(double[]);
+
         static int FusedAddJump(int op, bool stepImm)
         {
             int d;
@@ -1731,6 +1733,23 @@ namespace SlimCs
                 {
                     int c = AnyAs(b.Left, ot), ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot);
                     Emit(b.Op == "+" ? (f ? Op.MulAddF32 : Op.MulAddF64) : (f ? Op.SubMulF32 : Op.SubMulF64), dst, ma, mb, c);
+                    return;
+                }
+                // a[i] - b[j] (double arrays): both checked loads and the subtraction in one op; the right index has no
+                // effects, so evaluating it before the left load changes nothing
+                if (!f && b.Op == "-" && b.Left is IndexExpr lx && b.Right is IndexExpr rx && IsPlainElemF64(lx) && IsPlainElemF64(rx) && NoEffects(rx))
+                {
+                    var (la, li) = ArrIdx(lx);
+                    var (ra, ri) = ArrIdx(rx);
+                    if (lx.Off != 0 || rx.Off != 0) // a[i + k]: known only after ArrIdx; the plain loads take the offset
+                    {
+                        int lv = Temp(TDouble), rv = Temp(TDouble);
+                        EmitElem(Op.LdElem8, lv, la, li, TDouble, lx.Off);
+                        EmitElem(Op.LdElem8, rv, ra, ri, TDouble, rx.Off);
+                        Emit(Op.SubF64, dst, lv, rv);
+                        return;
+                    }
+                    _code.Add(Op.SubElemF64); _code.Add(dst); _code.Add(la); _code.Add(li); _code.Add(ra); _code.Add(ri);
                     return;
                 }
             }
