@@ -55,6 +55,11 @@ namespace SlimCs.PerfTests
             yield return new("Float.PuerTS", () => Puer(n, "fFloat", "globalThis.fFloat = function(n) { let s = 0; for (let i = 1; i <= n; i++) { const x = i; s += 1 / (x * x); } return s; }", floatExpected));
             yield return new("Call.PuerTS", PuerCall);
 
+            // ---- WACS (WebAssembly, pure C# interpreter; SmallWasm.cs) ----
+            yield return new("Loop.WACS", () => { var w = SmallWasm(); Assert.AreEqual(loopExpected, (int)w.Loop(n)); return () => _sinkI = w.Loop(n); });
+            yield return new("Fib.WACS", () => { var w = SmallWasm(); return () => _sinkI = w.Fib(n); });
+            yield return new("Call.WACS", () => { var g = SmallWasm().G; return CallFunc(x => g(x)); });
+
             // ---- expression-only engines (loop stays in C#) ----
             yield return new("Call.DynamicExpresso", () => CallFunc(new DynamicExpresso.Interpreter().ParseAsDelegate<Func<float, float>>("x * x + 1", "x")));
             yield return new("Call.Expression", () =>
@@ -267,6 +272,9 @@ namespace SlimCs.PerfTests
                 _sinkD = s;
             };
         }
+
+        static SlimCs.Workloads.SmallWasm.Exports _wasm;
+        static SlimCs.Workloads.SmallWasm.Exports SmallWasm() => _wasm ??= SlimCs.Workloads.SmallWasm.Load();
 
         // ---------------- Jint ----------------
 
