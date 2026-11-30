@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.Animal))]
+[assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.RefWorker))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.Stepper))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.IArea))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.IPair<>))]
@@ -79,6 +80,15 @@ namespace SlimCs.Tests
     public interface IMap2<TK, TV> { TV Get(TK k); }
     public static class Map2Host { public static string Ask(IMap2<string, int> m) => "a=" + m.Get("a"); }
 
+    // ref / out / in parameters: the relay passes SlimCs.Ref<T> cells (the script's form of them) and copies them back
+    public abstract class RefWorker
+    {
+        public abstract bool TryParse(string s, out int v);
+        public virtual void Bump(ref int x) => x += 1;
+        public virtual int Sum(in int a, int b) => a + b;
+        public string Run(string s) { int n = 5; Bump(ref n); return TryParse(s, out var v) ? (v + n + Sum(1, 2)).ToString() : "no"; }
+    }
+
     public class GeneratedRelayTests
     {
         static object? Run(string code)
@@ -115,6 +125,13 @@ namespace SlimCs.Tests
         // a nullable value type as the type argument: the constructor's argument is a boxed int
         [InlineData("class NC : Cell<int?> { public NC() : base(5) { } public override int? Get() => Value + 1; } GenericHost.ShowNull(new NC())", "6")]
         public void Generated(string code, object expected) => Assert.Equal(expected, Run(code));
+
+        [Theory]
+        [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = s.Length; return v > 0; } public override void Bump(ref int x) { x *= 10; } } new P().Run(\"abc\")", "56")]
+        [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = s.Length; return v > 0; } } new P().Run(\"abc\")", "12")]
+        [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = 0; return false; } } new P().Run(\"\")", "no")]
+        [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = s.Length; return true; } public override void Bump(ref int x) { base.Bump(ref x); x *= 2; } public override int Sum(in int a, int b) => a * b; } new P().Run(\"ab\")", "16")]
+        public void RefOutIn(string code, string expected) => Assert.Equal(expected, Run(code));
 
         [Fact]
         public void TwoTypeParameters() => Assert.Equal("a=1", Run("class M : IMap2<string, int> { public int Get(string k) => k.Length; } Map2Host.Ask(new M())"));

@@ -121,24 +121,30 @@ namespace SlimCs.Generator
             return s.ToString();
         }
 
-        /// <summary>A signature the relay can forward: by-value parameters (at most 8), no generic method, no ref return.</summary>
+        /// <summary>
+        /// A signature the relay can forward: at most 8 parameters (ref / out ones as SlimCs.Ref&lt;T&gt; cells, the script's
+        /// form of them; in ones by value), no generic method, no ref return.
+        /// </summary>
         static bool Relayable(IMethodSymbol m) =>
             !m.IsGenericMethod && !m.ReturnsByRef && !m.ReturnsByRefReadonly && m.Parameters.Length <= 8 && (m.ReturnsVoid || PlainType(m.ReturnType))
-            && m.Parameters.All(p => p.RefKind == RefKind.None && PlainType(p.Type) && !p.IsParams || p.RefKind == RefKind.None && p.IsParams && PlainType(p.Type));
+            && m.Parameters.All(p => PlainType(p.Type));
 
-        static string Params(IMethodSymbol m) => string.Join(", ", m.Parameters.Select(p => p.Type.ToDisplayString(Fq) + " @" + p.Name));
-        static string Args(IMethodSymbol m) => string.Join(", ", m.Parameters.Select(p => "@" + p.Name));
+        static string Mod(IParameterSymbol p) => p.RefKind == RefKind.Ref ? "ref " : p.RefKind == RefKind.Out ? "out " : p.RefKind == RefKind.In ? "in " : "";
+        static bool Cell(IParameterSymbol p) => p.RefKind == RefKind.Ref || p.RefKind == RefKind.Out;
+
+        static string Params(IMethodSymbol m) => string.Join(", ", m.Parameters.Select(p => Mod(p) + p.Type.ToDisplayString(Fq) + " @" + p.Name));
+        static string Args(IMethodSymbol m) => string.Join(", ", m.Parameters.Select(p => Mod(p) + "@" + p.Name));
 
         static string DelegateType(IMethodSymbol m)
         {
             var ts = new List<string> { "global::SlimCs.ScriptObject" };
-            ts.AddRange(m.Parameters.Select(p => p.Type.ToDisplayString(Fq)));
+            ts.AddRange(m.Parameters.Select(p => Cell(p) ? "global::SlimCs.Ref<" + p.Type.ToDisplayString(Fq) + ">" : p.Type.ToDisplayString(Fq)));
             if (m.ReturnsVoid) return "global::System.Action<" + string.Join(", ", ts) + ">";
             ts.Add(m.ReturnType.ToDisplayString(Fq));
             return "global::System.Func<" + string.Join(", ", ts) + ">";
         }
 
-        static string Key(IMethodSymbol m) => m.Name + "(" + string.Join(",", m.Parameters.Select(p => p.Type.ToDisplayString(Fq))) + ")";
+        static string Key(IMethodSymbol m) => m.Name + "(" + string.Join(",", m.Parameters.Select(p => Mod(p) + p.Type.ToDisplayString(Fq))) + ")";
 
         void EmitRelay(INamedTypeSymbol t, string name, IAssemblySymbol here, StringBuilder src, StringBuilder reg)
         {
@@ -153,7 +159,23 @@ namespace SlimCs.Generator
                 int k = slot++;
                 var dt = DelegateType(m);
                 fields.AppendLine($"        {dt} _f{k}; bool _k{k};");
-                return $"if (!_k{k}) {{ _f{k} = global::SlimCs.ScriptRelays.Find<{dt}>(Script, \"{scriptName}\"); _k{k} = true; }}\n            if (_f{k} != null) {(m.ReturnsVoid ? "{ " : "return ")}_f{k}(Script{(m.Parameters.Length > 0 ? ", " + Args(m) : "")});{(m.ReturnsVoid ? " return; }" : "")}";
+                var find = $"if (!_k{k}) {{ _f{k} = global::SlimCs.ScriptRelays.Find<{dt}>(Script, \"{scriptName}\"); _k{k} = true; }}\n            ";
+                if (!m.Parameters.Any(Cell)) // (an `in` one goes by value: the script's parameter is a plain one)
+                    return find + $"if (_f{k} != null) {(m.ReturnsVoid ? "{ " : "return ")}_f{k}(Script{(m.Parameters.Length > 0 ? ", " + string.Join(", ", m.Parameters.Select(p => "@" + p.Name)) : "")});{(m.ReturnsVoid ? " return; }" : "")}";
+                // ref / out: a cell each (a ref one starts with the argument), the values copied back after the call
+                var sb = new StringBuilder(find + $"if (_f{k} != null)\n            {{\n");
+                var pass = new List<string>();
+                foreach (var p in m.Parameters)
+                {
+                    if (!Cell(p)) { pass.Add("@" + p.Name); continue; }
+                    sb.Append($"                var c_{p.Name} = new global::SlimCs.Ref<{p.Type.ToDisplayString(Fq)}>();{(p.RefKind == RefKind.Ref ? $" c_{p.Name}.Value = @{p.Name};" : "")}\n");
+                    pass.Add("c_" + p.Name);
+                }
+                sb.Append($"                {(m.ReturnsVoid ? "" : "var r_ = ")}_f{k}(Script, {string.Join(", ", pass)});\n");
+                foreach (var p in m.Parameters) if (Cell(p)) sb.Append($"                @{p.Name} = c_{p.Name}.Value;\n");
+                sb.Append(m.ReturnsVoid ? "                return;\n" : "                return r_;\n");
+                sb.Append("            }");
+                return sb.ToString();
             }
             string Missing(string what) => $"throw new global::System.NotImplementedException(\"{t.Name}.{what} がスクリプトのクラスにありません\");";
 
@@ -177,7 +199,7 @@ namespace SlimCs.Generator
                                          : $"{access} override {(m.ReturnsVoid ? "void" : m.ReturnType.ToDisplayString(Fq))} {m.Name}({Params(m)})";
                         if (!Relayable(m))
                         {
-                            if (m.IsAbstract) body.AppendLine($"        {head.Replace("(" + Params(m) + ")", "(" + string.Join(", ", m.Parameters.Select(p => (p.RefKind == RefKind.Ref ? "ref " : p.RefKind == RefKind.Out ? "out " : p.RefKind == RefKind.In ? "in " : "") + p.Type.ToDisplayString(Fq) + " @" + p.Name)) + ")")} => throw new global::System.NotSupportedException(\"{t.Name}.{m.Name} は中継できません\");");
+                            if (m.IsAbstract) body.AppendLine($"        {head} => throw new global::System.NotSupportedException(\"{t.Name}.{m.Name} は中継できません\");");
                             continue;
                         }
                         body.AppendLine($"        {head}");
