@@ -113,7 +113,7 @@ dotnet run --project src/SlimCs.Repl -- --dis game.cs  # バイトコードを�
 ## Unity への組み込み
 
 1. `src/SlimCs` を Release でビルドします（netstandard2.1）。`SlimCs.dll` と `System.Runtime.CompilerServices.Unsafe.dll` を `Assets/Plugins/` に置きます。
-2. **よく呼ぶ型のラッパー（任意・推奨）:**
+2. **よく呼ぶ型のラッパー（任意）:**
    - `src/SlimCs.Generator`（Source Generator、netstandard2.0）の DLL を Assets に置き、ラベル `RoslynAnalyzer` を付けて全プラットフォームで無効にします。
    - 呼び出しを速くしたい型を宣言し、起動時に 1 回登録します。
 
