@@ -81,10 +81,16 @@ Console.WriteLine(damage(e, 10));   // --> 60
 
 ## Unity への組み込み
 
-`Packages/manifest.json` に `package/` を追加します（git URL なら `...git?path=/package`）。
+`Packages/manifest.json` に追加します。
 
 ```json
-"com.peposso.slimcs": "file:../../path/to/SlimCs/package"
+"com.peposso.slimcs": "https://github.com/peposso/slim-cs.git?path=/package"
+```
+
+ローカルに clone したものを使うなら、`file:` で `package/` を指します。
+
+```json
+"com.peposso.slimcs": "file:../../path/to/slim-cs/package"
 ```
 
 `System.Runtime.CompilerServices.Unsafe.dll` はパッケージに含めていません。プロジェクトになければ `Assets/Plugins/` に置いてください。
