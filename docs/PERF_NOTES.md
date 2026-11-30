@@ -1464,3 +1464,5 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   `HybridCLR.Settings` (not `HybridCLR.Editor.*`), the settings singleton is `HybridCLRSettings.instance`, the default
   repo URLs are gitee (set them to GitHub), GenerateAll needs a scene in Build Settings, and it leaves
   `UserBuildSettings.createSolution` on (the player build then writes a VS solution instead of an exe).
+- Call through System.Data (a computed column `x * x + 1`: write x, read y) is 999 ms per 1M on IL2CPP, and Unity's
+  `GameObject.SendMessage("G", x)` (a method by name, the result through a field) 125 ms.

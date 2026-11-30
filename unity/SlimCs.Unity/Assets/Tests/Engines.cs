@@ -70,6 +70,11 @@ namespace SlimCs.PerfTests
                 return CallFunc(System.Linq.Expressions.Expression.Lambda<Func<float, float>>(body, x).Compile(preferInterpretation: true));
             });
 
+            // System.Data: a computed column y = x * x + 1; each call writes x and reads y
+            yield return new("Call.DataTable", DataTableCall);
+            // Unity's SendMessage: calls a component's method by name (reflection); the result comes back through a field
+            yield return new("Call.SendMessage", SendMessageCall);
+
             // Expression.Compile with loops (Expression.Loop / Block); IL2CPP has no JIT, so it runs in the expression interpreter
             yield return new("Loop.Expression", () => { var f = ExprLoop(false); Assert.AreEqual(loopExpected, f(n)); return () => _sinkI = f(n); });
             yield return new("Fib.Expression", () => { var f = ExprLoop(true); return () => _sinkI = f(n); });
@@ -333,6 +338,42 @@ namespace SlimCs.PerfTests
                     brk),
                 s);
             return System.Linq.Expressions.Expression.Lambda<Func<int, double>>(body, n).Compile(preferInterpretation: true);
+        }
+
+        // ---------------- System.Data / SendMessage ----------------
+
+        static Action DataTableCall()
+        {
+            var t = new System.Data.DataTable();
+            var x = t.Columns.Add("x", typeof(float));
+            var y = t.Columns.Add("y", typeof(float), "x * x + 1");
+            var row = t.Rows.Add(0f);
+            row[x] = 3f; Assert.AreEqual(10f, (float)row[y]);
+            return () =>
+            {
+                float s = 0;
+                for (int i = 0; i < CallCount; i++) { row[x] = (float)i; s += (float)row[y]; }
+                _sinkD = s;
+            };
+        }
+
+        public sealed class SendTarget : UnityEngine.MonoBehaviour
+        {
+            public float Result;
+            [UnityEngine.Scripting.Preserve] public void G(float x) => Result = x * x + 1;
+        }
+
+        static Action SendMessageCall()
+        {
+            var go = new UnityEngine.GameObject("SendMessageTarget");
+            var c = go.AddComponent<SendTarget>();
+            go.SendMessage("G", 3f); Assert.AreEqual(10f, c.Result);
+            return () =>
+            {
+                float s = 0;
+                for (int i = 0; i < CallCount; i++) { go.SendMessage("G", (float)i); s += c.Result; }
+                _sinkD = s;
+            };
         }
 
         // ---------------- Jint ----------------
