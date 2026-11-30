@@ -595,6 +595,16 @@ return s + arr.Length;";
                 Assert.AreEqual(Mover.Drive(new NativeMover(), RelayBench.N), Mover.Drive(m, RelayBench.N));
                 return () => _sinkL = Mover.Drive(m, RelayBench.N);
             },
+            // the parts: Step / Bump alone through the relay, and Step's delegate called directly (no relay)
+            ["RelayStep.Native"] = () => () => _sinkL = Mover.DriveStep(new NativeMover(), RelayBench.N),
+            ["RelayStep.SlimCs"] = () => { var m = RelayBench.Make(); return () => _sinkL = Mover.DriveStep(m, RelayBench.N); },
+            ["RelayStep.SlimCsDelegate"] = () =>
+            {
+                var f = RelayBench.StepDelegate(RelayBench.Make(), out var so);
+                return () => { long s = 0; for (int i = 0; i < RelayBench.N; i++) s += f(so, i); _sinkL = s; };
+            },
+            ["RelayBump.Native"] = () => () => _sinkL = Mover.DriveBump(new NativeMover(), RelayBench.N),
+            ["RelayBump.SlimCs"] = () => { var m = RelayBench.Make(); return () => _sinkL = Mover.DriveBump(m, RelayBench.N); },
             ["Foreach.SlimCs"] = () => ForeachScript(true, false),          // the adapter (StructEnum, hinted for these types)
             ["Foreach.SlimCsIface"] = () => ForeachScript(false, false),    // IEnumerator<T>
             ["Foreach.SlimCsPtr"] = () => ForeachScript(true, true),        // the player's own MoveNext / Current by method pointer

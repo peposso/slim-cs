@@ -9,6 +9,8 @@ namespace SlimCs.PerfTests
         public abstract int Step(int x);
         public virtual void Bump(ref int x) => x += 1;
 
+        public static long DriveStep(Mover m, int n) { long s = 0; for (int i = 0; i < n; i++) s += m.Step(i); return s; }
+        public static long DriveBump(Mover m, int n) { int b = 0; for (int i = 0; i < n; i++) m.Bump(ref b); return b; }
         public static long Drive(Mover m, int n)
         {
             long s = 0; int b = 0;
@@ -27,6 +29,13 @@ namespace SlimCs.PerfTests
     {
         public const int N = 100_000;
         public const string Script = "class M : Mover { public override int Step(int x) => x & 7; public override void Bump(ref int x) { x += 2; } } (Mover)new M()";
+
+        /// <summary>The script's Step as the relay finds it: the cost without the relay.</summary>
+        public static System.Func<ScriptObject, int, int> StepDelegate(Mover m, out ScriptObject so)
+        {
+            so = ((IScriptRelay)m).Script;
+            return ScriptRelays.Find<System.Func<ScriptObject, int, int>>(so, "Step")!;
+        }
 
         public static Mover Make()
         {

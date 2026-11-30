@@ -1372,3 +1372,18 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   a new cell per call would be 24 bytes on CoreCLR).
 - Each call is a cached delegate call into the VM (the script method's lambda) plus the relay's own virtual call; the
   native side is a direct virtual call the loop barely notices, so the ratio is mostly the VM entry per call.
+
+## Host -> script call cost (2026-11-30)
+
+- Breakdown (IL2CPP Windows x64, `RelayStep.*` in RelayBench.cs, 100k calls): native 0.14 ms, the script's method
+  delegate called directly 1.40 ms (~14 ns), through the generated relay 1.49 ms. The relay adds ~1 ns; the rest is the
+  delegate call into the VM (Lam*.Invoke: argument slots, Vm.Exec, the result). CoreCLR: ~6.7 ns per call, of which an
+  empty Vm.Exec (a lone Ret) is 1.6 ns.
+- Tried, no gain (reverted):
+  - Delegate targets with `this` as a ScriptObject parameter instead of a type argument (LamMF2<int, int> rather than
+    LamF2<ScriptObject, int, int>, with AotHint instantiations from the relay generator): CoreCLR same, IL2CPP +5% (noise).
+    The shared generic code (il2cpp_rgctx_method lookups) is not where the time goes.
+  - Skipping the reference store when the slot already holds the object (no GC write barrier for a repeated `this`),
+    guarded by `typeof(T).IsValueType`: IL2CPP **6.5x slower** (1.50 -> 9.76 ms). In generic code shared over a reference
+    type, typeof(T) facts are run-time lookups on IL2CPP; keep such tests out of hot generic paths (Slot.IsRef uses
+    RuntimeHelpers.IsReferenceOrContainsReferences, which IL2CPP folds).
