@@ -587,6 +587,14 @@ return s + arr.Length;";
                 return () => { long s = 0; foreach (var kv in d) s += kv.Value; foreach (var x in l) s += x; _sinkL = s; };
             },
             ["Probe.Fgs"] = () => { UnityEngine.Debug.Log(FgsProbe.Run()); return () => { }; },
+            // host -> script calls through a generated relay (RelayBench.cs): Step(int) and Bump(ref int) 100k times each
+            ["Relay.Native"] = () => () => _sinkL = Mover.Drive(new NativeMover(), RelayBench.N),
+            ["Relay.SlimCs"] = () =>
+            {
+                var m = RelayBench.Make();
+                Assert.AreEqual(Mover.Drive(new NativeMover(), RelayBench.N), Mover.Drive(m, RelayBench.N));
+                return () => _sinkL = Mover.Drive(m, RelayBench.N);
+            },
             ["Foreach.SlimCs"] = () => ForeachScript(true, false),          // the adapter (StructEnum, hinted for these types)
             ["Foreach.SlimCsIface"] = () => ForeachScript(false, false),    // IEnumerator<T>
             ["Foreach.SlimCsPtr"] = () => ForeachScript(true, true),        // the player's own MoveNext / Current by method pointer

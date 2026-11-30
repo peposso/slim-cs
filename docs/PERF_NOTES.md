@@ -1363,3 +1363,12 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - Calls through a script interface are the virtual-call branches (a type test per implementing class, then a direct
   call), so IFloor / IResidue (two or three classes each) cost a compare or two per call. The MDCT's `ref float` locals
   become array + index pairs (bounds-checked element accesses instead of Unsafe.Add pointer steps).
+
+## Generated relays on IL2CPP (2026-11-30)
+
+- `Relay.SlimCs` (unity/SlimCs.Unity/Assets/Tests/RelayBench.cs): the host calls a script class's overrides through the
+  generated relay, `Step(int)` and `Bump(ref int)` 100k times each (Windows x64 IL2CPP, 3 rounds):
+  Native 0.20 ms, SlimCs 4.3 ms (21x; about 21 ns per call), **alloc 0 B** (the ref call reuses the relay's Ref<int> cell;
+  a new cell per call would be 24 bytes on CoreCLR).
+- Each call is a cached delegate call into the VM (the script method's lambda) plus the relay's own virtual call; the
+  native side is a direct virtual call the loop barely notices, so the ratio is mostly the VM entry per call.
