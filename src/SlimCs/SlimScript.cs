@@ -21,15 +21,10 @@ namespace SlimCs
         public readonly List<string> Namespaces = new List<string> { "System", "System.Collections.Generic" };
 
         /// <summary>
-        /// How many loop iterations one run of a script may make (stops endless loops). 0: no limit (loops then carry no counting instruction).
-        /// The default is 0 in release builds (speed) and <see cref="RunMaxSteps"/> in Debug, Unity Editor and development builds, so an endless
-        /// loop is found while developing. A script uses the value set when it is parsed.
+        /// How many loop iterations one run of a script may make (stops endless loops). 0: no limit (the default; loops then carry no counting instruction).
+        /// A script uses the value set when it is parsed.
         /// </summary>
-#if DEBUG || UNITY_EDITOR || DEVELOPMENT_BUILD
-        public int MaxSteps = RunMaxSteps;
-#else
         public int MaxSteps;
-#endif
 
         /// <summary>
         /// How deep the lambdas and functions of a script may recurse (a script uses the value set when it is parsed).

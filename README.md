@@ -38,7 +38,7 @@ ScriptProgram game = engine.Begin()
 - **エラー:** コンパイル時・実行時とも `SlimCsException` になります。`File`（ソース名）、`Line`、`Column` を持ち、メッセージは日本語です。
   static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeException` など）をそのまま投げます（ホストが型で catch できるように）。
 - **上限:** 事故でアプリを落とさないための上限です（docs/SAFETY.md）。
-  - `MaxSteps`: ループの繰り返し回数。既定はリリースビルドで 0（無制限、ループに数える命令を入れない）、Debug・Unity Editor・Development Build では 1000 万回（無限ループを開発中に見つける）。static の `Run` は常に 1000 万回です。製品でスクリプトをユーザーが書くなら明示的に設定してください。
+  - `MaxSteps`: ループの繰り返し回数。既定は 0（無制限）で、static の `Run` だけ 1000 万回です。
   - `MaxDepth`: 再帰の深さ。既定は 1000。
   - `MaxNesting`: 括弧・ブロックの入れ子。既定は 64。
   - `MaxExpressionDepth`: 式の木の深さ（`1 + 1 + ... + 1` や `a.B().C()...`）。既定は 128。
