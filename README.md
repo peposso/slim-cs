@@ -56,7 +56,7 @@ C# の文法のサブセットです（クラス、struct、ジェネリック�
 
 IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026-11-29、`unity/run-perf.ps1`）。「C#」は同じ処理をスクリプトにせず普通にビルドしたものです。
 
-他のスクリプトエンジンとの比較（短いほど速い。2026-11-30、2 回の中央値）:
+他のスクリプトエンジンとの比較（短いほど速い。2026-11-30）:
 
 | エンジン | 実装 | Loop | Fib | Call |
 |---|---|---|---|---|
@@ -119,4 +119,4 @@ dotnet run -c Release --project bench/SlimCs.Benchmarks -- cstacks 30 2 Png  # �
 
 テストと計測のために、次のライブラリを無改変（または記載のパッチ付き）で同梱しています。ライセンスは各ディレクトリの README / LICENSE を参照してください。
 - テスト: MiniJSON、QoiSharp、BigGustave、SafeStbImageSharp、NVorbis（`tests/SlimCs.Tests/Projects/`）
-- 計測: YukataScript（`unity/SlimCs.Unity/Assets/ThirdParty/YukataScript`、パッチは PATCHES.md）、WACS の変換結果の一部（`tools/wasm`）
+- 計測: YukataScript（`unity/SlimCs.Unity/Assets/ThirdParty/YukataScript`、パッチは PATCHES.md）、MoonSharp 2.0（DLL、BSD 3-Clause）、WACS の変換結果の一部（`tools/wasm`）

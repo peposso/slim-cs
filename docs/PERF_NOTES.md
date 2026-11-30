@@ -1440,3 +1440,11 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - **`RuntimeHelpers.TryEnsureSufficientExecutionStack`** runs once for each `Bind`, `IntoCore` and `Statement` call, and in the parser's `Assignment` and `Statement`. It is compile time only. The quick bench compile times stayed within noise (+0 to 1 ms on MiniRay's 26 ms).
 - **`Walk`** now uses an explicit `List<object>` stack, one per call. This is compile time only, and the `AllocTests` compile budget still passes.
 - **Thread check:** reading `Environment.CurrentManagedThreadId` is an icall on IL2CPP, so it is not placed in `Rent`'s hot path. The check is compiled only in Debug builds, and it runs only on the slow path (`RentSlow`, when the frame is busy).
+
+## MoonSharp on IL2CPP (2026-11-30, Win64, Loop / Fib / Call)
+
+- MoonSharp 2.0 (NuGet, lib/net40-client) runs unmodified on IL2CPP. Loop 376 ms, Fib 479 ms, Call 950 ms
+  (SlimCs 2.4 / 2.9 / 7.0 ms; Lua-CSharp 66 / 62 / 679 ms). Its tree-walking-ish VM over boxed DynValue is ~6x slower
+  than Lua-CSharp on loops; per call both pay hundreds of ns (DynValue / LuaValue argument arrays, async machinery).
+- `./unity/run-perf.ps1 -Workloads Loop,Fib,Call` passes a PowerShell array, which reaches the player as "Loop Fib Call"
+  and matches only the first name: quote it (`-Workloads 'Loop,Fib,Call'`).
