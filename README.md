@@ -56,9 +56,9 @@ C# の文法のサブセットです（クラス、struct、ジェネリック�
 
 ## 性能
 
-IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）で、同じ処理をネイティブの C# と比べた時間です（2026-11-29、`unity/run-perf.ps1`）。
+IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）で、同じ処理を、スクリプトにせず普通にビルドした C#（以下「C#」）と比べた時間です（2026-11-29、`unity/run-perf.ps1`）。
 
-| Workload | 内容 | Native | SlimCs | 速さ（Native = 100%） |
+| Workload | 内容 | C# | SlimCs | 速さ（C# = 100%） |
 |---|---|---|---|---|
 | Vector3 | `Vector3` の演算 100k 回（生成ラッパー） | 0.32 ms | 0.84 ms | 38% |
 | Dict | `Dictionary<string, int>` の集計 | 4.3 ms | 10.9 ms | 39% |
@@ -72,7 +72,7 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）で、同じ処理をネ�
 
 同じ計測での他のスクリプトエンジンとの比較（短いほど速い）:
 
-| Workload | Native | **SlimCs** | YukataScript | xLua (Lua 5.3) | PuerTS (QuickJS) | Jint |
+| Workload | C# | **SlimCs** | YukataScript | xLua (Lua 5.3) | PuerTS (QuickJS) | Jint |
 |---|---|---|---|---|---|---|
 | Loop | 0.16 ms | **2.3 ms** | 16.0 ms | 4.9 ms | 50.2 ms | 103 ms |
 | Fib | 0.20 ms | **2.4 ms** | 16.2 ms | 5.3 ms | 65.1 ms | 279 ms |
