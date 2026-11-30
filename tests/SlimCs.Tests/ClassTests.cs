@@ -79,6 +79,27 @@ var c = new Counter(); c.Twice(4); c.Get()
         Assert.Throws<SlimCsException>(() => e.Get<long>("Hp"));
     }
 
+    [Fact]
+    public void ReadmeFunctionsAndTypes()
+    {
+        var prog = new SlimScript().Parse(@"
+int Score(int hits, int combo) => hits * 100 + combo * 10;
+class Enemy
+{
+    public int Hp;
+    public Enemy(int hp) { Hp = hp; }
+    public int Damage(int x) { Hp -= x; return Hp; }
+}
+(Func<int, int, int>)Score");
+        var score = prog.Evaluate<Func<int, int, int>>()!;
+        Assert.Equal(330, score(3, 3));
+        var enemyType = prog.Type("Enemy");
+        var damage = enemyType.Func<int, int>("Damage");
+        var e = enemyType.New(100);
+        Assert.Equal(70, damage(e, 30));
+        Assert.Equal(70, e.Get<int>("Hp"));
+    }
+
     [Theory]
     [InlineData("class A { public int X; } var a = new A(); a.Y", "Y")]
     [InlineData("class A { public int X; } class B { public int X; } A a = new B(); 0", "B")]
