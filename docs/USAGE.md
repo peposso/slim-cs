@@ -5,7 +5,7 @@ README の「使い方」の続きです。
 ## エラー
 
 コンパイル時・実行時とも `SlimCsException` になります。`File`（ソース名）、`Line`、`Column` を持ち、メッセージは日本語です。
-  static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeException` など）をそのまま投げます（ホストが型で catch できるように）。
+static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeException` など）をそのまま投げます（ホストが型で catch できるように）。
 
 ## 上限
 
