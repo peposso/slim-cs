@@ -15,7 +15,7 @@ SlimCs は IL2CPP 上で動く C# サブセットのインタプリタで、ホ�
 |---|---|---|
 | S1 | **対応済** | `Walk` を明示スタックにした。生成部は `Children` だけを出し、`Walk` は `Compiler.cs` に手書きで置く。パース直後に木の深さを反復で測り、`MaxExpressionDepth`（既定 128）を超えたら `SlimCsException` |
 | S2 | **対応済** | 深さ上限に加え、`Bind` / `IntoCore` / `Statement` とパーサーの `Assignment` / `Statement` でスタックを確かめる（コンパイル時のみ）。確かめるのは 2 つで、コンパイル開始から 512 KB 以上使ったかと、`TryEnsureSufficientExecutionStack` の結果。前者が要るのは、IL2CPP ではこの API が常に true を返すため。前提として、コンパイルはスタックが 1 MB 以上のスレッドで行う。CoreCLR と IL2CPP（Win64 プレイヤー、`Probe.Stack`）の両方で、2 万段の式が例外で止まることを確認した。さらに、`Bind` / `IntoCore` の大きい case を別メソッドに分け、連鎖は背骨から先に束縛するようにした。これで 1 段あたりのスタックが減り、`[0]` の連鎖は束縛が再帰しなくなった |
-| S3 | **一部対応** | static の `Run` は `MaxSteps = 10,000,000`（`SlimScript.RunMaxSteps`）、`MaxDepth = 1000`。static の `Compile` 系は上限なしのまま（ホストのループで使い、ループに `Step` を足さない）。`Limits` 構造体は作らない（上限が要るならインスタンスを使う） |
+| S3 | **一部対応** | static の `Run` は `MaxSteps = 10,000,000`（`SlimScript.RunMaxSteps`）、`MaxDepth = 1000`。インスタンスの既定は Debug / `UNITY_EDITOR` / `DEVELOPMENT_BUILD` で `RunMaxSteps`、リリースで 0。static の `Compile` 系は上限なしのまま（ホストのループで使い、ループに `Step` を足さない）。`Limits` 構造体は作らない（上限が要るならインスタンスを使う） |
 | S4 | **対応済** | ホストの型の readonly フィールド（static を含む。readonly フィールドに入った struct のフィールドも）への代入・複合代入・`++` はコンパイルエラー。スクリプトのクラスの `readonly` は今も強制していない |
 | S7 | **Debug のみ対応** | Debug ビルドでは、フレームが使用中のときに別のスレッドから `Rent` すると `InvalidOperationException`。判定は遅い経路だけで行い、Release ではコードが入らない（IL2CPP ではスレッド ID の取得が icall になるため） |
 | S8 | 見送り | VM の外で投げうる処理（`LoadGlobals`、結果の読み取り、`BoxResult`）は、型の決まったコピーだけ。`Failed` は最初に `Return(f)` する。10 個ある `Invoke` を触る利点が薄い |
