@@ -1474,3 +1474,7 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   compiles and runs). SlimCs is the slowest of the script engines here: the static Compile builds a new SlimScript
   each time and resolves `int` / the operators through System.Type; how much of the 153 us is the engine's setup is
   not measured yet.
+- A longer script (50 Fib-like functions, each calling the previous one; Engines.cs CompileLong.*): xLua 0.11 ms,
+  Lua-CSharp 0.66, Expression trees 0.95, Jint 1.4, MoonSharp 1.8, SlimCs 26 ms (CoreCLR Release: 28 ms). SlimCs grows
+  faster than the script: 50 functions take 170x one function (153 us), so something in the compiler is superlinear in
+  the number of functions; not investigated yet. YukataScript (50 loops, no functions) fails with "over" (VM capacity).

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using Lua;
 using Jint;
@@ -89,6 +90,25 @@ namespace SlimCs.PerfTests
             yield return new("Compile.Jint", () => Compile(() => Engine.PrepareScript("function f(n) { let a = 0, b = 1; for (let i = 0; i < n; i++) { const t = (a + b) | 0; a = b; b = t; } return a; }")));
             yield return new("Compile.Expression", () => Compile(() => ExprLoop(true)));
             yield return new("Compile.WACS", () => Compile(() => SlimCs.Workloads.SmallWasm.Load()));
+
+            // ---- compile time of a longer script: LongCount functions like Fib (Fk calls Fk-1), compiled LongRuns times per run ----
+            yield return new("CompileLong.SlimCs", () => CompileLong(() => SlimScript.Compile<int, int>("n", LongCs)));
+            yield return new("CompileLong.xLua", () =>
+            {
+                var L = XLuaState("");
+                return CompileLong(() => { XLua.LuaDLL.Lua.luaL_loadbuffer(L, LongLua, "long"); XLua.LuaDLL.Lua.lua_settop(L, -2); });
+            });
+            yield return new("CompileLong.YukataScript", () => CompileLong(() =>
+            {
+                var vm = new YS.VM.VirtualMachine(1024, 1024, 1024);
+                vm.AddVariable("n", new YS.Variable<int>(0));
+                vm.AddVariable("sum", new YS.Variable<int>(0));
+                new YS.VM.Compiler { SourceCode = LongYs }.Compile(vm);
+            }));
+            yield return new("CompileLong.LuaCSharp", () => { var st = LuaState.Create(); return CompileLong(() => st.Load(LongLua.AsSpan(), "long")); });
+            yield return new("CompileLong.MoonSharp", () => { var sc = new MoonSharp.Interpreter.Script(); return CompileLong(() => sc.LoadString(LongLua)); });
+            yield return new("CompileLong.Jint", () => CompileLong(() => Engine.PrepareScript(LongJs)));
+            yield return new("CompileLong.Expression", () => CompileLong(() => { for (int k = 0; k < LongCount; k++) _sinkO = ExprLoop(true); }));
 
             // System.Data: a computed column y = x * x + 1; each call writes x and reads y
             yield return new("Call.DataTable", DataTableCall);
@@ -374,6 +394,24 @@ namespace SlimCs.PerfTests
 
         static Action Compile<T>(Func<T> compile) => Compile(() => { _sinkO = compile(); });
         static object _sinkO;
+
+        public const int LongCount = 50, LongRuns = 10;
+        static string Long(Func<int, string> f) => string.Concat(System.Linq.Enumerable.Range(0, LongCount).Select(f));
+        /// <summary>" + f{k-1}(n)" for k &gt; 0: each function adds the previous one's result, so none is dead code.</summary>
+        static string Prev(string name, int k) => k > 0 ? " + " + name + (k - 1) + "(n)" : "";
+        static readonly string LongCs = Long(k => $"int F{k}(int n) {{ int a = 0, b = 1; for (int i = 0; i < n; i++) {{ int t = a + b; a = b; b = t; }} return a{Prev("F", k)}; }}\n") + $"F{LongCount - 1}(n)";
+        static readonly string LongLua = Long(k => $"local function f{k}(n) local a, b = 0, 1 for i = 0, n - 1 do local t = a + b a = b b = t end return a{Prev("f", k)} end\n") + $"return f{LongCount - 1}";
+        static readonly string LongJs = Long(k => $"function f{k}(n) {{ let a = 0, b = 1; for (let i = 0; i < n; i++) {{ const t = (a + b) | 0; a = b; b = t; }} return a{Prev("f", k)}; }}\n");
+        // YukataScript: no functions here, so LongCount copies of the loop with their own variables
+        static readonly string LongYs = Long(k => $"a{k} := 0\nb{k} := 1\nfor i{k} in ..n {{\n t{k} := a{k} + b{k}\n a{k} = b{k}\n b{k} = t{k}\n}}\n") + "sum = a0";
+
+        static Action CompileLong(Action compile)
+        {
+            compile();
+            return () => { for (int i = 0; i < LongRuns; i++) compile(); };
+        }
+
+        static Action CompileLong<T>(Func<T> compile) => CompileLong(() => { _sinkO = compile(); });
 
         // ---------------- System.Data / SendMessage ----------------
 
