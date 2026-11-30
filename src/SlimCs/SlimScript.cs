@@ -11,6 +11,24 @@ namespace SlimCs
     /// </summary>
     public sealed class SlimScript
     {
+        // registrations every new engine gets (the generated relays add theirs at startup: SlimCs.Generator)
+        static Action<SlimScript>[] _auto = Array.Empty<Action<SlimScript>>();
+        static readonly object AutoLock = new object();
+
+        /// <summary>Runs register on every engine made from now on (the generated code calls it at startup).</summary>
+        public static void AutoRegister(Action<SlimScript> register)
+        {
+            lock (AutoLock)
+            {
+                if (Array.IndexOf(_auto, register) >= 0) return;
+                var a = new Action<SlimScript>[_auto.Length + 1];
+                _auto.CopyTo(a, 0); a[_auto.Length] = register;
+                _auto = a;
+            }
+        }
+
+        public SlimScript() { foreach (var r in _auto) r(this); }
+
         // values the host passes in (SetGlobal). Scripts read them and cannot assign them
         internal readonly Dictionary<string, Global> Globals = new Dictionary<string, Global>();
 

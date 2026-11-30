@@ -83,13 +83,11 @@ back.Hp                  // Hp は中継（Enemy）のフィールド: 10 - 7 = 
 ## よく呼ぶ型のラッパー（任意）
 
 Source Generator（`SlimCs.Generator.dll`、`package/Analyzers` に `RoslynAnalyzer` ラベル付きで入っています）が、宣言した型の呼び出しラッパーを生成します。
-呼び出しを速くしたい型を宣言し、起動時に 1 回登録します。
+呼び出しを速くしたい型を宣言するだけで、起動時に自動で登録されます（Unity は `RuntimeInitializeOnLoadMethod`、.NET は `ModuleInitializer`）。
 
 ```csharp
 [assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Vector3))]
 [assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Mathf))]
-
-SlimCs.Generated.SlimCsBindings.Register();   // スクリプトのコンパイルより前に
 ```
 
 ラッパーなしでも、IL2CPP ではメソッドポインタを直接呼ぶ経路で動きます。ラッパーはそれより約 2 倍速くなります（Vector3 の演算で 0.84 ms 対 1.88 ms）。

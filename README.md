@@ -153,7 +153,7 @@ C# との比較:
 
 ## ホストのクラスを継承する
 
-スクリプトのクラスは C# のクラスやインターフェースを継承できます。継承させたい型を属性で宣言すると、ジェネレーターが中継クラスを生成します。
+スクリプトのクラスは C# のクラスやインターフェースを継承できます。継承させたい型を属性で宣言すると、ジェネレーターが中継クラスを生成し、起動時に自動で登録します。
 
 ```csharp
 // C# 側
@@ -165,8 +165,6 @@ public abstract class Enemy
     public abstract int Damage(int x);
     public void Hit(int x) => Hp -= Damage(x);
 }
-
-SlimCs.Generated.SlimCsRelays.Register(engine);   // スクリプトのコンパイルより前に
 
 // スクリプト側
 class Goblin : Enemy

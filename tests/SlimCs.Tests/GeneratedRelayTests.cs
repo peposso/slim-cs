@@ -116,7 +116,6 @@ namespace SlimCs.Tests
         {
             var e = new SlimScript();
             e.Namespaces.Add("SlimCs.Tests");
-            SlimCs.Generated.SlimCsRelays.Register(e);
             return e.Parse(code).Run();
         }
 
@@ -181,7 +180,6 @@ namespace SlimCs.Tests
         {
             var e = new SlimScript();
             e.Namespaces.Add("SlimCs.Tests");
-            SlimCs.Generated.SlimCsRelays.Register(e);
             var w = (RefWorker)e.Parse("class P : RefWorker { public override bool TryParse(string s, out int v) { v = 0; return false; } public override void Bump(ref int x) { x += 2; } } (RefWorker)new P()").Run()!;
             Assert.Equal(20, w.BumpMany(10)); // warm (the delegate found, the cell made)
             long before = GC.GetAllocatedBytesForCurrentThread();

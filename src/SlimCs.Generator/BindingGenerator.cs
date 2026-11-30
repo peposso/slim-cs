@@ -61,6 +61,10 @@ namespace SlimCs.Generator
             src.Append(reg);
             src.AppendLine("        }");
             src.AppendLine();
+            src.AppendLine("        // registered at startup (no call needed)");
+            Startup.Attributes(context.Compilation, src);
+            src.AppendLine("        public static void AutoRegister() => Register();");
+            src.AppendLine();
             src.Append(w);
             src.AppendLine("    }");
             src.AppendLine("}");

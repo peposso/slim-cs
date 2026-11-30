@@ -8,13 +8,6 @@ using SlimCs;
 
 namespace SlimCs.Tests;
 
-static class Startup
-{
-    // SlimBindings must be filled before any compile (registration is not thread-safe; xUnit runs classes in parallel)
-    [System.Runtime.CompilerServices.ModuleInitializer]
-    internal static void Init() => SlimCs.Generated.SlimCsBindings.Register();
-}
-
 [Collection("bindings")]
 public class GeneratedBindingTests
 {

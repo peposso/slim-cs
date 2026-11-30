@@ -68,6 +68,10 @@ namespace SlimCs.Generator
             src.AppendLine("        {");
             src.Append(reg);
             src.AppendLine("        }");
+            src.AppendLine();
+            src.AppendLine("        // every new SlimScript registers them (no call needed)");
+            Startup.Attributes(context.Compilation, src);
+            src.AppendLine("        public static void AutoRegister() => global::SlimCs.SlimScript.AutoRegister(Register);");
             src.AppendLine("    }");
             src.AppendLine("}");
             context.AddSource("SlimCsRelays.g.cs", src.ToString());
