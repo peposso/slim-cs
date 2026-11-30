@@ -144,7 +144,7 @@ namespace SlimCs
         {
             switch (n)
             {
-                case NameExpr x: x.Local = null; x.M = null; break;
+                case NameExpr x: x.Local = null; x.M = null; x.Via = null; break;
                 case MemberExpr x: x.M = null; break;
                 case UnaryExpr x: x.OpMethod = null; x.Compound = null; break;
                 case BinaryExpr x: x.OpMethod = null; x.OpType = null!; x.Lifted = null; x.ScriptOp = null; break;
@@ -514,6 +514,7 @@ namespace SlimCs
             if (IsNullable(to) && !IsNullable(from)) return StdImplicit(from, Nullable.GetUnderlyingType(to)!); // T -> T?
             int nf = Num(from);
             if (nf > 0) { int nt = Num(to); if (nt > 0) return (ImplicitTo[nf] >> nt & 1) != 0; }
+            if (from is ScriptClassType rsc && !(to is ScriptClassType) && to != typeof(object) && rsc.Class.RelayFor(to) != null) return true; // its relay (EmitConvert)
             if (from is ScriptClassType fsc && to.IsInterface && !(to is ScriptClassType) && fsc.Class.ImplementsHost(ScriptTypes.Erase(to))) return true; // wrapped (EmitConvert)
             if (IsRef(from) && IsRef(to) && !IsMarker(from)) return to.IsAssignableFrom(from); // reference upcast
             if (IsBoxing(from, to)) return true;
@@ -781,6 +782,14 @@ namespace SlimCs
         void EmitConvert(int dst, int src, Type from, Type to)
         {
             if (from == to) { EmitMove(dst, src, to); return; }
+            if (from is ScriptClassType rsc && !(to is ScriptClassType) && to != typeof(object) && rsc.Class.RelayFor(to) is string rf)
+            {
+                // a script object where its host base / interface is expected: its relay
+                var rm = new MemberExpr { Pos = 0, Target = new HoleExpr { Type = from, Slot = src }, Name = rf };
+                Bind(rm);
+                Into(rm, dst);
+                return;
+            }
             if (from is ScriptClassType fsc && to.IsInterface && !(to is ScriptClassType) && fsc.Class.ImplementsHost(ScriptTypes.Erase(to)))
             {
                 // a script object as a host interface its class lists: a host adapter calling its methods
@@ -1073,6 +1082,11 @@ namespace SlimCs
                     return BindBinary(b);
                 case AssignExpr a:
                 {
+                    if (a.Target is NameExpr rn && !_locals.ContainsKey(rn.Name) && !_globals.ContainsKey(rn.Name) && RelayName(rn) is MemberExpr rvia)
+                    {
+                        var t0 = a.Target; Undo(() => a.Target = t0);
+                        a.Target = rvia; // Hp = 3 in a class with a host base: the relay's
+                    }
                     if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
                         throw new SlimCsException($"'{an.Name}' が見つかりません (新しい変数は var で宣言します)", an.Pos);
                     var tt = Bind(a.Target);
@@ -1154,6 +1168,13 @@ namespace SlimCs
                     if (t is ScriptClassType sct && ce.To.IsInterface && _classBases.TryGetValue(sct, out var bases)
                         && ListsInterface(bases, ce.To))
                         return ce.Type = ce.To = t;
+                    if (ce.To is ScriptClassType rct && rct.Class.AllRelays().GetEnumerator().MoveNext() && !(t is ScriptClassType) && IsRef(t) && t != TNull)
+                    {
+                        // (Goblin)enemy of a host value: the relay's script object
+                        var op0 = ce.Operand; Undo(() => ce.Operand = op0);
+                        ce.Operand = new CallExpr { Pos = ce.Pos, Callee = new MemberExpr { Pos = ce.Pos, Target = new NameExpr { Pos = ce.Pos, Name = "SlimCs.ScriptRelays" }, Name = "Unwrap" }, Args = { op0 } };
+                        t = Bind(ce.Operand);
+                    }
                     if (!ExplicitlyConvertible(t, ce.To)) throw new SlimCsException($"{Name(t)} を {Name(ce.To)} にキャストできません", ce.Operand.Pos);
                     return ce.Type = ce.To;
                 }
@@ -1548,6 +1569,9 @@ namespace SlimCs
             {
                 case LitExpr lit:
                     if (dst >= 0) EmitConst(dst, lit.Value, type);
+                    return;
+                case NameExpr { Via: { } via }:
+                    Into(via, dst);
                     return;
                 case NameExpr n:
                     NoteRead(n);

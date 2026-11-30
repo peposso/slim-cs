@@ -149,6 +149,9 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
   インターフェースの中の `event` は捨てる。クラスの `event` はデリゲートのフィールド（`+=` / `-=` は `Delegate.Combine` / `Remove`）
 - ホストのインターフェースを書いたクラス（`class C : IComparer<T>` / `IReadOnlyList<T>` / `IEnumerable<T>` / `IDisposable`）は、
   ホストへ渡すときにアダプター（`ScriptAdapters`、スクリプトのメソッドを呼ぶ）で包む: `Array.Sort(a, cmp)`、`IReadOnlyList<int> l = r`
+- ホストのクラス / インターフェースを基底にするスクリプトのクラス: 登録した中継クラス（`SlimScript.AddRelay<TBase, TRelay>`、C# で書く）のオブジェクトを
+  隠しフィールドに持つ。ホストへはそれを渡し、ないメンバーと `base.M()`（中継の `BaseM()`）はそれを通す。中継のオーバーライドは
+  `ScriptRelays.Find` でスクリプトのメソッドを呼ぶ。`is Enemy` のようなホストの型の判定は未対応
 - `ref` ローカル（`ref T x = ref a[i]`）と `Unsafe.Add(ref x, k)`: 配列と添字の組に置き換える（配列の要素だけ指せる。別の配列への `x = ref b[j]` も可）。
   `Unsafe.Add` で動かす `ref T` 引数は (配列, 添字) の 2 引数になる
 - 名前が重なる入れ子のクラスは `外側+名前` に改名（`Floor0.Data` と `Floor1.Data`）。基底クラスと同名のフィールドは隠す（別の場所）

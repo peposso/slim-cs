@@ -225,8 +225,24 @@ namespace SlimCs
         }
 
         /// <summary>A name that is not a local: a type or a namespace prefix.</summary>
+        /// <summary>The hidden field of the relay whose host type has member name (sct's class or a base), or null.</summary>
+        static string? RelayMember(ScriptClassType sct, string name)
+        {
+            foreach (var (h, f) in sct.Class.AllRelays())
+                if (h.GetMember(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy).Length > 0) return f;
+            return null;
+        }
+
+        /// <summary>A bare name in a method of a class with a host base, that the host base has: this.`relayK.name.</summary>
+        MemberExpr? RelayName(NameExpr n)
+        {
+            if (!_locals.TryGetValue("this", out var self) || !(self.Type is ScriptClassType sct) || RelayMember(sct, n.Name) is not string f) return null;
+            return new MemberExpr { Pos = n.Pos, Target = new MemberExpr { Pos = n.Pos, Target = new NameExpr { Pos = n.Pos, Name = "this" }, Name = f }, Name = n.Name };
+        }
+
         Type BindNonLocalName(NameExpr n)
         {
+            if (RelayName(n) is MemberExpr via && ResolveType(n.Name) == null) { n.Via = via; return n.Type = Bind(via); }
             if (ResolveType(n.Name) is Type t)
             {
                 n.M = new Member { Kind = MemberKind.Type, StaticType = t };
@@ -275,6 +291,13 @@ namespace SlimCs
                 }
                 if (sct.Class.Props.TryGetValue(m.Name, out var sp)) { m.M = new Member { Kind = MemberKind.ScriptProperty, SProp = sp }; return m.Type = sp.Type; }
                 if (sct.Class.MethodIndex.ContainsKey(m.Name)) throw new SlimCsException($"メソッド '{m.Name}' は呼び出してください", m.Pos);
+                if (RelayMember(sct, m.Name) is string rf)
+                {
+                    // a member of the host base: on the relay
+                    var t0 = m.Target; Undo(() => m.Target = t0);
+                    m.Target = new MemberExpr { Pos = m.Pos, Target = t0, Name = rf };
+                    return BindMember(m);
+                }
                 throw new SlimCsException($"{sct.Name} に '{m.Name}' はありません", m.Pos);
             }
             var owner = isStatic ? tm!.StaticType! : tt;
@@ -744,12 +767,31 @@ namespace SlimCs
             if (c.Callee is MemberExpr { Target: NameExpr { Name: "base" } bn } bm)
             {
                 var self = new NameExpr { Pos = bn.Pos, Name = "this" };
-                if (!(Bind(self) is ScriptClassType bt) || bt.Class.Base?.MethodOwner(bm.Name) is not ScriptType bo)
-                    throw new SlimCsException($"base.{bm.Name} が見つかりません", bm.Pos);
-                Snap(c);
-                c.Args.Insert(0, self);
-                c.HasThis = true;
-                c.Callee = new NameExpr { Pos = bm.Pos, Name = bo.Name + "." + bm.Name };
+                if (Bind(self) is ScriptClassType rbt && rbt.Class.Base?.MethodOwner(bm.Name) == null && RelayMember(rbt, "Base" + bm.Name) is string brf)
+                {
+                    // base.M(..) of a host base: the relay's BaseM(..) (it calls base.M; a virtual call would come back here)
+                    Snap(c);
+                    c.Callee = new MemberExpr { Pos = bm.Pos, Target = new MemberExpr { Pos = bm.Pos, Target = self, Name = brf }, Name = "Base" + bm.Name };
+                }
+                else
+                {
+                    if (!(Bind(self) is ScriptClassType bt) || bt.Class.Base?.MethodOwner(bm.Name) is not ScriptType bo)
+                        throw new SlimCsException($"base.{bm.Name} が見つかりません", bm.Pos);
+                    Snap(c);
+                    c.Args.Insert(0, self);
+                    c.HasThis = true;
+                    c.Callee = new NameExpr { Pos = bm.Pos, Name = bo.Name + "." + bm.Name };
+                }
+            }
+            if (c.Callee is NameExpr rcn && !_locals.ContainsKey(rcn.Name) && !_globals.ContainsKey(rcn.Name) && !_overloads.ContainsKey(rcn.Name) && RelayName(rcn) is MemberExpr rnm)
+            {
+                Snap(c); c.Callee = rnm; // Fire() in a class with a host base: the relay's
+            }
+            if (c.Callee is MemberExpr rsm && Bind(rsm.Target) is ScriptClassType rst && rst.Class.MethodOwner(rsm.Name) == null && !rst.Class.Fields.ContainsKey(rsm.Name)
+                && !rst.Class.Props.ContainsKey(rsm.Name) && RelayMember(rst, rsm.Name) is string rmf)
+            {
+                var t0 = rsm.Target; Undo(() => rsm.Target = t0);
+                rsm.Target = new MemberExpr { Pos = rsm.Pos, Target = t0, Name = rmf }; // obj.Fire(): the relay's
             }
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodOwner(sm.Name) is ScriptType owner)

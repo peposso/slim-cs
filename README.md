@@ -41,6 +41,29 @@ ScriptProgram game = engine.Begin()
   - `SlimScript` のインスタンス（`Parse` / `Begin` / `SetGlobal`）はスレッドセーフではありません。
   - 同じデリゲートを複数のスレッドから同時に呼ぶことはできません（フレームをプログラムごとに 1 つ使い回すため）。
 
+### ホストのクラスを継承する（中継クラス）
+
+スクリプトのクラスは、ホストのクラス（abstract でも普通のクラスでも）やインターフェースを基底にできます。実行時に型は作らないので、
+その型を継承した「中継クラス」を C# で書いて登録します。ホストから見えるのは中継クラスのオブジェクトで、そのオーバーライドがスクリプトのメソッドを呼びます。
+
+```csharp
+public sealed class EnemyRelay : Enemy, IScriptRelay
+{
+    public ScriptObject Script { get; }
+    readonly Func<ScriptObject, int, int>? _damage;   // スクリプトの Damage（なければ null）
+    public EnemyRelay(ScriptObject o, int hp) : base(hp) { Script = o; _damage = ScriptRelays.Find<Func<ScriptObject, int, int>>(o, "Damage"); }
+    public override int Damage(int x) => _damage != null ? _damage(Script, x) : base.Damage(x);
+    public int BaseDamage(int x) => base.Damage(x);   // スクリプトの base.Damage(x)
+}
+
+engine.AddRelay<Enemy, EnemyRelay>((o, args) => new EnemyRelay(o, (int)args[0]!));   // args: : base(...) の引数
+// スクリプト: class Goblin : Enemy { public Goblin() : base(10) { } public override int Damage(int x) => x * 3; }
+```
+
+- `new Goblin()` はスクリプトのオブジェクトと中継オブジェクトを 1 つずつ作ります。`Enemy` が要る場所には中継オブジェクトが渡り、`(Goblin)e` で元に戻ります。
+- スクリプトのクラスにないメンバー（`Hp`、`Hit()`）は中継オブジェクトのものを使います。`base.M()` は中継クラスの `BaseM()` を呼びます。
+- 中継クラスがない型は、`IComparer<T>` / `IReadOnlyList<T>` / `IEnumerable<T>` / `IDisposable` なら組み込みのアダプターで渡せます。
+
 ### コマンドライン（REPL）
 
 ```sh

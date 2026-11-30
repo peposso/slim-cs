@@ -1348,10 +1348,11 @@ namespace SlimCs
                         if (Accept(":"))
                         {
                             var kw = Next();
-                            if (kw.Text != "this" && !(kw.Text == "base" && cd.BaseClass != null)) throw new SlimCsException("スクリプトのクラスのコンストラクタは : this(...) / : base(...) だけ呼べます", kw.Pos);
-                            chain = new CallExpr { Pos = kw.Pos, HasThis = true, Callee = Nm((kw.Text == "base" ? cd.BaseClass : cd.Name) + "..ctor", kw.Pos) };
+                            bool hostBase = kw.Text == "base" && cd.BaseClass == null && cd.Bases.Count > 0; // a host base: its relay gets the arguments (Compiler.SetUpRelays)
+                            if (kw.Text != "this" && !(kw.Text == "base" && (cd.BaseClass != null || hostBase))) throw new SlimCsException("スクリプトのクラスのコンストラクタは : this(...) / : base(...) だけ呼べます", kw.Pos);
+                            chain = new CallExpr { Pos = kw.Pos, HasThis = !hostBase, Callee = Nm(hostBase ? "`hostbase" : (kw.Text == "base" ? cd.BaseClass : cd.Name) + "..ctor", kw.Pos) };
                             if (kw.Text == "base") baseChained.Add(ctor);
-                            chain.Args.Add(Nm("this", kw.Pos));
+                            if (!hostBase) chain.Args.Add(Nm("this", kw.Pos));
                             var ca = new List<Expr>();
                             Arguments(ca);
                             chain.Args.AddRange(ca);

@@ -31,6 +31,24 @@ namespace SlimCs
         internal List<ScriptType>? Interfaces; // the script interfaces it lists (an interface: the ones it extends)
         internal bool IsInterface;
         internal List<Type>? HostInterfaces; // host interfaces it lists (erased): its objects pass as them wrapped (ScriptAdapters)
+        // host types it lists that have a relay (SlimScript.AddRelay): each relay object in a hidden field (a base's too)
+        internal List<(Type Host, string Field)>? OwnRelays;
+        internal Dictionary<string, Delegate?>? RelayMethods; // ScriptRelays.Find
+
+        /// <summary>The hidden field of the relay that passes as host type t (this class's or a base's), or null.</summary>
+        internal string? RelayFor(Type t)
+        {
+            for (var k = this; k != null; k = k.Base)
+                if (k.OwnRelays != null) foreach (var (h, f) in k.OwnRelays) if (t == h || t.IsAssignableFrom(h)) return f;
+            return null;
+        }
+
+        /// <summary>The relays of this class and its bases (host type, hidden field), the class's own first.</summary>
+        internal IEnumerable<(Type Host, string Field)> AllRelays()
+        {
+            for (var k = this; k != null; k = k.Base)
+                if (k.OwnRelays != null) foreach (var r in k.OwnRelays) yield return r;
+        }
 
         internal bool ImplementsHost(Type erased)
         {

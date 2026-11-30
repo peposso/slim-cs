@@ -51,6 +51,27 @@ namespace SlimCs
             else g.Obj = value;
         }
 
+        // host type -> relay factory id (ScriptRelays) and the relay's type
+        internal readonly Dictionary<Type, (int Id, Type Relay)> Relays = new Dictionary<Type, (int, Type)>();
+
+        /// <summary>
+        /// Registers the relay TRelay for script classes that list TBase as their base (a host class, abstract or not, or a
+        /// host interface): make(scriptObject, baseConstructorArguments) returns it (<see cref="IScriptRelay"/>). The script sees
+        /// TRelay's members as the base's (and `base.M(..)` as its `BaseM(..)`). A script sees the relays registered when it is parsed.
+        /// </summary>
+        public void AddRelay<TBase, TRelay>(Func<ScriptObject, object?[], TRelay> make) where TBase : class where TRelay : class, TBase, IScriptRelay
+        {
+            if (make == null) throw new ArgumentNullException(nameof(make));
+            Relays[typeof(TBase)] = (ScriptRelays.Add((o, a) => make(o, a)), typeof(TRelay));
+        }
+
+        /// <summary>A relay whose base takes no constructor arguments.</summary>
+        public void AddRelay<TBase, TRelay>(Func<ScriptObject, TRelay> make) where TBase : class where TRelay : class, TBase, IScriptRelay
+        {
+            if (make == null) throw new ArgumentNullException(nameof(make));
+            Relays[typeof(TBase)] = (ScriptRelays.Add((o, a) => make(o)), typeof(TRelay));
+        }
+
         /// <summary>Compiles the code into a script that can run any number of times. Errors in the code throw SlimCsException here.</summary>
         public ScriptProgram Parse(string code) =>
             Compiler.Compile(this, code ?? throw new ArgumentNullException(nameof(code)), Array.Empty<string>(), Type.EmptyTypes, null, false);

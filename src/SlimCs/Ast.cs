@@ -10,7 +10,7 @@ namespace SlimCs
     }
 
     internal sealed class LitExpr : Expr { public object? Value; }
-    internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; }
+    internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; internal MemberExpr? Via; /* a host base's member through the relay (Compiler.RelayName) */ }
     internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; public AssignExpr? Compound; }
     internal sealed class BinaryExpr : Expr { public CallExpr? ScriptOp; /* a script class's operator: Class.op_Addition(l, r) */ public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
         public Expr? Lifted; // an operand is a Nullable<T>: the expression that does the same on the values (null when one is null)
@@ -160,6 +160,7 @@ namespace SlimCs
         public string Name = "";
         public bool IsStruct; // a mutable struct (value semantics: Compiler.StructValue)
         public bool IsInterface; // an interface: abstract members only (Parser.Scan), classes list it among their bases
+        public bool RelaysDone; // Compiler.SetUpRelays changed it (its relay fields and constructor code are in)
         public string? BaseClass; // a script base class (fields and methods inherited; calls are not virtual)
         public List<(string? TypeName, Type? Type, string Name, int Pos)> Fields = new List<(string?, Type?, string, int)>();
         public List<(string Name, FuncDeclStmt Func)> Methods = new List<(string, FuncDeclStmt)>(); // ".ctor" included

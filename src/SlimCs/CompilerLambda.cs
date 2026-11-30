@@ -915,10 +915,70 @@ namespace SlimCs
                         try { ht = ResolveType(b); } catch (SlimCsException) { }
                         if (ht != null && ht.IsInterface) (ci.Type.Class.HostInterfaces ??= new List<Type>()).Add(ScriptTypes.Erase(ht));
                     }
+            foreach (var s in stmts) if (s is ClassDeclStmt rd) SetUpRelays(rd);
             foreach (var s in stmts) if (s is ClassDeclStmt vd) DeclareValueStruct(vd);
             var laid = new HashSet<ClassDeclStmt>();
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd) LayOut(cd, decls, laid);
+        }
+
+        /// <summary>
+        /// Host types the class lists that have a relay (SlimScript.AddRelay): a hidden field `relayK each, and the constructors
+        /// start by making the relays (`: base(args)` of a host base: the first relay's factory gets args). Done once per tree
+        /// (the second pass binds the same one).
+        /// </summary>
+        void SetUpRelays(ClassDeclStmt cd)
+        {
+            var st = cd.Type!.Class;
+            bool hostCall = false;
+            foreach (var (mn, mf) in cd.Methods)
+                if (mn == ".ctor" && mf.Lambda.Block is BlockStmt cb && HostBaseCall(cb) >= 0) hostCall = true;
+            if (cd.RelaysDone) return;
+            var own = new List<(Type, string, int)>();
+            foreach (var b in cd.Bases)
+            {
+                if (b == cd.BaseClass || _classes.ContainsKey(b)) continue;
+                Type? ht = null;
+                try { ht = ResolveType(b); } catch (SlimCsException) { }
+                if (ht != null && _engine != null && _engine.Relays.TryGetValue(ht, out var rel)) own.Add((rel.Relay, "`relay" + own.Count, rel.Id)); // (the field: the relay's type)
+            }
+            if (own.Count == 0)
+            {
+                if (hostCall) throw new SlimCsException($"{cd.Bases[0]} の中継クラスが登録されていません (SlimScript.AddRelay<{cd.Bases[0]}>)", cd.Pos);
+                return;
+            }
+            cd.RelaysDone = true;
+            st.OwnRelays = new List<(Type, string)>();
+            foreach (var (ht, f, _) in own) { st.OwnRelays.Add((ht, f)); cd.Fields.Add((null, ht, f, cd.Pos)); }
+            foreach (var (mn, mf) in cd.Methods)
+            {
+                if (mn != ".ctor" || !(mf.Lambda.Block is BlockStmt b)) continue;
+                bool chained = false; // `: this(..)`: the other constructor makes them
+                foreach (var x in b.Body) if (x is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr cn } } && cn.Name == cd.Name + "..ctor") chained = true;
+                if (chained) continue;
+                int at = HostBaseCall(b);
+                var args = at >= 0 ? ((CallExpr)((ExprStmt)b.Body[at]).E).Args : new List<Expr>();
+                if (at >= 0) b.Body.RemoveAt(at); else at = 0;
+                for (int i = 0; i < own.Count; i++)
+                {
+                    var (ht, f, id) = own[i];
+                    int pos = mf.Pos;
+                    var arr = new NewArrayExpr { Pos = pos, ElemTypeName = "object", Init = new List<Expr>() };
+                    if (i == 0) arr.Init.AddRange(args);
+                    var make = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = new NameExpr { Pos = pos, Name = "SlimCs.ScriptRelays" }, Name = "Make" },
+                        Args = { new LitExpr { Pos = pos, Value = id, Type = typeof(int) }, new NameExpr { Pos = pos, Name = "this" }, arr } };
+                    var set = new AssignExpr { Pos = pos, Op = "=", Target = new MemberExpr { Pos = pos, Target = new NameExpr { Pos = pos, Name = "this" }, Name = f }, Value = new CastExpr { Pos = pos, To = ht, Operand = make } };
+                    b.Body.Insert(at + i, new ExprStmt { Pos = pos, E = set });
+                }
+                mf.Lambda.BlockStart = mf.Lambda.BlockEnd = -1; // (a re-parse for inlining would lose them)
+            }
+        }
+
+        /// <summary>The index of the `: base(args)` of a host base in a constructor's body (Parser), or -1.</summary>
+        static int HostBaseCall(BlockStmt b)
+        {
+            for (int i = 0; i < b.Body.Count; i++) if (b.Body[i] is ExprStmt { E: CallExpr { Callee: NameExpr { Name: "`hostbase" } } }) return i;
+            return -1;
         }
 
         /// <summary>
