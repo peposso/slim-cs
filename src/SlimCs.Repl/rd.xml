@@ -1,0 +1,82 @@
+<!-- NativeAOT: types of System.Private.CoreLib scripts name (it cannot be rooted whole), and generic instantiations over value types -->
+<Directives>
+  <Application>
+    <Assembly Name="System.Private.CoreLib">
+      <Type Name="System.Math" Dynamic="Required All" />
+      <Type Name="System.MathF" Dynamic="Required All" />
+      <Type Name="System.String" Dynamic="Required All" />
+      <Type Name="System.Char" Dynamic="Required All" />
+      <Type Name="System.Int32" Dynamic="Required All" />
+      <Type Name="System.Int64" Dynamic="Required All" />
+      <Type Name="System.Single" Dynamic="Required All" />
+      <Type Name="System.Double" Dynamic="Required All" />
+      <Type Name="System.Boolean" Dynamic="Required All" />
+      <Type Name="System.Array" Dynamic="Required All" />
+      <Type Name="System.Exception" Dynamic="Required All" />
+      <Type Name="System.Random" Dynamic="Required All" />
+      <Type Name="System.DateTime" Dynamic="Required All" />
+      <Type Name="System.TimeSpan" Dynamic="Required All" />
+      <Type Name="System.Text.StringBuilder" Dynamic="Required All" />
+      <Type Name="System.IO.File" Dynamic="Required All" />
+      <Type Name="System.IO.Path" Dynamic="Required All" />
+      <Type Name="System.Collections.Generic.List`1" Dynamic="Required All" />
+      <Type Name="System.Collections.Generic.Dictionary`2" Dynamic="Required All" />
+      <Type Name="System.Collections.Generic.List`1[[System.Int32,System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="System.Collections.Generic.List`1[[System.Double,System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="System.Collections.Generic.Dictionary`2[[System.String,System.Private.CoreLib],[System.Int32,System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="System.Collections.Generic.Dictionary`2[[System.Int32,System.Private.CoreLib],[System.Int32,System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="System.Func`2[[System.Int32,System.Private.CoreLib],[System.Int32,System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="System.Func`2[[System.Int32,System.Private.CoreLib],[System.Boolean,System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="System.Func`2[[System.Int64,System.Private.CoreLib],[System.Int64,System.Private.CoreLib]]" Dynamic="Required All" />
+    </Assembly>
+    <Assembly Name="System.Linq">
+      <Type Name="System.Linq.Enumerable" Dynamic="Required All">
+        <Method Name="Where"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Where"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Sum"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Sum"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Count"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Count"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="ToList"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="ToList"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="ToArray"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="ToArray"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="First"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="First"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="FirstOrDefault"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="FirstOrDefault"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Last"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Last"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Any"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Any"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="All"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="All"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Max"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Max"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Min"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Min"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Average"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Average"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Take"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Take"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Skip"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Skip"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Distinct"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Distinct"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Reverse"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Reverse"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Contains"><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Contains"><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Select"><GenericArgument Name="System.Int32, System.Private.CoreLib" /><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="Select"><GenericArgument Name="System.String, System.Private.CoreLib" /><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="Select"><GenericArgument Name="System.String, System.Private.CoreLib" /><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="OrderBy"><GenericArgument Name="System.Int32, System.Private.CoreLib" /><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="OrderBy"><GenericArgument Name="System.String, System.Private.CoreLib" /><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="OrderBy"><GenericArgument Name="System.String, System.Private.CoreLib" /><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="OrderByDescending"><GenericArgument Name="System.Int32, System.Private.CoreLib" /><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+        <Method Name="OrderByDescending"><GenericArgument Name="System.String, System.Private.CoreLib" /><GenericArgument Name="System.String, System.Private.CoreLib" /></Method>
+        <Method Name="OrderByDescending"><GenericArgument Name="System.String, System.Private.CoreLib" /><GenericArgument Name="System.Int32, System.Private.CoreLib" /></Method>
+      </Type>
+    </Assembly>
+  </Application>
+</Directives>

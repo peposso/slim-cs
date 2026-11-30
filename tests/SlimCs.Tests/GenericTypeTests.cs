@@ -48,7 +48,7 @@ public class GenericTypeTests
     [Fact]
     public void Errors()
     {
-        Assert.Throws<SlimCsException>(() => SlimScript.Run("var l = new List<int>(); 0"));                  // needs using
+        Assert.Equal(1, SlimScript.Run("var l = new List<int> { 5 }; l.Count"));                              // a default namespace (no using)
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "var l = new List<int, int>(); 0"));
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "Func<int, int> f = (a, b) => a; 0"));
         Assert.Throws<SlimCsException>(() => SlimScript.Run(U + "List<int> l = new List<string>(); 0"));

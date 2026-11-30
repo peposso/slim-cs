@@ -18,6 +18,10 @@ static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeEx
 - これを超える深さでも、コンパイルがスタックを 512 KB 使った時点で `SlimCsException` になり、プロセスは落ちません（IL2CPP を含む）。
   そのため、コンパイルはスタックが 1 MB 以上のスレッドで行います（メインスレッドや既定のスレッドは 1 MB 以上です）。
 
+## 既定の名前空間
+
+`using` なしで使える名前空間は、.NET の暗黙の using（コンソールアプリ）と `System.Text` です: `System`、`System.Collections.Generic`、`System.IO`、`System.Linq`、`System.Net.Http`、`System.Threading`、`System.Threading.Tasks`、`System.Text`（`SlimScript.DefaultNamespaces`）。static の `Run` / `Compile` も同じです。インスタンスでは `engine.Namespaces` で増減できます。
+
 ## readonly
 
 ホストの型の readonly フィールドへの代入はコンパイルエラーです。
@@ -104,6 +108,7 @@ Source Generator（`SlimCs.Generator.dll`、`package/Analyzers` に `RoslynAnaly
 - スクリプトから使う型を `rd.xml`（`<RdXmlFile Include="rd.xml" />`）で残します（例: `System.Math`、`System.Text.StringBuilder`、`System.Collections.Generic.List`1`）。自分のアセンブリは `<TrimmerRootAssembly Include="MyGame" />` で丸ごと残せます。
 - 値型を引数にとるジェネリックメソッド・デリゲート（LINQ の `Where<int>`、`Func<long, long>` など）は、そのインスタンス化を `rd.xml` に書くか、C# のコードで一度使っておきます。足りないと実行時に `NotSupportedException`（missing native code）になります。
 - `System.Private.CoreLib` を丸ごと `TrimmerRootAssembly` にするとリンクに失敗します（.NET 10）。型ごとに指定します。
+- 設定の実例は `src/SlimCs.Repl`（`SlimCs.Repl.csproj` と `rd.xml`）です。`dotnet publish src/SlimCs.Repl -c Release -r win-x64` で NativeAOT の実行ファイル（約 10 MB）になります。
 - 発行時の `vswhere.exe` が見つからないエラーは、`C:\Program Files (x86)\Microsoft Visual Studio\Installer` を PATH に足すと直ります。
 
 ## コマンドライン（REPL）

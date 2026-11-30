@@ -36,7 +36,11 @@ namespace SlimCs
         internal readonly NameTable Names = new NameTable();
 
         /// <summary>Namespaces searched for type names (earlier ones win). `using X;` in a script adds to its own list.</summary>
-        public readonly List<string> Namespaces = new List<string> { "System", "System.Collections.Generic" };
+        public readonly List<string> Namespaces = new List<string>(DefaultNamespaces);
+
+        /// <summary>The namespaces a script sees without a `using`: .NET's implicit usings (console apps) and System.Text.</summary>
+        public static readonly string[] DefaultNamespaces =
+            { "System", "System.Collections.Generic", "System.IO", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks", "System.Text" };
 
         /// <summary>
         /// How many loop iterations one run of a script may make (stops endless loops). 0: no limit (the default; loops then carry no counting instruction).
@@ -225,7 +229,6 @@ namespace SlimCs
         public static object? Run(string source)
         {
             var e = new SlimScript { MaxSteps = RunMaxSteps };
-            e.Namespaces.Remove("System.Collections.Generic"); // (the static entry points see System only)
             var p = e.Parse(source);
             p.Raw = true; // (as the other static entry points: an exception of the host leaves as it is)
             return p.Run();

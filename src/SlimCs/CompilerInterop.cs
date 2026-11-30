@@ -18,7 +18,7 @@ namespace SlimCs
 
         const BindingFlags PublicAll = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
 
-        readonly List<string> _usings = new List<string> { "System" };
+        readonly List<string> _usings = new List<string>(SlimScript.DefaultNamespaces); // (an engine replaces them with its Namespaces)
         readonly Dictionary<string, ScriptClassType> _classes = new Dictionary<string, ScriptClassType>(); // script classes by name
         internal readonly List<ScriptType> _classList = new List<ScriptType>();
         readonly HashSet<string> _ownUsings = new HashSet<string>(); // written in the script, or of a parameter / result type

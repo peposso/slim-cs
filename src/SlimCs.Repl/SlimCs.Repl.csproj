@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\SlimCs\SlimCs.csproj" />
@@ -9,6 +9,17 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- dotnet publish src/SlimCs.Repl -c Release -r win-x64: a NativeAOT executable (dotnet run stays JIT) -->
+    <PublishAot>true</PublishAot>
   </PropertyGroup>
+
+  <!-- NativeAOT trims what nothing references: keep what scripts commonly name (docs/USAGE.md, NativeAOT) -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="SlimCs" />
+    <TrimmerRootAssembly Include="System.Collections" />
+    <TrimmerRootAssembly Include="System.Linq" />
+    <TrimmerRootAssembly Include="System.Console" />
+    <RdXmlFile Include="rd.xml" />
+  </ItemGroup>
 
 </Project>

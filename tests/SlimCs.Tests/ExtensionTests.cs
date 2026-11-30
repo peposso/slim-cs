@@ -47,7 +47,8 @@ namespace SlimCs.Tests
         {
             Assert.Throws<SlimCsException>(() => SlimScript.Run("using SlimCs.Tests; 1.Hidden()"));
             Assert.Equal(1, SlimScript.Run("using SlimCs.Tests.Other; 1.Hidden()"));
-            Assert.Throws<SlimCsException>(() => SlimScript.Run("using System.Collections.Generic; var l = new List<int>(); l.Where(x => x > 1).Count()")); // no System.Linq
+            Assert.Equal(1, SlimScript.Run("var l = new List<int> { 1, 2 }; l.Where(x => x > 1).Count()")); // System.Linq is a default namespace
+            Assert.Equal(3, SlimScript.Run("var sb = new StringBuilder(); sb.Append(\"abc\"); sb.Length")); // System.Text too
         }
     }
 }
