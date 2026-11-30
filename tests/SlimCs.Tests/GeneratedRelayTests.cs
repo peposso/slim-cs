@@ -154,7 +154,7 @@ namespace SlimCs.Tests
             int r = w.BumpMany(10000);
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(20000, r);
-            Assert.True(bytes < 10000 * 8, $"{bytes} bytes for 10000 calls"); // a new cell per call would be 24 bytes each
+            Assert.Equal(0, bytes); // (a new cell per call: 24 bytes each)
         }
 
         [Fact]
