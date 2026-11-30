@@ -1391,6 +1391,36 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 ## Safety limits and their cost (docs/SAFETY.md, 2026-11-30)
 
 - **Stack use of the binder:** `Bind` -> `BindCall` -> `Bind` uses about 4.5 KB of stack per level on CoreCLR x64 (`Bind` is one huge switch, so its frame is large). On a 1 MB stack, a chain of about 215 `.ToString()` calls overflows, and so does a sum of about 250 terms. `MaxExpressionDepth` defaults to 128 for this reason. If the frame ever needs to shrink, the first step is to move the large `case` bodies of `Bind` out to methods of their own.
+- **Less stack per level (later the same day).** Three changes, all compile time only:
+  - `Bind` only dispatches now. The bodies of its large kinds (call, tuple, throw, unary, assign, conditional, `?.`, cast, name) moved to `BindOf*` methods marked `NoInlining`.
+  - `IntoCore` was split the same way into `IntoOf*` methods.
+  - `Bind` binds a chain's spine first, from its far end up (`BindSpine`: the left operand of a binary, the receiver of a call, a member or an index). This means a long chain is bound without recursion.
+
+  Deepest chain that compiles on a 1 MB CoreCLR stack with the limit lifted (before → after):
+
+  | Chain | Before | After |
+  |---|---|---|
+  | `+1` | 230 | 540 |
+  | `.ToString()` | 195 | 310 |
+  | `[0]` | 275 | 3000+ |
+  | `?:` | 355 | 2275 |
+  | `x = x = ...` | 355 | 1165 |
+
+  The limit on `+1` and `.ToString()` chains is now in emission (`IntoCore` → `Into` → `Any` → `AnyAs` → `Binary`, and `EmitCall` / `EmitCallRaw`). Emission must stay in order, so it cannot be done bottom-up the way binding is.
+
+  The emitted bytecode is unchanged. To check, a temporary hook compiled each of the 856 test programs a second time without `BindSpine`, in the same process, and compared the instructions: all were identical. Hashes taken in different processes are not comparable, because the code embeds per-process values; even two runs of the same commit differ.
+- **IL2CPP: `TryEnsureSufficientExecutionStack` does nothing.** In Unity 6000.3, libil2cpp's `RuntimeHelpers::SufficientExecutionStack()` is `return true;`. The first run of `Probe.Stack` (Assets/Tests/StackProbe.cs) therefore crashed the player. `EnoughStack` now also measures how far the stack has moved since the compile began: `Compile3` records the address of a local, and the check throws once the compile has used more than `Compiler.StackBudget` (512 KB). Compiling therefore needs a thread with at least a 1 MB stack. A 256 KB budget was tried and rejected: 54 nested parentheses already use that much on a Debug CoreCLR.
+- **IL2CPP frames are smaller than CoreCLR's.** Deepest chain that compiles within the 512 KB budget (Win64 IL2CPP player, Probe.Stack):
+
+  | Chain | IL2CPP | CoreCLR Release |
+  |---|---|---|
+  | `+1` | 1300 | 310 |
+  | `.ToString()` | 520 | 175 |
+  | `?:` | 1550 | 610 |
+  | `x = x = ...` | 1360 | 580 |
+  | `[0]` | 4000+ | 3000+ |
+
+  Chains of 20000 levels stop with a `SlimCsException` both on a 1 MB thread and on the main thread.
 - **`RuntimeHelpers.TryEnsureSufficientExecutionStack`** runs once for each `Bind`, `IntoCore` and `Statement` call, and in the parser's `Assignment` and `Statement`. It is compile time only. The quick bench compile times stayed within noise (+0 to 1 ms on MiniRay's 26 ms).
 - **`Walk`** now uses an explicit `List<object>` stack, one per call. This is compile time only, and the `AllocTests` compile budget still passes.
 - **Thread check:** reading `Environment.CurrentManagedThreadId` is an icall on IL2CPP, so it is not placed in `Rent`'s hot path. The check is compiled only in Debug builds, and it runs only on the slow path (`RentSlow`, when the frame is busy).

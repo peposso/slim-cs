@@ -587,6 +587,7 @@ return s + arr.Length;";
                 return () => { long s = 0; foreach (var kv in d) s += kv.Value; foreach (var x in l) s += x; _sinkL = s; };
             },
             ["Probe.Fgs"] = () => { UnityEngine.Debug.Log(FgsProbe.Run()); return () => { }; },
+            ["Probe.Stack"] = () => { UnityEngine.Debug.Log(StackProbe.Run()); return () => { }; },
             // host -> script calls through a generated relay (RelayBench.cs): Step(int) and Bump(ref int) 100k times each
             ["Relay.Native"] = () => () => _sinkL = Mover.Drive(new NativeMover(), RelayBench.N),
             ["Relay.SlimCs"] = () =>

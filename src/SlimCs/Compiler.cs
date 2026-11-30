@@ -197,9 +197,22 @@ namespace SlimCs
             }
         }
 
-        internal static void EnoughStack(int pos)
+        /// <summary>Where the stack was when the compile started (0: not compiling on this thread).</summary>
+        [ThreadStatic] static long StackTop;
+
+        /// <summary>
+        /// The stack a compile may take (the parser, binder and emitter recurse on deep code): compile on a thread with at
+        /// least twice this. IL2CPP's TryEnsureSufficientExecutionStack always says yes (libil2cpp:
+        /// RuntimeHelpers::SufficientExecutionStack returns true), so this budget is what stops a deep expression there.
+        /// (256 KB was too little: 54 nested parentheses take it on a Debug CoreCLR, whose frames are the largest)
+        /// </summary>
+        internal const int StackBudget = 512 * 1024;
+
+        internal static unsafe void EnoughStack(int pos)
         {
-            if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            byte here;
+            long top = StackTop;
+            if (top != 0 && top - (long)&here > StackBudget || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
                 throw new SlimCsException("式が深すぎます (スタックが足りません。式を分けるか、SlimScript.MaxExpressionDepth を下げます)", pos);
         }
 
@@ -229,7 +242,16 @@ namespace SlimCs
             if (n is Expr e && !(e is LitExpr) && !(e is HoleExpr)) e.Type = null; // literals and holes are typed where they are made
         }
 
-        static ScriptProgram Compile3(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
+        static unsafe ScriptProgram Compile3(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
+        {
+            byte here;
+            bool outer = StackTop == 0;
+            if (outer) StackTop = (long)&here; // (a compile inside a compile measures from the outer one)
+            try { return Compile3Body(engine, map, sourceEnd, pre, used, paramNames, paramTypes, result, isVoid, hints); }
+            finally { if (outer) StackTop = 0; }
+        }
+
+        static ScriptProgram Compile3Body(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
         {
             int nesting = engine?.MaxNesting ?? 64;
             var stmts = Parser.Parse(pre, nesting);
@@ -1029,32 +1051,50 @@ namespace SlimCs
             return false;
         }
 
+        /// <summary>
+        /// The operand a chain grows on (`1 + 1 + 1`: the left one; `a.F().G()` / `a[0][0]`: the receiver), when it is an
+        /// expression of the same kinds: these are bound first.
+        /// </summary>
+        static Expr? Spine(Expr e)
+        {
+            var c = e switch
+            {
+                BinaryExpr b => b.Left,
+                CallExpr { Callee: MemberExpr m } => m.Target,
+                MemberExpr m => m.Target,
+                IndexExpr ix => ix.Target,
+                _ => null,
+            };
+            return c is BinaryExpr || c is CallExpr || c is IndexExpr || c is MemberExpr { Target: CallExpr } ? c : null;
+        }
+
+        /// <summary>
+        /// Binds a chain from its far end up (each node then finds its operand bound): a chain of any length takes a
+        /// few frames of the stack instead of one Bind + BindBinary / BindCall per link.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void BindSpine(Expr e)
+        {
+            var chain = new List<Expr>();
+            for (Expr? x = e; x != null && x.Type == null; x = Spine(x)) chain.Add(x);
+            for (int i = chain.Count - 1; i >= 0; i--) Bind(chain[i]);
+        }
+
+        // (each kind of expression binds in a method of its own: Bind's frame stays small, so a deep expression
+        // takes less of the stack per level: docs/PERF_NOTES.md)
         Type Bind(Expr e)
         {
             if (e.Type != null) return e.Type;
             EnoughStack(e.Pos);
+            if (Spine(e) is Expr inner && inner.Type == null && Spine(inner) != null) BindSpine(inner);
             switch (e)
             {
                 case NameExpr n:
-                    if (!_locals.TryGetValue(n.Name, out var l) && !_globals.TryGetValue(n.Name, out l)) return BindNonLocalName(n);
-                    if (l.Pending != null) throw new SlimCsException("ラムダの引数の型が決まりません (呼び出しの引数から決めます)", n.Pos);
-                    // a lambda that reads or writes a variable of the code around it: the script then gets a frame of its own for
-                    // every run (like a C# closure), so a delegate that outlives the run keeps its variables
-                    if (l.LamDepth < _lamDepth && l.Global == null && l.Func == null) _captures = true;
-                    n.Local = l;
-                    return n.Type = l.Type;
+                    return BindOfNameExpr(n);
                 case MemberExpr me:
                     return BindMember(me);
                 case CallExpr ce2:
-                {
-                    var ct = BindCall(ce2);
-                    if (ce2.Branches != null) { foreach (var (_, bc) in ce2.Branches) Bind(bc); Bind(ce2.Fallback!); }
-                    // struct arguments are copies (a method's receiver is not)
-                    var cp = (ce2.Callee as NameExpr)?.Local?.Func?.CopyParam;
-                    for (int i = ce2.HasThis ? 1 : 0; i < ce2.Args.Count; i++)
-                        if (IsScriptStruct(ce2.Args[i].Type) && IsStructPlace(ce2.Args[i]) && (cp == null || i >= cp.Length || cp[i])) { Snap(ce2); ce2.Args[i] = StructValue(ce2.Args[i], ce2.Args[i].Type!); }
-                    return ct;
-                }
+                    return BindOfCallExpr(ce2);
                 case StructCopyExpr sce:
                     return sce.Type = sce.New ?? Bind(sce.Operand!);
                 case NewExpr ne:
@@ -1064,28 +1104,11 @@ namespace SlimCs
                 case SpanExpr se:
                     return se.Type = Bind(se.Materialize());
                 case TupleExpr tu:
-                {
-                    var ets = new string[tu.Elems.Count];
-                    var n = new NewExpr { Pos = tu.Pos, Hole = new HoleExpr { Pos = tu.Pos }, Init = new List<Expr>() };
-                    for (int i = 0; i < ets.Length; i++)
-                    {
-                        var et = Bind(tu.Elems[i]);
-                        if (et == TVoid || et == TNull || IsMarker(et)) throw new SlimCsException("タプルの要素の型が決まりません", tu.Elems[i].Pos);
-                        ets[i] = TypeNameOf(ScriptTypes.Erase(et));
-                        n.Init.Add(new AssignExpr { Pos = tu.Pos, Op = "=", Target = new MemberExpr { Pos = tu.Pos, Target = n.Hole, Name = "Item" + (i + 1) }, Value = tu.Elems[i] });
-                    }
-                    n.TypeName = "System.ValueTuple<" + string.Join(",", ets) + ">";
-                    tu.New = n;
-                    return tu.Type = Bind(n);
-                }
+                    return BindOfTupleExpr(tu);
                 case SwitchExpr se:
                     return BindSwitch(se);
                 case ThrowExpr te:
-                {
-                    var tt = Bind(te.Value);
-                    if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", te.Value.Pos);
-                    return te.Type = TNull;
-                } // a span where a value is needed: a copy
+                    return BindOfThrowExpr(te); // a span where a value is needed: a copy
                 case SpanCheckExpr sc:
                     foreach (var x in new[] { sc.Start, sc.Len, sc.N })
                         if (!ImplicitlyConvertible(Bind(x), TInt)) throw new SlimCsException("Slice の引数は int にしてください", x.Pos);
@@ -1102,112 +1125,13 @@ namespace SlimCs
                 case NewArrayExpr na:
                     return BindNewArray(na);
                 case UnaryExpr u:
-                {
-                    var t = Bind(u.Operand);
-                    switch (u.Op)
-                    {
-                        case "-":
-                        case "+":
-                            if (!IsNumeric(t) || (u.Op == "-" && t == TULong)) break;
-                            return u.Type = u.Op == "-" && t == TUInt ? TLong : UProm(t);
-                        case "!":
-                            if (t != TBool) break;
-                            return u.Type = TBool;
-                        case "~":
-                            if (!IsIntegral(t)) break;
-                            return u.Type = UProm(t);
-                        case "++":
-                        case "--":
-                            if (t is ScriptClassType && ScriptOperator(t, u.Op == "++" ? "op_Increment" : "op_Decrement") is string incf)
-                            {
-                                // x++ of a script class: x = op_Increment(x)
-                                var call = new CallExpr { Pos = u.Pos, Callee = new NameExpr { Pos = u.Pos, Name = incf } };
-                                call.Args.Add(u.Operand);
-                                u.Compound = new AssignExpr { Pos = u.Pos, Op = "=", Target = u.Operand, Value = call };
-                                Bind(u.Compound);
-                                return u.Type = t;
-                            }
-                            if (!IsNumeric(t) && !t.IsEnum) break;
-                            if (u.Operand is NameExpr un && un.Local != null && un.Local.ReadOnly)
-                                throw new SlimCsException(un.Local.Global != null ? $"'{un.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{un.Name}' には代入できません", u.Pos);
-                            if (!TryPlace(u.Operand, out _) && !(u.Operand is IndexExpr))
-                            {
-                                // a field / property of an object (or a narrow struct field): x.f++ is x.f += 1
-                                if (!(u.Operand is MemberExpr um && (um.M!.Kind == MemberKind.Field || um.M.Kind == MemberKind.ScriptField || um.M.Kind == MemberKind.ScriptProperty || um.M.Kind == MemberKind.Property || um.M.Kind == MemberKind.StructField)))
-                                    throw new SlimCsException("代入できない式です", u.Pos);
-                                Writable(u.Operand, u.Pos);
-                                u.Compound = new AssignExpr { Pos = u.Pos, Op = u.Op == "++" ? "+=" : "-=", Target = u.Operand, Value = new LitExpr { Pos = u.Pos, Value = 1, Type = TInt } };
-                                Bind(u.Compound);
-                            }
-                            return u.Type = t;
-                    }
-                    if (u.Op == "-" && t.GetMethod("op_UnaryNegation", new[] { t }) is System.Reflection.MethodInfo neg) { u.OpMethod = neg; return u.Type = neg.ReturnType; }
-                    throw new SlimCsException($"{u.Op}{Name(t)} は計算できません", u.Pos);
-                }
+                    return BindOfUnaryExpr(u);
                 case BinaryExpr b:
                     return BindBinary(b);
                 case AssignExpr a:
-                {
-                    if (a.Target is NameExpr rn && !_locals.ContainsKey(rn.Name) && !_globals.ContainsKey(rn.Name) && RelayName(rn) is MemberExpr rvia)
-                    {
-                        var t0 = a.Target; Undo(() => a.Target = t0);
-                        a.Target = rvia; // Hp = 3 in a class with a host base: the relay's
-                    }
-                    if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
-                        throw new SlimCsException($"'{an.Name}' が見つかりません (新しい変数は var で宣言します)", an.Pos);
-                    var tt = Bind(a.Target);
-                    if (a.Target is IndexExpr { ScriptGet: { } sg } six)
-                    {
-                        // x[i] = v / x[i] op= v of a script indexer: set_Item(x, i, v) (op=: with get_Item(x, i) op v)
-                        _ = ((ScriptClassType)six.Target.Type!).Class.MethodOwner("set_Item") ?? throw new SlimCsException("このインデクサには set がありません", a.Pos);
-                        Expr v = a.Op == "=" ? a.Value : new CastExpr { Pos = a.Pos, To = tt, Operand = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = sg, Right = a.Value } };
-                        a.ScriptSet = new CallExpr { Pos = a.Pos, Callee = new MemberExpr { Pos = a.Pos, Target = six.Target, Name = "set_Item" } };
-                        a.ScriptSet.Args.AddRange(six.Args); a.ScriptSet.Args.Add(v);
-                        Bind(a.ScriptSet);
-                        return a.Type = tt;
-                    }
-                    if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.ScriptProperty || tm.M.Kind == MemberKind.Property))
-                        throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
-                    Writable(a.Target, a.Pos);
-                    if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
-                    if ((a.Op == "+=" || a.Op == "-=") && typeof(Delegate).IsAssignableFrom(tt)) TargetLambda(a.Value, tt); // e += x => ..
-                    if (a.Op == "=")
-                    {
-                        if (a.Value is MemberExpr && ScriptMethodGroup(a.Value, tt) is LambdaExpr mgl) { var mg0 = a.Value; Undo(() => a.Value = mg0); a.Value = mgl; }
-                        TargetLambda(a.Value, tt);
-                        var av0 = a.Value; Undo(() => a.Value = av0);
-                        a.Value = StructValue(a.Value, tt, a.Target is NameExpr { Local: { } } atn ? atn.Name : null);
-                        var vt = Bind(a.Value);
-                        if (!ImplicitlyConvertible(vt, tt) && !ConstFits(a.Value, tt)) throw new SlimCsException((a.Target is MemberExpr am ? $"{Name(vt)} を {Name(tt)} 型の '{am.Name}' に代入できません" : a.Target is NameExpr ? $"{Name(vt)} を {Name(tt)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)" : $"{Name(vt)} を配列の要素に代入できません ({Name(tt)})"), a.Target is MemberExpr ? a.Target.Pos : a.Pos);
-                    }
-                    else
-                    {
-                        var bin = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = a.Target, Right = a.Value };
-                        var bt = BindBinary(bin);
-                        // C#: x op= y needs y to convert implicitly to x's type (int += double is an error), except shifts
-                        var rt = Bind(a.Value);
-                        bool rightFits = bin.Op == "<<" || bin.Op == ">>" || tt == TString || bin.OpMethod != null || bin.ScriptOp != null || bin.Lifted != null
-                            || ImplicitlyConvertible(rt, tt) || ConstFits(a.Value, tt);
-                        if (!rightFits) throw new SlimCsException($"{Name(rt)} を {Name(tt)} の変数に複合代入できません (暗黙の変換がありません)", a.Pos);
-                        if (!ExplicitlyConvertible(bt, tt) || (bt == TString) != (tt == TString) || (IsStruct(tt) && bt != tt))
-                            throw new SlimCsException($"{Name(bt)} を {Name(tt)} の変数に複合代入できません (暗黙の変換がありません)", a.Pos);
-                        a.Compound = bin;
-                    }
-                    return a.Type = tt;
-                }
+                    return BindOfAssignExpr(a);
                 case CondExpr c:
-                {
-                    if (Bind(c.Cond) != TBool) throw new SlimCsException("条件は bool でなければなりません", c.Cond.Pos);
-                    if (c.Then is LambdaExpr && !(c.Else is LambdaExpr)) TargetLambda(c.Then, Bind(c.Else)); // cond ? x => .. : (Func<..>)..: the other arm's type
-                    var ta = Bind(c.Then);
-                    if (c.Else is LambdaExpr) TargetLambda(c.Else, ta);
-                    var tb = Bind(c.Else);
-                    if (c.Else is ThrowExpr && !(c.Then is ThrowExpr)) return c.Type = ta; // a ? b : throw e
-                    if (c.Then is ThrowExpr && !(c.Else is ThrowExpr)) return c.Type = tb;
-                    if (ImplicitlyConvertible(tb, ta) || ConstFits(c.Else, ta)) return c.Type = ta;
-                    if (ImplicitlyConvertible(ta, tb) || ConstFits(c.Then, tb)) return c.Type = tb;
-                    throw new SlimCsException($"{Name(ta)} と {Name(tb)} の型が合いません", c.Pos);
-                }
+                    return BindOfCondExpr(c);
                 case IsExpr ie:
                     return BindIs(ie);
                 case TypeExpr te:
@@ -1216,39 +1140,207 @@ namespace SlimCs
                 case HoleExpr h:
                     return h.Type!;
                 case NullCondExpr nc:
-                {
-                    var tt = Bind(nc.Target);
-                    if (!IsRef(tt) || IsMarker(tt) || tt == TNull) throw new SlimCsException("?. は参照型の値にしか使えません", nc.Pos);
-                    nc.Hole.Type = tt;
-                    var at = Bind(nc.Access);
-                    if (IsMarker(at)) throw new SlimCsException("値のない式です", nc.Pos);
-                    // a value-typed result is a Nullable<T>
-                    return nc.Type = IsRef(at) ? (IsBoxedStruct(at) ? typeof(Nullable<>).MakeGenericType(at) : at) : at == TVoid ? TVoid : typeof(Nullable<>).MakeGenericType(at);
-                }
+                    return BindOfNullCondExpr(nc);
                 case CastExpr ce:
-                {
-                    if (ce.To == null) ce.To = ResolveTypeOrThrow(ce.ToName!, ce.Pos);
-                    TargetLambda(ce.Operand, ce.To); // (Func<int, int>)(x => x + 1)
-                    var t = Bind(ce.Operand);
-                    // (Enemy)goblin of a class with a relay for Enemy: its relay (EmitConvert)
-                    if (t is ScriptClassType rsc && !(ce.To is ScriptClassType) && ce.To != typeof(object) && rsc.Class.RelayFor(ce.To) != null) return ce.Type = ce.To;
-                    // a script object cast to a host interface its class lists (`class P : IDisposable`): stays the class, so
-                    // the interface's methods are the class's own (`((IDisposable)p).Dispose()` of a using statement)
-                    if (t is ScriptClassType sct && ce.To.IsInterface && _classBases.TryGetValue(sct, out var bases)
-                        && ListsInterface(bases, ce.To))
-                        return ce.Type = ce.To = t;
-                    if (ce.To is ScriptClassType rct && rct.Class.AllRelays().GetEnumerator().MoveNext() && !(t is ScriptClassType) && IsRef(t) && t != TNull)
-                    {
-                        // (Goblin)enemy of a host value: the relay's script object
-                        var op0 = ce.Operand; Undo(() => ce.Operand = op0);
-                        ce.Operand = new CallExpr { Pos = ce.Pos, Callee = new MemberExpr { Pos = ce.Pos, Target = new NameExpr { Pos = ce.Pos, Name = "SlimCs.ScriptRelays" }, Name = "Unwrap" }, Args = { op0 } };
-                        t = Bind(ce.Operand);
-                    }
-                    if (!ExplicitlyConvertible(t, ce.To)) throw new SlimCsException($"{Name(t)} を {Name(ce.To)} にキャストできません", ce.Operand.Pos);
-                    return ce.Type = ce.To;
-                }
+                    return BindOfCastExpr(ce);
             }
             throw new InvalidOperationException(e.GetType().Name);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfNameExpr(NameExpr n)
+        {
+            if (!_locals.TryGetValue(n.Name, out var l) && !_globals.TryGetValue(n.Name, out l)) return BindNonLocalName(n);
+            if (l.Pending != null) throw new SlimCsException("ラムダの引数の型が決まりません (呼び出しの引数から決めます)", n.Pos);
+            // a lambda that reads or writes a variable of the code around it: the script then gets a frame of its own for
+            // every run (like a C# closure), so a delegate that outlives the run keeps its variables
+            if (l.LamDepth < _lamDepth && l.Global == null && l.Func == null) _captures = true;
+            n.Local = l;
+            return n.Type = l.Type;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfCallExpr(CallExpr ce2)
+        {
+            var ct = BindCall(ce2);
+            if (ce2.Branches != null) { foreach (var (_, bc) in ce2.Branches) Bind(bc); Bind(ce2.Fallback!); }
+            // struct arguments are copies (a method's receiver is not)
+            var cp = (ce2.Callee as NameExpr)?.Local?.Func?.CopyParam;
+            for (int i = ce2.HasThis ? 1 : 0; i < ce2.Args.Count; i++)
+                if (IsScriptStruct(ce2.Args[i].Type) && IsStructPlace(ce2.Args[i]) && (cp == null || i >= cp.Length || cp[i])) { Snap(ce2); ce2.Args[i] = StructValue(ce2.Args[i], ce2.Args[i].Type!); }
+            return ct;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfTupleExpr(TupleExpr tu)
+        {
+            var ets = new string[tu.Elems.Count];
+            var n = new NewExpr { Pos = tu.Pos, Hole = new HoleExpr { Pos = tu.Pos }, Init = new List<Expr>() };
+            for (int i = 0; i < ets.Length; i++)
+            {
+                var et = Bind(tu.Elems[i]);
+                if (et == TVoid || et == TNull || IsMarker(et)) throw new SlimCsException("タプルの要素の型が決まりません", tu.Elems[i].Pos);
+                ets[i] = TypeNameOf(ScriptTypes.Erase(et));
+                n.Init.Add(new AssignExpr { Pos = tu.Pos, Op = "=", Target = new MemberExpr { Pos = tu.Pos, Target = n.Hole, Name = "Item" + (i + 1) }, Value = tu.Elems[i] });
+            }
+            n.TypeName = "System.ValueTuple<" + string.Join(",", ets) + ">";
+            tu.New = n;
+            return tu.Type = Bind(n);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfThrowExpr(ThrowExpr te)
+        {
+            var tt = Bind(te.Value);
+            if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", te.Value.Pos);
+            return te.Type = TNull;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfUnaryExpr(UnaryExpr u)
+        {
+            var t = Bind(u.Operand);
+            switch (u.Op)
+            {
+                case "-":
+                case "+":
+                    if (!IsNumeric(t) || (u.Op == "-" && t == TULong)) break;
+                    return u.Type = u.Op == "-" && t == TUInt ? TLong : UProm(t);
+                case "!":
+                    if (t != TBool) break;
+                    return u.Type = TBool;
+                case "~":
+                    if (!IsIntegral(t)) break;
+                    return u.Type = UProm(t);
+                case "++":
+                case "--":
+                    if (t is ScriptClassType && ScriptOperator(t, u.Op == "++" ? "op_Increment" : "op_Decrement") is string incf)
+                    {
+                        // x++ of a script class: x = op_Increment(x)
+                        var call = new CallExpr { Pos = u.Pos, Callee = new NameExpr { Pos = u.Pos, Name = incf } };
+                        call.Args.Add(u.Operand);
+                        u.Compound = new AssignExpr { Pos = u.Pos, Op = "=", Target = u.Operand, Value = call };
+                        Bind(u.Compound);
+                        return u.Type = t;
+                    }
+                    if (!IsNumeric(t) && !t.IsEnum) break;
+                    if (u.Operand is NameExpr un && un.Local != null && un.Local.ReadOnly)
+                        throw new SlimCsException(un.Local.Global != null ? $"'{un.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{un.Name}' には代入できません", u.Pos);
+                    if (!TryPlace(u.Operand, out _) && !(u.Operand is IndexExpr))
+                    {
+                        // a field / property of an object (or a narrow struct field): x.f++ is x.f += 1
+                        if (!(u.Operand is MemberExpr um && (um.M!.Kind == MemberKind.Field || um.M.Kind == MemberKind.ScriptField || um.M.Kind == MemberKind.ScriptProperty || um.M.Kind == MemberKind.Property || um.M.Kind == MemberKind.StructField)))
+                            throw new SlimCsException("代入できない式です", u.Pos);
+                        Writable(u.Operand, u.Pos);
+                        u.Compound = new AssignExpr { Pos = u.Pos, Op = u.Op == "++" ? "+=" : "-=", Target = u.Operand, Value = new LitExpr { Pos = u.Pos, Value = 1, Type = TInt } };
+                        Bind(u.Compound);
+                    }
+                    return u.Type = t;
+            }
+            if (u.Op == "-" && t.GetMethod("op_UnaryNegation", new[] { t }) is System.Reflection.MethodInfo neg) { u.OpMethod = neg; return u.Type = neg.ReturnType; }
+            throw new SlimCsException($"{u.Op}{Name(t)} は計算できません", u.Pos);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfAssignExpr(AssignExpr a)
+        {
+            if (a.Target is NameExpr rn && !_locals.ContainsKey(rn.Name) && !_globals.ContainsKey(rn.Name) && RelayName(rn) is MemberExpr rvia)
+            {
+                var t0 = a.Target; Undo(() => a.Target = t0);
+                a.Target = rvia; // Hp = 3 in a class with a host base: the relay's
+            }
+            if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
+                throw new SlimCsException($"'{an.Name}' が見つかりません (新しい変数は var で宣言します)", an.Pos);
+            var tt = Bind(a.Target);
+            if (a.Target is IndexExpr { ScriptGet: { } sg } six)
+            {
+                // x[i] = v / x[i] op= v of a script indexer: set_Item(x, i, v) (op=: with get_Item(x, i) op v)
+                _ = ((ScriptClassType)six.Target.Type!).Class.MethodOwner("set_Item") ?? throw new SlimCsException("このインデクサには set がありません", a.Pos);
+                Expr v = a.Op == "=" ? a.Value : new CastExpr { Pos = a.Pos, To = tt, Operand = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = sg, Right = a.Value } };
+                a.ScriptSet = new CallExpr { Pos = a.Pos, Callee = new MemberExpr { Pos = a.Pos, Target = six.Target, Name = "set_Item" } };
+                a.ScriptSet.Args.AddRange(six.Args); a.ScriptSet.Args.Add(v);
+                Bind(a.ScriptSet);
+                return a.Type = tt;
+            }
+            if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.ScriptProperty || tm.M.Kind == MemberKind.Property))
+                throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
+            Writable(a.Target, a.Pos);
+            if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
+            if ((a.Op == "+=" || a.Op == "-=") && typeof(Delegate).IsAssignableFrom(tt)) TargetLambda(a.Value, tt); // e += x => ..
+            if (a.Op == "=")
+            {
+                if (a.Value is MemberExpr && ScriptMethodGroup(a.Value, tt) is LambdaExpr mgl) { var mg0 = a.Value; Undo(() => a.Value = mg0); a.Value = mgl; }
+                TargetLambda(a.Value, tt);
+                var av0 = a.Value; Undo(() => a.Value = av0);
+                a.Value = StructValue(a.Value, tt, a.Target is NameExpr { Local: { } } atn ? atn.Name : null);
+                var vt = Bind(a.Value);
+                if (!ImplicitlyConvertible(vt, tt) && !ConstFits(a.Value, tt)) throw new SlimCsException((a.Target is MemberExpr am ? $"{Name(vt)} を {Name(tt)} 型の '{am.Name}' に代入できません" : a.Target is NameExpr ? $"{Name(vt)} を {Name(tt)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)" : $"{Name(vt)} を配列の要素に代入できません ({Name(tt)})"), a.Target is MemberExpr ? a.Target.Pos : a.Pos);
+            }
+            else
+            {
+                var bin = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = a.Target, Right = a.Value };
+                var bt = BindBinary(bin);
+                // C#: x op= y needs y to convert implicitly to x's type (int += double is an error), except shifts
+                var rt = Bind(a.Value);
+                bool rightFits = bin.Op == "<<" || bin.Op == ">>" || tt == TString || bin.OpMethod != null || bin.ScriptOp != null || bin.Lifted != null
+                    || ImplicitlyConvertible(rt, tt) || ConstFits(a.Value, tt);
+                if (!rightFits) throw new SlimCsException($"{Name(rt)} を {Name(tt)} の変数に複合代入できません (暗黙の変換がありません)", a.Pos);
+                if (!ExplicitlyConvertible(bt, tt) || (bt == TString) != (tt == TString) || (IsStruct(tt) && bt != tt))
+                    throw new SlimCsException($"{Name(bt)} を {Name(tt)} の変数に複合代入できません (暗黙の変換がありません)", a.Pos);
+                a.Compound = bin;
+            }
+            return a.Type = tt;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfCondExpr(CondExpr c)
+        {
+            if (Bind(c.Cond) != TBool) throw new SlimCsException("条件は bool でなければなりません", c.Cond.Pos);
+            if (c.Then is LambdaExpr && !(c.Else is LambdaExpr)) TargetLambda(c.Then, Bind(c.Else)); // cond ? x => .. : (Func<..>)..: the other arm's type
+            var ta = Bind(c.Then);
+            if (c.Else is LambdaExpr) TargetLambda(c.Else, ta);
+            var tb = Bind(c.Else);
+            if (c.Else is ThrowExpr && !(c.Then is ThrowExpr)) return c.Type = ta; // a ? b : throw e
+            if (c.Then is ThrowExpr && !(c.Else is ThrowExpr)) return c.Type = tb;
+            if (ImplicitlyConvertible(tb, ta) || ConstFits(c.Else, ta)) return c.Type = ta;
+            if (ImplicitlyConvertible(ta, tb) || ConstFits(c.Then, tb)) return c.Type = tb;
+            throw new SlimCsException($"{Name(ta)} と {Name(tb)} の型が合いません", c.Pos);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfNullCondExpr(NullCondExpr nc)
+        {
+            var tt = Bind(nc.Target);
+            if (!IsRef(tt) || IsMarker(tt) || tt == TNull) throw new SlimCsException("?. は参照型の値にしか使えません", nc.Pos);
+            nc.Hole.Type = tt;
+            var at = Bind(nc.Access);
+            if (IsMarker(at)) throw new SlimCsException("値のない式です", nc.Pos);
+            // a value-typed result is a Nullable<T>
+            return nc.Type = IsRef(at) ? (IsBoxedStruct(at) ? typeof(Nullable<>).MakeGenericType(at) : at) : at == TVoid ? TVoid : typeof(Nullable<>).MakeGenericType(at);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        Type BindOfCastExpr(CastExpr ce)
+        {
+            if (ce.To == null) ce.To = ResolveTypeOrThrow(ce.ToName!, ce.Pos);
+            TargetLambda(ce.Operand, ce.To); // (Func<int, int>)(x => x + 1)
+            var t = Bind(ce.Operand);
+            // (Enemy)goblin of a class with a relay for Enemy: its relay (EmitConvert)
+            if (t is ScriptClassType rsc && !(ce.To is ScriptClassType) && ce.To != typeof(object) && rsc.Class.RelayFor(ce.To) != null) return ce.Type = ce.To;
+            // a script object cast to a host interface its class lists (`class P : IDisposable`): stays the class, so
+            // the interface's methods are the class's own (`((IDisposable)p).Dispose()` of a using statement)
+            if (t is ScriptClassType sct && ce.To.IsInterface && _classBases.TryGetValue(sct, out var bases)
+                && ListsInterface(bases, ce.To))
+                return ce.Type = ce.To = t;
+            if (ce.To is ScriptClassType rct && rct.Class.AllRelays().GetEnumerator().MoveNext() && !(t is ScriptClassType) && IsRef(t) && t != TNull)
+            {
+                // (Goblin)enemy of a host value: the relay's script object
+                var op0 = ce.Operand; Undo(() => ce.Operand = op0);
+                ce.Operand = new CallExpr { Pos = ce.Pos, Callee = new MemberExpr { Pos = ce.Pos, Target = new NameExpr { Pos = ce.Pos, Name = "SlimCs.ScriptRelays" }, Name = "Unwrap" }, Args = { op0 } };
+                t = Bind(ce.Operand);
+            }
+            if (!ExplicitlyConvertible(t, ce.To)) throw new SlimCsException($"{Name(t)} を {Name(ce.To)} にキャストできません", ce.Operand.Pos);
+            return ce.Type = ce.To;
         }
 
         /// <summary>A switch expression: the arms' tests are bools on Hole; the result is the type every arm's value converts to.</summary>
@@ -1636,6 +1728,7 @@ namespace SlimCs
             if (!(e is LitExpr || e is NameExpr || e is HoleExpr || e is LambdaExpr || e is CondExpr)) MarkPos(e is IndexExpr ix && ix.Args.Count > 0 ? ix.Args[0].Pos : e.Pos);
         }
 
+        // (the big kinds emit in methods of their own: IntoCore's frame stays small, docs/PERF_NOTES.md)
         void IntoCore(Expr e, int dst)
         {
             EnoughStack(e.Pos);
@@ -1659,50 +1752,25 @@ namespace SlimCs
                     Into(se.Materialize(), dst);
                     return;
                 case StructCopyExpr sce:
-                    if (dst < 0) dst = Temp(sce.Type!);
-                    if (sce.New != null) EmitNewStruct(dst, sce.New.Class);
-                    else Emit(Op.CloneS, dst, Any(sce.Operand!));
+                    IntoOfStructCopyExpr(sce, dst, type, e);
                     return;
                 case TupleExpr tu:
                     Into(tu.New!, dst);
                     return;
                 case ThrowExpr te:
-                    Emit(Op.Throw, Any(te.Value));
-                    MarkPos(te.Pos);
-                    _ehOps = true;
+                    IntoOfThrowExpr(te, dst, type, e);
                     return;
                 case SpanCheckExpr sc:
-                {
-                    int a = AnyAs(sc.Start, TInt), l = AnyAs(sc.Len, TInt), n = AnyAs(sc.N, TInt);
-                    Emit(Op.SpanChk, dst, a, l);
-                    Emit(n);
+                    IntoOfSpanCheckExpr(sc, dst, type, e);
                     return;
-                }
                 case SpanIndexExpr si:
-                {
-                    // SpanIx dst i off len: dst = off + i after (uint)i < (uint)len
-                    int i = AnyAs(si.Index, TInt), o = AnyAs(si.Off, TInt), n = AnyAs(si.Len, TInt);
-                    Emit(Op.SpanIx, dst, i, o);
-                    Emit(n);
+                    IntoOfSpanIndexExpr(si, dst, type, e);
                     return;
-                }
                 case CallExpr call when call.Branches != null:
                     EmitVirtualCall(call, dst);
                     return;
                 case CallExpr call:
-                    if (call.Before != null) foreach (var b in call.Before) Into(b, -1);
-                    if (call.After != null && dst >= 0 && call.Type != TVoid)
-                    {
-                        // the result goes through a temp: the copies back may write the variable dst is
-                        int res = Temp(call.Type!);
-                        if (call.Func != null && SlimBindings.UseDirectLambdaCalls) EmitFuncCall(call, res); else EmitCall(call.Method!, call.Receiver, call.Args, res);
-                        foreach (var a in call.After) Into(a, -1);
-                        EmitMove(dst, res, call.Type!);
-                        return;
-                    }
-                    if (call.Func != null && SlimBindings.UseDirectLambdaCalls) EmitFuncCall(call, dst);
-                    else EmitCall(call.Method!, call.Receiver, call.Args, call.Type == TVoid ? -1 : dst);
-                    if (call.After != null) foreach (var a in call.After) Into(a, -1);
+                    IntoOfCallExpr(call, dst, type, e);
                     return;
                 case NewExpr ne:
                     IntoNew(ne, dst);
@@ -1723,115 +1791,217 @@ namespace SlimCs
                     Binary(b, dst);
                     return;
                 case AssignExpr a:
-                {
-                    int slot;
-                    if (a.ScriptSet != null) { Into(a.ScriptSet, -1); if (dst >= 0) Into(((IndexExpr)a.Target).ScriptGet!, dst); return; }
-                    if (a.Target is IndexExpr tix) { AssignIndex(a, tix, dst); return; }
-                    if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
-                    else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
-                    var lt = a.Target.Type!;
-                    if (dst < 0 && a.Target is NameExpr { Local: { } rl } && RecycleAssign(a, rl, lt)) return;
-                    if (a.Compound == null) IntoAs(a.Value, slot, lt);
-                    else
-                    {
-                        var bt = a.Compound.Type!;
-                        if (bt == lt) Binary(a.Compound, slot);
-                        else
-                        {
-                            int tmp = Temp(bt);
-                            Binary(a.Compound, tmp);
-                            EmitConvert(slot, tmp, bt, lt);
-                        }
-                    }
-                    if (dst >= 0) EmitMove(dst, slot, type);
+                    IntoOfAssignExpr(a, dst, type, e);
                     return;
-                }
                 case SwitchExpr se:
-                {
-                    se.Hole.Slot = Any(se.Subject);
-                    if (dst < 0 && type != TVoid) dst = Temp(type);
-                    var end = new Label();
-                    for (int i = 0; i < se.Arms.Count; i++)
-                    {
-                        var (test, guard, value, _, _, _) = se.Arms[i];
-                        var next = new Label();
-                        if (test != null) Jump(test, false, next);
-                        if (se.ArmLocals![i] is Local al) al.Slot = se.Hole.Slot;
-                        if (guard != null) Jump(guard, false, next);
-                        if (value is ThrowExpr) Into(value, -1); else IntoAs(value, dst, type);
-                        EmitJump(Op.Jmp, end);
-                        Mark(next);
-                    }
-                    Mark(end);
+                    IntoOfSwitchExpr(se, dst, type, e);
                     return;
-                }
                 case CondExpr c:
-                {
-                    if (dst < 0) dst = Temp(type);
-                    var els = new Label();
-                    var end = new Label();
-                    Jump(c.Cond, false, els);
-                    if (c.Then is ThrowExpr) Into(c.Then, -1); else IntoAs(c.Then, dst, type);
-                    EmitJump(Op.Jmp, end);
-                    Mark(els);
-                    if (c.Else is ThrowExpr) Into(c.Else, -1); else IntoAs(c.Else, dst, type);
-                    Mark(end);
+                    IntoOfCondExpr(c, dst, type, e);
                     return;
-                }
                 case CastExpr ce:
-                {
-                    if (dst < 0) dst = Temp(type);
-                    var from = ce.Operand.Type!;
-                    if (ce.To is ScriptClassType && IsRef(ce.To) && IsRef(from) && from != TNull && !ce.To.IsAssignableFrom(from)) // (a value struct: unboxed below)
-                    {
-                        // to a script class: its objects are ScriptObjects (which class: not checked)
-                        if (typeof(ScriptObject).IsAssignableFrom(from) || from is ScriptClassType) EmitMove(dst, Any(ce.Operand), ce.To);
-                        else Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(typeof(ScriptObject)));
-                        return;
-                    }
-                    if (from is ScriptClassType rfc && !(ce.To is ScriptClassType) && ce.To != typeof(object) && rfc.Class.RelayFor(ce.To) != null) { IntoAs(ce.Operand, dst, ce.To); return; } // its relay
-                    if (IsRef(from) && from != TNull && UserConversion(from, ce.To, true) == null)
-                    {
-                        if (!IsRef(ce.To)) { Emit(Op.Unbox, dst, Any(ce.Operand), PoolIndex(ScriptTypes.Erase(ce.To))); return; }
-                        if (!ce.To.IsAssignableFrom(from)) { Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(ce.To)); return; }
-                    }
-                    IntoAs(ce.Operand, dst, ce.To);
+                    IntoOfCastExpr(ce, dst, type, e);
                     return;
-                }
                 case IsExpr ie:
                     IntoIs(ie, dst);
                     return;
                 case TypeExpr te:
-                    if (dst < 0) return;
-                    if (!te.Default) EmitConst(dst, te.T, type);
-                    else if (type is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, dst, SlotBytes(type)); // a value struct: zero bytes
-                    else EmitConst(dst, ConvertConstDefault(type), type);
+                    IntoOfTypeExpr(te, dst, type, e);
                     return;
                 case HoleExpr h:
                     if (dst >= 0) EmitMove(dst, h.Slot, type);
                     return;
                 case NullCondExpr nc:
-                {
-                    nc.Hole.Slot = Any(nc.Target);
-                    var nul = new Label();
-                    EmitJump(Op.JmpNull, nul, nc.Hole.Slot);
-                    if (type == TVoid)
-                    {
-                        if (nc.Access.Type == TVoid) Into(nc.Access, -1); else Any(nc.Access);
-                        Mark(nul);
-                        return;
-                    }
-                    if (dst < 0) dst = Temp(type);
-                    var end = new Label();
-                    IntoAs(nc.Access, dst, type);
-                    EmitJump(Op.Jmp, end);
-                    Mark(nul);
-                    EmitConst(dst, null, type);
-                    Mark(end);
+                    IntoOfNullCondExpr(nc, dst, type, e);
                     return;
-                }
             }
             throw new InvalidOperationException(e.GetType().Name);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfStructCopyExpr(StructCopyExpr sce, int dst, Type type, Expr e)
+        {
+            if (dst < 0) dst = Temp(sce.Type!);
+            if (sce.New != null) EmitNewStruct(dst, sce.New.Class);
+            else Emit(Op.CloneS, dst, Any(sce.Operand!));
+            return;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfThrowExpr(ThrowExpr te, int dst, Type type, Expr e)
+        {
+            Emit(Op.Throw, Any(te.Value));
+            MarkPos(te.Pos);
+            _ehOps = true;
+            return;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfSpanCheckExpr(SpanCheckExpr sc, int dst, Type type, Expr e)
+        {
+        {
+            int a = AnyAs(sc.Start, TInt), l = AnyAs(sc.Len, TInt), n = AnyAs(sc.N, TInt);
+            Emit(Op.SpanChk, dst, a, l);
+            Emit(n);
+            return;
+        }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfSpanIndexExpr(SpanIndexExpr si, int dst, Type type, Expr e)
+        {
+        {
+            // SpanIx dst i off len: dst = off + i after (uint)i < (uint)len
+            int i = AnyAs(si.Index, TInt), o = AnyAs(si.Off, TInt), n = AnyAs(si.Len, TInt);
+            Emit(Op.SpanIx, dst, i, o);
+            Emit(n);
+            return;
+        }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfCallExpr(CallExpr call, int dst, Type type, Expr e)
+        {
+            if (call.Before != null) foreach (var b in call.Before) Into(b, -1);
+            if (call.After != null && dst >= 0 && call.Type != TVoid)
+            {
+                // the result goes through a temp: the copies back may write the variable dst is
+                int res = Temp(call.Type!);
+                if (call.Func != null && SlimBindings.UseDirectLambdaCalls) EmitFuncCall(call, res); else EmitCall(call.Method!, call.Receiver, call.Args, res);
+                foreach (var a in call.After) Into(a, -1);
+                EmitMove(dst, res, call.Type!);
+                return;
+            }
+            if (call.Func != null && SlimBindings.UseDirectLambdaCalls) EmitFuncCall(call, dst);
+            else EmitCall(call.Method!, call.Receiver, call.Args, call.Type == TVoid ? -1 : dst);
+            if (call.After != null) foreach (var a in call.After) Into(a, -1);
+            return;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfAssignExpr(AssignExpr a, int dst, Type type, Expr e)
+        {
+        {
+            int slot;
+            if (a.ScriptSet != null) { Into(a.ScriptSet, -1); if (dst >= 0) Into(((IndexExpr)a.Target).ScriptGet!, dst); return; }
+            if (a.Target is IndexExpr tix) { AssignIndex(a, tix, dst); return; }
+            if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
+            else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
+            var lt = a.Target.Type!;
+            if (dst < 0 && a.Target is NameExpr { Local: { } rl } && RecycleAssign(a, rl, lt)) return;
+            if (a.Compound == null) IntoAs(a.Value, slot, lt);
+            else
+            {
+                var bt = a.Compound.Type!;
+                if (bt == lt) Binary(a.Compound, slot);
+                else
+                {
+                    int tmp = Temp(bt);
+                    Binary(a.Compound, tmp);
+                    EmitConvert(slot, tmp, bt, lt);
+                }
+            }
+            if (dst >= 0) EmitMove(dst, slot, type);
+            return;
+        }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfSwitchExpr(SwitchExpr se, int dst, Type type, Expr e)
+        {
+        {
+            se.Hole.Slot = Any(se.Subject);
+            if (dst < 0 && type != TVoid) dst = Temp(type);
+            var end = new Label();
+            for (int i = 0; i < se.Arms.Count; i++)
+            {
+                var (test, guard, value, _, _, _) = se.Arms[i];
+                var next = new Label();
+                if (test != null) Jump(test, false, next);
+                if (se.ArmLocals![i] is Local al) al.Slot = se.Hole.Slot;
+                if (guard != null) Jump(guard, false, next);
+                if (value is ThrowExpr) Into(value, -1); else IntoAs(value, dst, type);
+                EmitJump(Op.Jmp, end);
+                Mark(next);
+            }
+            Mark(end);
+            return;
+        }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfCondExpr(CondExpr c, int dst, Type type, Expr e)
+        {
+        {
+            if (dst < 0) dst = Temp(type);
+            var els = new Label();
+            var end = new Label();
+            Jump(c.Cond, false, els);
+            if (c.Then is ThrowExpr) Into(c.Then, -1); else IntoAs(c.Then, dst, type);
+            EmitJump(Op.Jmp, end);
+            Mark(els);
+            if (c.Else is ThrowExpr) Into(c.Else, -1); else IntoAs(c.Else, dst, type);
+            Mark(end);
+            return;
+        }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfCastExpr(CastExpr ce, int dst, Type type, Expr e)
+        {
+        {
+            if (dst < 0) dst = Temp(type);
+            var from = ce.Operand.Type!;
+            if (ce.To is ScriptClassType && IsRef(ce.To) && IsRef(from) && from != TNull && !ce.To.IsAssignableFrom(from)) // (a value struct: unboxed below)
+            {
+                // to a script class: its objects are ScriptObjects (which class: not checked)
+                if (typeof(ScriptObject).IsAssignableFrom(from) || from is ScriptClassType) EmitMove(dst, Any(ce.Operand), ce.To);
+                else Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(typeof(ScriptObject)));
+                return;
+            }
+            if (from is ScriptClassType rfc && !(ce.To is ScriptClassType) && ce.To != typeof(object) && rfc.Class.RelayFor(ce.To) != null) { IntoAs(ce.Operand, dst, ce.To); return; } // its relay
+            if (IsRef(from) && from != TNull && UserConversion(from, ce.To, true) == null)
+            {
+                if (!IsRef(ce.To)) { Emit(Op.Unbox, dst, Any(ce.Operand), PoolIndex(ScriptTypes.Erase(ce.To))); return; }
+                if (!ce.To.IsAssignableFrom(from)) { Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(ce.To)); return; }
+            }
+            IntoAs(ce.Operand, dst, ce.To);
+            return;
+        }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfTypeExpr(TypeExpr te, int dst, Type type, Expr e)
+        {
+            if (dst < 0) return;
+            if (!te.Default) EmitConst(dst, te.T, type);
+            else if (type is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, dst, SlotBytes(type)); // a value struct: zero bytes
+            else EmitConst(dst, ConvertConstDefault(type), type);
+            return;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void IntoOfNullCondExpr(NullCondExpr nc, int dst, Type type, Expr e)
+        {
+        {
+            nc.Hole.Slot = Any(nc.Target);
+            var nul = new Label();
+            EmitJump(Op.JmpNull, nul, nc.Hole.Slot);
+            if (type == TVoid)
+            {
+                if (nc.Access.Type == TVoid) Into(nc.Access, -1); else Any(nc.Access);
+                Mark(nul);
+                return;
+            }
+            if (dst < 0) dst = Temp(type);
+            var end = new Label();
+            IntoAs(nc.Access, dst, type);
+            EmitJump(Op.Jmp, end);
+            Mark(nul);
+            EmitConst(dst, null, type);
+            Mark(end);
+            return;
+        }
         }
 
         void Unary(UnaryExpr u, int dst)

@@ -40,7 +40,7 @@ public class SafetyTests
     {
         // the depth limit lifted: the stack check stops the compiler (and the parser) instead of an overflow
         var src = head + R(link, 20_000) + tail;
-        var e = OnStack(256, () => Assert.Throws<SlimCsException>(() => new SlimScript { MaxExpressionDepth = int.MaxValue }.Parse(src)));
+        var e = OnStack(1024, () => Assert.Throws<SlimCsException>(() => new SlimScript { MaxExpressionDepth = int.MaxValue }.Parse(src)));
         Assert.Contains("深すぎ", e.Message);
     }
 
