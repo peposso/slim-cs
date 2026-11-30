@@ -7,7 +7,7 @@ namespace SlimCs.Generator
 {
     /// <summary>
     /// For every <c>[assembly: SlimCs.SlimCsRelay(typeof(T))]</c> writes the relay <c>SlimCs.Generated.Relay_T</c> (derives
-    /// from T or implements it) and <c>SlimCs.Generated.SlimCsRelays.Register(engine)</c>:
+    /// from T or implements it) and <c>SlimCs.Generated.SlimCsRelays.Register(engine)</c> (SlimScript.AutoRegister applies it to every new engine):
     /// <list type="bullet">
     /// <item>a constructor per accessible constructor of T (the script object first); the factory picks one by the arguments of
     /// the script's `: base(...)`</item>

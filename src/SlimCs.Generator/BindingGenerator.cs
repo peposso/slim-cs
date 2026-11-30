@@ -8,7 +8,7 @@ namespace SlimCs.Generator
     /// <summary>
     /// For every <c>[assembly: SlimCs.SlimCsExport(typeof(T))]</c> emits wrappers
     /// <c>static void W(byte* s, object?[] r, int* o)</c> for T's public members plus T's struct layout,
-    /// and <c>SlimCs.Generated.SlimCsBindings.Register()</c> that registers them with SlimCs.SlimBindings.
+    /// and <c>SlimCs.Generated.SlimCsBindings.Register()</c> that registers them with SlimCs.SlimBindings (called at startup: Startup.Attributes).
     /// Type rules mirror SlimCs.Compiler.IsSupported.
     /// </summary>
     [Generator]

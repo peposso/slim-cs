@@ -85,7 +85,6 @@ static class Quick
         var list = new System.Collections.Generic.List<int>(); for (int i = 0; i < n; i++) list.Add(i);
         var lamS = SlimScript.Compile<System.Collections.Generic.List<int>, int>("l", "int s = 0; l.ForEach(x => s += x & 7); s");
         Row("Lambda", () => { int s = 0; list.ForEach(x => s += x & 7); return s; }, () => lamS(list));
-        SlimCs.Generated.SlimCsBindings.Register();
         var vec = SlimScript.Compile<System.Numerics.Vector3, int, System.Numerics.Vector3>("v", "n",
             "var p = Vector3.Zero; var d = v; for (int i = 0; i < n; i++) { p = p + d * 0.5f; d.Y -= 0.01f; } p");
         Row("Vector3", () => NativeVec(System.Numerics.Vector3.One, n / 10), () => vec(System.Numerics.Vector3.One, n / 10));
@@ -277,7 +276,6 @@ static class ProfRun
         var names = new string[1024];
         foreach (var f in typeof(SlimScript).Assembly.GetType("SlimCs.Op")!.GetFields())
             if (f.IsLiteral && f.FieldType == typeof(int) && (int)f.GetValue(null)! is >= 0 and < 1024) names[(int)f.GetValue(null)!] = f.Name;
-        SlimCs.Generated.SlimCsBindings.Register();
         Prof.Calibrate();
         Console.WriteLine($"Hit overhead {Prof.Overhead * 1e9 / System.Diagnostics.Stopwatch.Frequency:F1} ns");
         void One(string name, Action run)
