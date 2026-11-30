@@ -4,7 +4,7 @@ using System.Threading;
 
 namespace SlimCs.Tests;
 
-/// <summary>The limits of docs/SAFETY.md: a script that is too deep, loops forever or writes a readonly field fails with a SlimCsException.</summary>
+/// <summary>The limits (docs/USAGE.md): a script that is too deep, loops forever or writes a readonly field fails with a SlimCsException.</summary>
 public class SafetyTests
 {
     static string R(string s, int n) => string.Concat(Enumerable.Repeat(s, n));

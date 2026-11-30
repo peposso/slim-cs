@@ -7,7 +7,7 @@ namespace SlimCs.PerfTests
     /// <summary>
     /// Probe (row Probe.Stack): does RuntimeHelpers.TryEnsureSufficientExecutionStack stop a deep expression on IL2CPP
     /// (a SlimCsException instead of a crash), and how deep can each kind of chain go on a 1 MB stack with the depth limit
-    /// lifted (the stack the compiler takes per level). docs/SAFETY.md
+    /// lifted (the stack the compiler takes per level). docs/USAGE.md (limits)
     /// </summary>
     public static class StackProbe
     {

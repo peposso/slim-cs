@@ -1388,7 +1388,7 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
     type, typeof(T) facts are run-time lookups on IL2CPP; keep such tests out of hot generic paths (Slot.IsRef uses
     RuntimeHelpers.IsReferenceOrContainsReferences, which IL2CPP folds).
 
-## Safety limits and their cost (docs/SAFETY.md, 2026-11-30)
+## Safety limits and their cost (2026-11-30)
 
 - **Stack use of the binder:** `Bind` -> `BindCall` -> `Bind` uses about 4.5 KB of stack per level on CoreCLR x64 (`Bind` is one huge switch, so its frame is large). On a 1 MB stack, a chain of about 215 `.ToString()` calls overflows, and so does a sum of about 250 terms. `MaxExpressionDepth` defaults to 128 for this reason. If the frame ever needs to shrink, the first step is to move the large `case` bodies of `Bind` out to methods of their own.
 - **Less stack per level (later the same day).** Three changes, all compile time only:
