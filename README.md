@@ -13,10 +13,12 @@ C# のサブセットを実行するスクリプト VM です。Unity の **IL2C
 using SlimCs;
 
 // 実行して結果を受け取る（最後の式文の値、または return の値）
-object? r = SlimScript.Run("var a = 1; a + 2");                         // 3
+object? r = SlimScript.Run("var a = 1; a + 2");
+Console.WriteLine(r);   // --> 3
 
 // デリゲートにする（引数は名前で受ける。Func / Action の 0〜4 引数）
 Func<float, float> f = SlimScript.Compile<float, float>("x", "x * x + 1");
+Console.WriteLine(f(2));   // --> 5
 Action<Transform> move = SlimScript.CompileAction<Transform>("t", "t.position += Vector3.up;");
 
 // ホストの値を渡す・上限を決める（インスタンスを使う）
@@ -24,6 +26,7 @@ var engine = new SlimScript { MaxSteps = 1_000_000, MaxDepth = 200 };   // 無�
 engine.SetGlobal("player", player);
 ScriptProgram p = engine.Parse("player.Hp -= 10; player.Hp");
 int hp = p.Evaluate<int>();
+Console.WriteLine(hp);   // --> 90（player.Hp が 100 なら）
 
 // 複数のソースを 1 本のスクリプトに
 ScriptProgram game = engine.Begin()
@@ -31,7 +34,6 @@ ScriptProgram game = engine.Begin()
     .AddFile("Scripts/Main.cs")
     .Add("inline.cs", buf.AsSpan(0, n))     // ReadOnlySpan<char>: 追加した時点で字句解析するので、バッファはすぐ使い回せる
     .Build();
-
 ```
 
 スクリプトの関数を C# から呼ぶ（最後の式で関数をデリゲートとして返す）:
@@ -42,7 +44,7 @@ int Score(int hits, int combo) => hits * 100 + combo * 10;
 (Func<int, int, int>)Score
 ");
 Func<int, int, int> score = p.Evaluate<Func<int, int, int>>()!;
-int s = score(3, 2);   // 320
+Console.WriteLine(score(3, 2));   // --> 320
 ```
 
 スクリプトのクラスを C# から使う（先に実行してメソッドを登録する）:
@@ -60,12 +62,12 @@ p.Run();
 
 ScriptType enemy = p.Type("Enemy");
 ScriptObject e = enemy.New(100);           // コンストラクタを呼ぶ
-int hp = e.Invoke<int, int>("Damage", 30); // 70（名前で呼ぶ。呼ぶたびに検索）
-hp = e.Get<int>("Hp");                     // 70
+Console.WriteLine(e.Invoke<int, int>("Damage", 30));   // --> 70（名前で呼ぶ。呼ぶたびに検索）
+Console.WriteLine(e.Get<int>("Hp"));                    // --> 70
 
 // 繰り返し呼ぶならデリゲートで取り出す
 Func<ScriptObject, int, int> damage = enemy.Func<int, int>("Damage");
-damage(e, 10);                             // 60
+Console.WriteLine(damage(e, 10));   // --> 60
 ```
 
 - 例外はすべて `SlimCsException`（ソース名・行・列付き）です。static の `Run` / `Compile` だけは実行時の例外をそのまま投げます。
