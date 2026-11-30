@@ -32,26 +32,40 @@ ScriptProgram game = engine.Begin()
     .Add("inline.cs", buf.AsSpan(0, n))     // ReadOnlySpan<char>: 追加した時点で字句解析するので、バッファはすぐ使い回せる
     .Build();
 
-// スクリプトの関数・クラスを C# から使う
-ScriptProgram prog = engine.Parse(@"
+```
+
+スクリプトの関数を C# から呼ぶ（最後の式で関数をデリゲートとして返す）:
+
+```csharp
+ScriptProgram p = engine.Parse(@"
 int Score(int hits, int combo) => hits * 100 + combo * 10;
+(Func<int, int, int>)Score
+");
+Func<int, int, int> score = p.Evaluate<Func<int, int, int>>()!;
+int s = score(3, 2);   // 320
+```
+
+スクリプトのクラスを C# から使う（先に実行してメソッドを登録する）:
+
+```csharp
+ScriptProgram p = engine.Parse(@"
 class Enemy
 {
     public int Hp;
     public Enemy(int hp) { Hp = hp; }
     public int Damage(int x) { Hp -= x; return Hp; }
 }
-(Func<int, int, int>)Score                 // 関数は最後の式でデリゲートとして返す
 ");
-Func<int, int, int> score = prog.Evaluate<Func<int, int, int>>()!;   // 実行するとクラスのメソッドも登録される
-int s = score(3, 2);                                                 // 320
+p.Run();
 
-ScriptType enemyType = prog.Type("Enemy");
-ScriptObject e = enemyType.New(100);                                 // コンストラクタを呼ぶ
-var damage = enemyType.Func<int, int>("Damage");                     // メソッドをデリゲートで取り出す（繰り返し呼ぶならこちら）
-damage(e, 30);                                                       // 70
-e.InvokeVoid("Damage", 10);                                          // 名前で呼ぶ（呼ぶたびに検索）
-int hp2 = e.Get<int>("Hp");                                          // 60
+ScriptType enemy = p.Type("Enemy");
+ScriptObject e = enemy.New(100);           // コンストラクタを呼ぶ
+int hp = e.Invoke<int, int>("Damage", 30); // 70（名前で呼ぶ。呼ぶたびに検索）
+hp = e.Get<int>("Hp");                     // 70
+
+// 繰り返し呼ぶならデリゲートで取り出す
+Func<ScriptObject, int, int> damage = enemy.Func<int, int>("Damage");
+damage(e, 10);                             // 60
 ```
 
 - 例外はすべて `SlimCsException`（ソース名・行・列付き）です。static の `Run` / `Compile` だけは実行時の例外をそのまま投げます。

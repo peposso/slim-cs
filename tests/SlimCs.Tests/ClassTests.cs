@@ -82,22 +82,28 @@ var c = new Counter(); c.Twice(4); c.Get()
     [Fact]
     public void ReadmeFunctionsAndTypes()
     {
-        var prog = new SlimScript().Parse(@"
+        var engine = new SlimScript();
+        var p1 = engine.Parse(@"
 int Score(int hits, int combo) => hits * 100 + combo * 10;
+(Func<int, int, int>)Score
+");
+        Assert.Equal(320, p1.Evaluate<Func<int, int, int>>()!(3, 2));
+
+        var p = engine.Parse(@"
 class Enemy
 {
     public int Hp;
     public Enemy(int hp) { Hp = hp; }
     public int Damage(int x) { Hp -= x; return Hp; }
 }
-(Func<int, int, int>)Score");
-        var score = prog.Evaluate<Func<int, int, int>>()!;
-        Assert.Equal(330, score(3, 3));
-        var enemyType = prog.Type("Enemy");
-        var damage = enemyType.Func<int, int>("Damage");
-        var e = enemyType.New(100);
-        Assert.Equal(70, damage(e, 30));
+");
+        p.Run();
+        var enemy = p.Type("Enemy");
+        var e = enemy.New(100);
+        Assert.Equal(70, e.Invoke<int, int>("Damage", 30));
         Assert.Equal(70, e.Get<int>("Hp"));
+        Func<ScriptObject, int, int> damage = enemy.Func<int, int>("Damage");
+        Assert.Equal(60, damage(e, 10));
     }
 
     [Theory]
