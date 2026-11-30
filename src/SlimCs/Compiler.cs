@@ -1722,15 +1722,24 @@ namespace SlimCs
         }
 
         /// <summary>
-        /// `x = v` / `x op= v` into the box x already holds (Recycle). A method of its own: the lambda's closure would otherwise be
-        /// made on every call of Into (it captures Into's pattern variable).
+        /// `x = v` / `x op= v` into the box x already holds (Recycle; no closure: an assignment allocates nothing here).
         /// </summary>
-        bool RecycleAssign(AssignExpr a, Local rl, Type lt) => Recycle(rl, a.Compound ?? a.Value, a.Pos, t =>
+        bool RecycleAssign(AssignExpr a, Local rl, Type lt)
         {
-            if (a.Compound == null) IntoAs(a.Value, t, lt);
-            else if (a.Compound.Type == lt) Binary(a.Compound, t);
-            else { int c2 = Temp(a.Compound.Type!); Binary(a.Compound, c2); EmitConvert(t, c2, a.Compound.Type!, lt); }
-        });
+            if (!CanRecycle(rl, a.Compound ?? a.Value, out int sr)) return false;
+            int t = Temp(rl.Type);
+            int saved = _recycle;
+            _recycle = sr;
+            try
+            {
+                if (a.Compound == null) IntoAs(a.Value, t, lt);
+                else if (a.Compound.Type == lt) Binary(a.Compound, t);
+                else { int c2 = Temp(a.Compound.Type!); Binary(a.Compound, c2); EmitConvert(t, c2, a.Compound.Type!, lt); }
+            }
+            finally { _recycle = saved; }
+            RecycleSwap(rl, sr, t);
+            return true;
+        }
 
         void Into(Expr e, int dst)
         {
@@ -2450,7 +2459,7 @@ namespace SlimCs
                         else if (init != null)
                         {
                             var iv = StructValue(init, t, name);
-                            if (!Recycle(local, iv, d.Pos, tt => IntoAs(iv, tt, t))) IntoAs(iv, local.Slot, t);
+                            if (!Recycle(local, iv, d.Pos, t)) IntoAs(iv, local.Slot, t);
                         }
                         else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
                         else if (t is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, local.Slot, SlotBytes(t)); // a value struct: zero bytes

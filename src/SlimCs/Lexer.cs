@@ -321,7 +321,7 @@ namespace SlimCs
         public static List<Token> Lex(ReadOnlySpan<char> src, NameTable names, int at, List<Token> list)
         {
             int first = list.Count;
-            if (list.Capacity < first + src.Length / 4) list.Capacity = first + src.Length / 4; // about 5 characters a token
+            if (list.Capacity < first + src.Length / 3) list.Capacity = first + src.Length / 3; // 3-5 characters a token (a growth copies the list)
             int i = 0, n = src.Length;
             List<(bool Active, bool Taken)>? pp = null; // #if nesting
             while (true)

@@ -262,19 +262,33 @@ namespace SlimCs
         /// per-site local, then x and that local swap boxes (x's old box is the next one to reuse). Both boxes are held by
         /// nothing else: x is in _inPlace (never shares a box) and the hidden local only by this site; RenewS checks the type.
         /// </summary>
-        bool Recycle(Local x, Expr value, int pos, Action<int> make)
+        bool Recycle(Local x, Expr value, int pos, Type t)
         {
-            if (_noRecycle || _recycleSlots == null || !_recycleSlots.TryGetValue(x.Name, out var rs) || !(x.Fixed || _recycleParams!.Contains(x))
-                || !IsScriptStruct(x.Type) || !_inPlace.Contains(x.Name) || x.LamDepth != _lamDepth || x.ReadOnly || !MakesBox(value)) return false;
-            int sr = rs.Sr;
+            if (!CanRecycle(x, value, out int sr)) return false;
             int tmp = Temp(x.Type);
             int saved = _recycle;
             _recycle = sr;
-            try { make(tmp); }
+            try { IntoAs(value, tmp, t); } // (value and t as parameters, not a closure: nothing allocated when it does not recycle)
             finally { _recycle = saved; }
+            RecycleSwap(x, sr, tmp);
+            return true;
+        }
+
+        /// <summary>Recycle's conditions; sr: the reusable box's slot.</summary>
+        bool CanRecycle(Local x, Expr value, out int sr)
+        {
+            sr = 0;
+            if (_noRecycle || _recycleSlots == null || !_recycleSlots.TryGetValue(x.Name, out var rs) || !(x.Fixed || _recycleParams!.Contains(x))
+                || !IsScriptStruct(x.Type) || !_inPlace.Contains(x.Name) || x.LamDepth != _lamDepth || x.ReadOnly || !MakesBox(value)) return false;
+            sr = rs.Sr;
+            return true;
+        }
+
+        /// <summary>x's old box becomes the reusable one, the value made in tmp becomes x's.</summary>
+        void RecycleSwap(Local x, int sr, int tmp)
+        {
             EmitMove(sr, x.Slot, x.Type);
             EmitMove(x.Slot, tmp, x.Type);
-            return true;
         }
 
         /// <summary>The struct being made takes the reusable box, if there is one (once: nested values make their own).</summary>

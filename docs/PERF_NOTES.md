@@ -1506,3 +1506,9 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   goes (CoreCLR, Stopwatch around the phases; the EventPipe sampler stops threads at GC polls and lock calls, so its
   self times sit on PollGC / Monitor and cannot be used): parse 0.09 ms, pass 1 0.23, pass 2 0.17. Pass 2 cannot be skipped
   (lambda / function frames are placed after the outer frame's size, known at the end of pass 1).
+- Closures in the compiler's hot paths: Recycle took an `Action<int>` (a closure made for every declaration / assignment
+  of a local, whether it recycled or not); now CanRecycle + RecycleSwap and the caller emits the value. 25 functions:
+  CoreCLR 0.66 -> 0.49 ms (more than the allocation alone: the closure bodies were not inlined either), IL2CPP 5.1 -> 4.5 ms.
+- Parser.Parse copies the token list only when it has a `>>` (CloseTypeArgs splits those in place); the lexer reserves a
+  token per 3 characters (was 5: short tokens grew the list once).
+- The single Fib function (Compile.SlimCs) stays at ~140 us on IL2CPP: a fixed cost per compile, not per function.

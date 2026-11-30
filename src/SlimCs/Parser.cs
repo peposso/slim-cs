@@ -51,10 +51,19 @@ namespace SlimCs
             return new Prepared { Tokens = tokens, Scan = Scan(tokens) };
         }
 
+        /// <summary>
+        /// The parser splits a `>>` closing type arguments in its token list (CloseTypeArgs), so it parses a copy when pre has
+        /// one; without one the list is never changed and is parsed as it is (no copy: a compile parses again after a LambdaHint).
+        /// </summary>
         public static List<Stmt> Parse(Prepared pre, int maxNesting = 64)
         {
-            // a copy: the parser splits `>>` in its list
-            var tokens = new List<Token>(pre.Tokens.Count + 64); tokens.AddRange(pre.Tokens); // room for the `>>` splits (an Insert into a full list would double it)
+            var tokens = pre.Tokens;
+            foreach (var t in pre.Tokens)
+                if (t.Kind == Tk.Punct && t.Text == ">>")
+                {
+                    tokens = new List<Token>(pre.Tokens.Count + 64); tokens.AddRange(pre.Tokens); // room for the splits (an Insert into a full list would double it)
+                    break;
+                }
             Scans.AddOrUpdate(tokens, pre.Scan); // lambdas re-parsed later (Reparse) look the scan up by their token list
             var p = new Parser(tokens) { _maxNesting = maxNesting, _scan = pre.Scan };
             var list = new List<Stmt>();
