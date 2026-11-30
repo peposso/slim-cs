@@ -18,4 +18,4 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 - C# の型・メソッド・プロパティ・インデクサ・ジェネリックメソッド（明示・推論）
 
 **対応していないもの:** 多次元配列、`catch ... when`、`async` / `await`、`yield`（イテレーター）、`goto`、`unsafe` / ポインタ、`record` など。
-細かい仕様（スクリプトの struct のメモリ上の持ち方など）は [PLAN.md](PLAN.md)（初期の設計メモ）、動作の実例は [tests/SlimCs.Tests](../tests/SlimCs.Tests) にあります。
+動作の実例は [tests/SlimCs.Tests](../tests/SlimCs.Tests) にあります。
