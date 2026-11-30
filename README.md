@@ -151,6 +151,35 @@ C# との比較:
 - 計測の揺れは同じバイナリでも ±10〜25% あります。採否は 2 回の計測で同じ向きに 10% 以上かで判断しています。
 - 全 workload と計測の方法は [docs/PERF_NOTES.md](docs/PERF_NOTES.md)、IL2CPP で効いた手法は [docs/IL2CPP_PERF.md](docs/IL2CPP_PERF.md) にあります。
 
+## ホストのクラスを継承する
+
+スクリプトのクラスは C# のクラスやインターフェースを継承できます。継承させたい型を属性で宣言すると、ジェネレーターが中継クラスを生成します。
+
+```csharp
+// C# 側
+[assembly: SlimCs.SlimCsRelay(typeof(Enemy))]
+
+public abstract class Enemy
+{
+    public int Hp = 10;
+    public abstract int Damage(int x);
+    public void Hit(int x) => Hp -= Damage(x);
+}
+
+SlimCs.Generated.SlimCsRelays.Register(engine);   // スクリプトのコンパイルより前に
+
+// スクリプト側
+class Goblin : Enemy
+{
+    public override int Damage(int x) => x * 3;
+}
+var g = new Goblin();
+g.Hit(2);    // C# の Enemy.Hit から Goblin.Damage が呼ばれる
+g.Hp         // --> 4
+```
+
+中継クラスを手で書く方法や MonoBehaviour への付け方は [docs/USAGE.md](docs/USAGE.md) にあります。
+
 ## 開発
 
 | パス | 内容 |

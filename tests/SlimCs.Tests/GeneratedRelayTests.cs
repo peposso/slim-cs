@@ -13,6 +13,7 @@ using System.Collections.Generic;
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.Cell<bool>))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.IRated<>))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.Registry<>))]
+[assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.ReadmeEnemy))]
 
 namespace SlimCs.Tests
 {
@@ -40,6 +41,9 @@ namespace SlimCs.Tests
         public virtual int Step(int k) => k; // an overload: found by its delegate type
         public int Run(int n) { for (int i = 0; i < n; i++) Total += Step() + Step(i); return Total; }
     }
+
+    // README's example
+    public abstract class ReadmeEnemy { public int Hp = 10; public abstract int Damage(int x); public void Hit(int x) => Hp -= Damage(x); }
 
     public interface IArea { double Area(); string Name { get; } }
     public static class AreaHost { public static string Show(IArea a) => a.Name + "=" + a.Area(); }
@@ -119,6 +123,7 @@ namespace SlimCs.Tests
         [Theory]
         // an abstract class: constructor arguments, an abstract method, a virtual property, a protected virtual method
         [InlineData("class Dog : Animal { public Dog() : base(\"dog\") { } public override string Sound() => \"woof\"; } new Dog().Say()", "dog:woof:4")]
+        [InlineData("class Goblin : ReadmeEnemy { public override int Damage(int x) => x * 3; } var g = new Goblin(); g.Hit(2); g.Hp", 4)]
         [InlineData("class Bird : Animal { public Bird() : base(\"bird\") { } public override string Sound() => \"tweet\"; public override int Legs => 2; } var l = new List<Animal> { new Bird() }; Animal.SayAll(l)", "bird:tweet:2")]
         [InlineData("class Cat : Animal { public override string Sound() => Name; protected override void OnHit(int p) { base.OnHit(p * 10); } } var c = new Cat(); c.Hit(2); c.Hits + \":\" + c.Say()", "20:?:?:4")]
         [InlineData("class Cat : Animal { public override string Sound() => \"m\"; } var c = new Cat(); c.Label = \"x\"; Animal a = c; a.Label", "x")]
