@@ -1,7 +1,9 @@
-# SlimCs 計画
+# SlimCs 計画（初期の設計メモ）
+
+> 開発の初期に書いた計画です。API・数字・比較対象は当時のもので、今の仕様は [README](../README.md) と [USAGE.md](USAGE.md)、[LANGUAGE.md](LANGUAGE.md) を見てください。
 
 IL2CPP 上で最速を目指す、C# サブセットのスクリプトインタプリタ。
-手法は [YukataScript](https://github.com/Akeit0/YukataScript) を下敷きにし、C# の型システム（`System.Type`）をそのまま使う静的型付け言語とする。
+C# の型システム（`System.Type`）をそのまま使う静的型付け言語とする。
 
 ## コンセプト
 
