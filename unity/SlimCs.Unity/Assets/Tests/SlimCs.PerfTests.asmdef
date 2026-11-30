@@ -19,6 +19,7 @@
         "nunit.framework.dll",
         "SlimCs.dll",
         "Lua.dll",
+        "MoonSharp.Interpreter.dll",
         "Jint.dll",
         "Acornima.dll",
         "DynamicExpresso.Core.dll",

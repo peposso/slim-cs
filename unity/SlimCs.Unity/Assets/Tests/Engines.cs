@@ -37,6 +37,12 @@ namespace SlimCs.PerfTests
             yield return new("Fib.LuaCSharp", () => LuaCs(n, "return function(n) local a, b = 0, 1 for i = 0, n - 1 do local t = a + b a = b b = t end return a end", null));
             yield return new("Float.LuaCSharp", () => LuaCs(n, "return function(n) local s = 0.0 for i = 1, n do local x = i s = s + 1.0 / (x * x) end return s end", floatExpected));
 
+            // ---- MoonSharp (C# Lua 5.2; NuGet MoonSharp 2.0.0 lib/net40-client, unmodified, BSD 3-Clause) ----
+            yield return new("Loop.MoonSharp", () => Moon(n, "return function(n) local s = 0 for i = 0, n - 1 do s = s + i % 8 end return s end", loopExpected));
+            yield return new("Fib.MoonSharp", () => Moon(n, "return function(n) local a, b = 0, 1 for i = 0, n - 1 do local t = a + b a = b b = t end return a end", null));
+            yield return new("Float.MoonSharp", () => Moon(n, "return function(n) local s = 0.0 for i = 1, n do local x = i s = s + 1.0 / (x * x) end return s end", floatExpected));
+            yield return new("Call.MoonSharp", MoonCall);
+
             // ---- Jint (C# JS) ----
             yield return new("Loop.Jint", () => Jint(n, "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i & 7; return s; }", loopExpected));
             yield return new("Fib.Jint", () => Jint(n, "function f(n) { let a = 0, b = 1; for (let i = 0; i < n; i++) { const t = (a + b) | 0; a = b; b = t; } return a; }", null));
@@ -234,6 +240,30 @@ namespace SlimCs.PerfTests
             {
                 double s = 0;
                 for (int i = 0; i < CallCount; i++) { args[0] = i; s += state.CallAsync(f, args).AsTask().Result[0].Read<double>(); }
+                _sinkD = s;
+            };
+        }
+
+        // ---------------- MoonSharp ----------------
+
+        static Action Moon(int n, string src, double? expected)
+        {
+            var script = new MoonSharp.Interpreter.Script();
+            var f = script.DoString(src);
+            var arg = MoonSharp.Interpreter.DynValue.NewNumber(n);
+            double Run() => script.Call(f, arg).Number;
+            if (expected.HasValue) Assert.AreEqual(expected.Value, Run(), 1e-9);
+            return () => _sinkD = Run();
+        }
+
+        static Action MoonCall()
+        {
+            var script = new MoonSharp.Interpreter.Script();
+            var f = script.DoString("return function(x) return x * x + 1 end");
+            return () =>
+            {
+                double s = 0;
+                for (int i = 0; i < CallCount; i++) s += script.Call(f, MoonSharp.Interpreter.DynValue.NewNumber(i)).Number;
                 _sinkD = s;
             };
         }

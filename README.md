@@ -56,13 +56,23 @@ C# の文法のサブセットです（クラス、struct、ジェネリック�
 
 IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026-11-29、`unity/run-perf.ps1`）。「C#」は同じ処理をスクリプトにせず普通にビルドしたものです。
 
-他のスクリプトエンジンとの比較（短いほど速い）:
+他のスクリプトエンジンとの比較（短いほど速い。2026-11-30、2 回の中央値）:
 
-| Workload | C# | **SlimCs** | YukataScript | xLua (Lua 5.3) | PuerTS (QuickJS) | Jint |
-|---|---|---|---|---|---|---|
-| Loop | 0.16 ms | **2.3 ms** | 16.0 ms | 4.9 ms | 50.2 ms | 103 ms |
-| Fib | 0.20 ms | **2.4 ms** | 16.2 ms | 5.3 ms | 65.1 ms | 279 ms |
-| Call | 1.35 ms | **6.3 ms** | 14.5 ms | 90.5 ms | 70.6 ms | 641 ms |
+| エンジン | 実装 | Loop | Fib | Call |
+|---|---|---|---|---|
+| C# | | 0.19 ms | 0.23 ms | 1.2 ms |
+| **SlimCs** | C# サブセット、C# 製 VM | **2.4 ms** | **2.9 ms** | **7.0 ms** |
+| xLua | Lua 5.3、C 製 VM | 5.4 ms | 6.4 ms | 94 ms |
+| YukataScript | 独自言語、C# 製 VM | 17 ms | 19 ms | 17 ms |
+| PuerTS | JavaScript、QuickJS（C 製） | 56 ms | 68 ms | 76 ms |
+| Lua-CSharp | Lua 5.2、C# 製 VM | 66 ms | 62 ms | 679 ms |
+| MoonSharp | Lua 5.2、C# 製 VM | 376 ms | 479 ms | 950 ms |
+| Jint | JavaScript、C# 製 | 110 ms | 316 ms | 741 ms |
+| Expression.Compile | 式木（IL2CPP ではインタプリタ） | - | - | 310 ms |
+| DynamicExpresso | C# の式、式木 | - | - | 343 ms |
+
+- Loop: 整数の和を 100 万回。Fib: 加算と代入を 100 万回。Call: C# から `x * x + 1` のスクリプト関数を 100 万回呼ぶ。
+- Expression.Compile と DynamicExpresso は式しか書けないので、Call だけです。
 
 C# との比較:
 
