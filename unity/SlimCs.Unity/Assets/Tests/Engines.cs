@@ -70,6 +70,26 @@ namespace SlimCs.PerfTests
                 return CallFunc(System.Linq.Expressions.Expression.Lambda<Func<float, float>>(body, x).Compile(preferInterpretation: true));
             });
 
+            // ---- compile time: the Fib function of each engine, compiled CompileCount times per run ----
+            yield return new("Compile.SlimCs", () => Compile(() => SlimScript.Compile<int, int>("n", "int a = 0, b = 1; for (int i = 0; i < n; i++) { int t = a + b; a = b; b = t; } a")));
+            yield return new("Compile.xLua", () =>
+            {
+                var L = XLuaState("");
+                return Compile(() => { XLua.LuaDLL.Lua.luaL_loadbuffer(L, FibLua, "fib"); XLua.LuaDLL.Lua.lua_settop(L, -2); });
+            });
+            yield return new("Compile.YukataScript", () => Compile(() =>
+            {
+                var vm = new YS.VM.VirtualMachine(64, 64, 64);
+                vm.AddVariable("n", new YS.Variable<int>(0));
+                vm.AddVariable("sum", new YS.Variable<int>(0));
+                new YS.VM.Compiler { SourceCode = "a := 0\nb := 1\nfor i in ..n {\n t := a + b\n a = b\n b = t\n}\nsum = a" }.Compile(vm);
+            }));
+            yield return new("Compile.LuaCSharp", () => { var st = LuaState.Create(); return Compile(() => st.Load(FibLua.AsSpan(), "fib")); });
+            yield return new("Compile.MoonSharp", () => { var sc = new MoonSharp.Interpreter.Script(); return Compile(() => sc.LoadString(FibLua)); });
+            yield return new("Compile.Jint", () => Compile(() => Engine.PrepareScript("function f(n) { let a = 0, b = 1; for (let i = 0; i < n; i++) { const t = (a + b) | 0; a = b; b = t; } return a; }")));
+            yield return new("Compile.Expression", () => Compile(() => ExprLoop(true)));
+            yield return new("Compile.WACS", () => Compile(() => SlimCs.Workloads.SmallWasm.Load()));
+
             // System.Data: a computed column y = x * x + 1; each call writes x and reads y
             yield return new("Call.DataTable", DataTableCall);
             // Unity's SendMessage: calls a component's method by name (reflection); the result comes back through a field
@@ -339,6 +359,21 @@ namespace SlimCs.PerfTests
                 s);
             return System.Linq.Expressions.Expression.Lambda<Func<int, double>>(body, n).Compile(preferInterpretation: true);
         }
+
+        // ---------------- compile time ----------------
+
+        /// <summary>Compiles per run: the time of one compile is (run time) / CompileCount.</summary>
+        public const int CompileCount = 100;
+        const string FibLua = "return function(n) local a, b = 0, 1 for i = 0, n - 1 do local t = a + b a = b b = t end return a end";
+
+        static Action Compile(Action compile)
+        {
+            compile();
+            return () => { for (int i = 0; i < CompileCount; i++) compile(); };
+        }
+
+        static Action Compile<T>(Func<T> compile) => Compile(() => { _sinkO = compile(); });
+        static object _sinkO;
 
         // ---------------- System.Data / SendMessage ----------------
 

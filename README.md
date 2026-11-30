@@ -77,6 +77,21 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 - HybridCLR は無料のコミュニティ版 9.1.0 です（命令の最適化を強めた商用版は未計測）。il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
 - WACS の Call は、C# からの呼び出し 1 回に約 10 µs かかります（`CreateInvokerFunc` の経路）。
 
+コンパイル時間（上の Fib の関数 1 つ。1 回あたり）:
+
+| エンジン | 測った処理 | 時間 |
+|---|---|---|
+| xLua | `luaL_loadbuffer` | 5.5 µs |
+| YukataScript | `Compiler.Compile` | 8.7 µs |
+| Lua-CSharp | `LuaState.Load` | 11 µs |
+| Expression.Compile | 式木の組み立てと `Compile` | 16 µs |
+| Jint | `Engine.PrepareScript`（構文解析） | 27 µs |
+| MoonSharp | `Script.LoadString` | 37 µs |
+| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **153 µs** |
+| WACS | wasm の読み込みとインスタンス化 | 2.6 ms |
+
+- PuerTS（`Eval`）はコンパイルと実行を分けられないので外しています。HybridCLR は C# のコンパイルを事前に行います。
+
 C# との比較:
 
 | Workload | 内容 | C# | SlimCs | 速さ（C# = 100%） |

@@ -1466,3 +1466,11 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   `UserBuildSettings.createSolution` on (the player build then writes a VS solution instead of an exe).
 - Call through System.Data (a computed column `x * x + 1`: write x, read y) is 999 ms per 1M on IL2CPP, and Unity's
   `GameObject.SendMessage("G", x)` (a method by name, the result through a field) 125 ms.
+
+## Compile time of the Fib function per engine (2026-11-30, Win64 IL2CPP, 100 compiles per run)
+
+- xLua 5.5 us, YukataScript 8.7 us, Lua-CSharp 11 us, Expression trees 16 us, Jint (PrepareScript) 27 us,
+  MoonSharp 37 us, SlimCs (static Compile) 153 us, WACS (parse + instantiate) 2.6 ms. PuerTS is left out (Eval
+  compiles and runs). SlimCs is the slowest of the script engines here: the static Compile builds a new SlimScript
+  each time and resolves `int` / the operators through System.Type; how much of the 153 us is the engine's setup is
+  not measured yet.
