@@ -144,6 +144,7 @@ namespace SlimCs
     /// </summary>
     internal sealed class FuncDeclStmt : Stmt
     {
+        internal bool? Inlinable; internal string? NotInlinableWhy; // Compiler.BlockInlinable of this declaration (the same in both passes)
         public bool IsExtension; // `static R M(this T x, ...)`: x.M(...) calls it (Compiler._scriptExt)
         public bool IsVirtual;   // virtual / override / abstract: calls go by the object's class (Compiler.VirtualCall)
         public string Name = ""; public bool IsVoid; public Type? ReturnType; public string? ReturnTypeName;

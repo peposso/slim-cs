@@ -1533,3 +1533,18 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - FindOperator: the public static methods named op_X per type, cached (GetMethods per binary operator before).
   - InlineBlockCall: its name sets / list are reused (read before the body compiles) and its walk callback is one delegate.
 - What is left is mostly the tree and tokens (in proportion to the script) and the code arrays.
+
+## Compile time on IL2CPP, below the passes (2026-12-01)
+
+- Phase timers in an IL2CPP player (25 chained functions, 1.5 ms): lex 160-220 us, parse 230, pass 1 ~500, pass 2 ~500
+  (each 3-4x CoreCLR). Inside a pass: statements 65%, HoistFunctions 22%, the top-level variable analysis 7%.
+- Changes (IL2CPP, -Base HEAD, 3 rounds: 25 functions 1.62 -> 1.31 ms, Stb compile 129 -> 109 ms; bytecode unchanged):
+  - Lexer: ASCII table for letter / digit / white space (char.IsLetter & co. go through the Unicode categories) and the
+    punctuation looked up by its first char (49 candidates tried per token before). Lex 200 -> 85 us.
+  - Parser.Is reads the token once (Cur three times was three list reads and struct copies).
+  - MakeGenericType cached per thread (Compiler.Generic): the delegate type of every script function was made in each pass.
+  - `GetMethod("Invoke")` of delegate types cached per thread (Compiler.InvokeOf).
+  - IsSupported / IsBoxed / IsNullable of runtime types cached as flags per thread (IsValueType, IsByRefLike,
+    Nullable.GetUnderlyingType are runtime calls on IL2CPP); script types are not cached (made per compile).
+  - BlockInlinable's walk of a function body is kept on the FuncDeclStmt (the same in both passes).
+- Admin rights are needed for ETW CPU sampling of the player (wpr / xperf), so the timers were the only profiler here.

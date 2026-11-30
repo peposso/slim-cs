@@ -460,7 +460,26 @@ namespace SlimCs
         // ---- types ----
 
         /// <summary>Types a script value can have: the numeric types, bool, char, enums, unmanaged structs, reference types.</summary>
-        internal static bool IsSupported(Type t)
+        // IsSupported / IsBoxed / IsNullable of a runtime type, per thread: they read IsValueType, IsEnum, IsByRefLike,
+        // Nullable.GetUnderlyingType, ... (calls into the runtime on IL2CPP) and the binder asks for every node.
+        // Script types (made per compile) are not kept.
+        const int FKnown = 1, FSupported = 2, FBoxed = 4, FNullable = 8;
+        [ThreadStatic] static Dictionary<Type, int>? _typeFlags;
+        static readonly Type RuntimeTypeType = typeof(int).GetType();
+
+        static int Flags(Type t)
+        {
+            if (t.GetType() != RuntimeTypeType) return 0;
+            var map = _typeFlags ??= new Dictionary<Type, int>();
+            if (map.TryGetValue(t, out int f)) return f;
+            f = FKnown | (SupportedCore(t) ? FSupported : 0) | (BoxedCore(t) ? FBoxed : 0) | (t.IsValueType && Nullable.GetUnderlyingType(t) != null ? FNullable : 0);
+            map[t] = f;
+            return f;
+        }
+
+        internal static bool IsSupported(Type t) { int f = Flags(t); return f != 0 ? (f & FSupported) != 0 : SupportedCore(t); }
+
+        static bool SupportedCore(Type t)
         {
             if (Num(t) > 0 || t == TBool) return true;
             if (t.IsByRef || t.IsPointer || t == typeof(void) || t.ContainsGenericParameters) return false;
@@ -474,10 +493,12 @@ namespace SlimCs
         /// Nullable&lt;T&gt; (null, or a boxed T). A box is never changed while another variable may share it: an instruction that
         /// writes into one (a field assignment, a method that is not readonly) copies the box into its variable first.
         /// </summary>
-        internal static bool IsBoxed(Type t) =>
+        internal static bool IsBoxed(Type t) { int f = Flags(t); return f != 0 ? (f & FBoxed) != 0 : BoxedCore(t); }
+
+        static bool BoxedCore(Type t) =>
             t.IsValueType && !t.IsPrimitive && !t.IsEnum && !t.IsByRefLike && t != TNull && (Nullable.GetUnderlyingType(t) != null || !IsUnmanagedStruct(t));
 
-        static bool IsNullable(Type t) => t.IsValueType && Nullable.GetUnderlyingType(t) != null;
+        static bool IsNullable(Type t) { int f = Flags(t); return f != 0 ? (f & FNullable) != 0 : t.IsValueType && Nullable.GetUnderlyingType(t) != null; }
 
         /// <summary>A boxed struct whose fields can be written (not a Nullable&lt;T&gt;).</summary>
         static bool IsBoxedStruct(Type t) => IsBoxed(t) && !IsNullable(t);
@@ -1352,7 +1373,7 @@ namespace SlimCs
             var at = Bind(nc.Access);
             if (IsMarker(at)) throw new SlimCsException("値のない式です", nc.Pos);
             // a value-typed result is a Nullable<T>
-            return nc.Type = IsRef(at) ? (IsBoxedStruct(at) ? typeof(Nullable<>).MakeGenericType(at) : at) : at == TVoid ? TVoid : typeof(Nullable<>).MakeGenericType(at);
+            return nc.Type = IsRef(at) ? (IsBoxedStruct(at) ? Generic(typeof(Nullable<>), at) : at) : at == TVoid ? TVoid : Generic(typeof(Nullable<>), at);
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

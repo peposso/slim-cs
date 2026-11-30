@@ -211,7 +211,7 @@ namespace SlimCs
         {
             if (!_locals.TryGetValue(name, out var l) || l.Func == null) return false;
             int k = 0;
-            foreach (var _ in Params(l.Type.GetMethod("Invoke")!)) k++;
+            foreach (var _ in Params(InvokeOf(l.Type)!)) k++;
             if (l.Func.SpanAt != null) foreach (var sp in l.Func.SpanAt) if (sp) k -= 2;
             if (l.Func.ElemAt != null) foreach (var ep in l.Func.ElemAt) if (ep) k -= 1;
             return k == n || l.Func.Defaults != null && n < k;

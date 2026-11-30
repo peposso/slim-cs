@@ -367,7 +367,8 @@ namespace SlimCs
         Token Cur => _t[_p];
         Token Peek(int k) => _t[Math.Min(_p + k, _t.Count - 1)];
         Token Next() => _t[_p++];
-        bool Is(string text) => (Cur.Kind == Tk.Punct || Cur.Kind == Tk.Keyword) && Cur.Text == text;
+        // one read of the token (Cur three times was three list reads and struct copies: the parser asks this for every token)
+        bool Is(string text) { var t = _t[_p]; return (t.Kind == Tk.Punct || t.Kind == Tk.Keyword) && ((object)t.Text == text || t.Text == text); }
         bool Accept(string text) { if (Is(text)) { _p++; return true; } return false; }
         Token Expect(string text)
         {

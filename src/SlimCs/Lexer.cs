@@ -162,6 +162,30 @@ namespace SlimCs
             "+", "-", "*", "/", "%", "<", ">", "=", "!", "~", "&", "|", "^", "?", ":", ";", ",", "(", ")", "{", "}", "[", "]", ".",
         };
 
+        // Puncts by their first char (longest first): a punctuation token tried all 49 before
+        static readonly string[][] PunctsByFirst = MakePunctsByFirst();
+        static string[][] MakePunctsByFirst()
+        {
+            var r = new string[128][];
+            for (int c = 0; c < 128; c++) r[c] = System.Array.FindAll(Puncts, q => q[0] == c);
+            return r;
+        }
+
+        // ASCII first: char.IsLetter / IsWhiteSpace / ... are table lookups through the Unicode categories (slow on IL2CPP)
+        const byte CLetter = 1, CDigit = 2, CWs = 4;
+        static readonly byte[] Ascii = MakeAscii();
+        static byte[] MakeAscii()
+        {
+            var t = new byte[128];
+            for (int c = 0; c < 128; c++)
+                t[c] = (byte)((char.IsLetter((char)c) ? CLetter : 0) | (char.IsDigit((char)c) ? CDigit : 0) | (char.IsWhiteSpace((char)c) ? CWs : 0));
+            return t;
+        }
+        static bool Letter(char c) => c < 128 ? (Ascii[c] & CLetter) != 0 : char.IsLetter(c);
+        static bool Digit(char c) => c < 128 ? (Ascii[c] & CDigit) != 0 : char.IsDigit(c);
+        static bool IdPart(char c) => c < 128 ? (Ascii[c] & (CLetter | CDigit)) != 0 : char.IsLetterOrDigit(c);
+        static bool Ws(char c) => c < 128 ? (Ascii[c] & CWs) != 0 : char.IsWhiteSpace(c);
+
         // ---- preprocessor: #if / #elif / #else / #endif (no symbols are defined), #region, #pragma, #nullable (ignored) ----
 
         static int IndexOf(ReadOnlySpan<char> src, char c, int from) { int k = src.Slice(from).IndexOf(c); return k < 0 ? -1 : from + k; }
@@ -169,7 +193,7 @@ namespace SlimCs
 
         static bool AtLineStart(ReadOnlySpan<char> src, int i)
         {
-            for (int k = i - 1; k >= 0 && src[k] != '\n'; k--) if (!char.IsWhiteSpace(src[k])) return false;
+            for (int k = i - 1; k >= 0 && src[k] != '\n'; k--) if (!Ws(src[k])) return false;
             return true;
         }
 
@@ -201,7 +225,7 @@ namespace SlimCs
             {
                 var line = Line(src, ref i).Slice(1).TrimStart();
                 int sp = 0;
-                while (sp < line.Length && char.IsLetter(line[sp])) sp++;
+                while (sp < line.Length && Letter(line[sp])) sp++;
                 var name = line.Slice(0, sp);
                 var rest = line.Slice(sp).Trim();
                 string kw = DirectiveName(name) ?? throw new SlimCsException($"プリプロセッサ指令 #{name.ToString()} は使えません", at);
@@ -246,7 +270,7 @@ namespace SlimCs
                     if (i >= src.Length) throw new SlimCsException("#endif がありません", at);
                     i++; // past '\n'
                     int k = i;
-                    while (k < src.Length && src[k] != '\n' && char.IsWhiteSpace(src[k])) k++;
+                    while (k < src.Length && src[k] != '\n' && Ws(src[k])) k++;
                     if (k < src.Length && src[k] == '#') { i = at = k; break; }
                     int e = IndexOf(src, '\n', i);
                     i = e < 0 ? src.Length : e;
@@ -275,7 +299,7 @@ namespace SlimCs
 
             bool At2(char a, char b) => P + 1 < _s.Length && _s[P] == a && _s[P + 1] == b;
 
-            public void Ws() { while (P < _s.Length && char.IsWhiteSpace(_s[P])) P++; }
+            public void Ws() { while (P < _s.Length && Lexer.Ws(_s[P])) P++; }
 
             public bool Or()
             {
@@ -316,7 +340,7 @@ namespace SlimCs
                     return v;
                 }
                 int b = P;
-                while (P < _s.Length && (char.IsLetterOrDigit(_s[P]) || _s[P] == '_')) P++;
+                while (P < _s.Length && (IdPart(_s[P]) || _s[P] == '_')) P++;
                 if (P == b) throw new SlimCsException("#if の式が読めません", _at);
                 return NameTable.Same(_s.Slice(b, P - b), "true");
             }
@@ -341,7 +365,7 @@ namespace SlimCs
                 {
                     char c = src[i];
                     if (c == '#' && AtLineStart(src, i)) i = Directive(src, i, pp ??= new List<(bool Active, bool Taken)>());
-                    else if (char.IsWhiteSpace(c)) i++;
+                    else if (Ws(c)) i++;
                     else if (c == '/' && i + 1 < n && src[i + 1] == '/') { while (i < n && src[i] != '\n') i++; }
                     else if (c == '/' && i + 1 < n && src[i + 1] == '*')
                     {
@@ -365,9 +389,9 @@ namespace SlimCs
                 }
                 int start = i;
                 char ch = src[i];
-                if (char.IsLetter(ch) || ch == '_')
+                if (Letter(ch) || ch == '_')
                 {
-                    while (i < n && (char.IsLetterOrDigit(src[i]) || src[i] == '_')) i++;
+                    while (i < n && (IdPart(src[i]) || src[i] == '_')) i++;
                     var span = src.Slice(start, i - start);
                     if (Keywords.Find(span) is string id)
                     {
@@ -378,7 +402,7 @@ namespace SlimCs
                     }
                     else list.Add(new Token(Tk.Ident, names.Get(span), null, start));
                 }
-                else if (char.IsDigit(ch) || (ch == '.' && i + 1 < n && char.IsDigit(src[i + 1])))
+                else if (Digit(ch) || (ch == '.' && i + 1 < n && Digit(src[i + 1])))
                     list.Add(LexNumber(src, ref i));
                 else if (ch == '"') list.Add(new Token(Tk.Literal, "string", LexString(src, ref i, '"'), start));
                 else if (ch == '@' && i + 1 < n && src[i + 1] == '"') list.Add(new Token(Tk.Literal, "string", LexVerbatim(src, ref i), start));
@@ -393,9 +417,10 @@ namespace SlimCs
                 {
                     string? p = null;
                     // `a?.b` (but not `c ? .5 : 1`)
-                    if (ch == '?' && i + 2 < n && src[i + 1] == '.' && !char.IsDigit(src[i + 2])) p = "?.";
+                    if (ch == '?' && i + 2 < n && src[i + 1] == '.' && !Digit(src[i + 2])) p = "?.";
                     else
-                    foreach (var q in Puncts)
+                    if (ch < 128)
+                    foreach (var q in PunctsByFirst[ch])
                         if (At(src, i, q)) { p = q; break; }
                     if (p == null) throw new SlimCsException($"使えない文字 '{ch}' です", i);
                     i += p.Length;
@@ -416,10 +441,10 @@ namespace SlimCs
         {
             var t = LexNumberCore(src, ref i, out int digitsEnd);
             // a letter or digit right after the number: a suffix that does not exist (1.5L, 5x)
-            if (i < src.Length && (char.IsLetterOrDigit(src[i]) || src[i] == '_'))
+            if (i < src.Length && (IdPart(src[i]) || src[i] == '_'))
             {
                 int e = i;
-                while (e < src.Length && (char.IsLetterOrDigit(src[e]) || src[e] == '_')) e++;
+                while (e < src.Length && (IdPart(src[e]) || src[e] == '_')) e++;
                 throw new SlimCsException($"数値の接尾辞 '{src.Slice(digitsEnd, e - digitsEnd).ToString()}' は使えません", digitsEnd);
             }
             return t;
@@ -465,17 +490,17 @@ namespace SlimCs
                 return IntToken(src, ref i, bv, start);
             }
             bool real = false;
-            while (i < n && (char.IsDigit(src[i]) || src[i] == '_')) i++;
-            if (i + 1 < n && src[i] == '.' && char.IsDigit(src[i + 1]))
+            while (i < n && (Digit(src[i]) || src[i] == '_')) i++;
+            if (i + 1 < n && src[i] == '.' && Digit(src[i + 1]))
             {
                 real = true; i++;
-                while (i < n && (char.IsDigit(src[i]) || src[i] == '_')) i++;
+                while (i < n && (Digit(src[i]) || src[i] == '_')) i++;
             }
             if (i < n && (src[i] == 'e' || src[i] == 'E'))
             {
                 real = true; i++;
                 if (i < n && (src[i] == '+' || src[i] == '-')) i++;
-                while (i < n && char.IsDigit(src[i])) i++;
+                while (i < n && Digit(src[i])) i++;
             }
             digitsEnd = i;
             var raw = src.Slice(start, i - start);

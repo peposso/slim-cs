@@ -167,7 +167,7 @@ namespace SlimCs
             {
                 // T?: Nullable<T> of a value type (a reference type stays itself)
                 var inner = ResolveType(name.Substring(0, name.Length - 1));
-                return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? typeof(Nullable<>).MakeGenericType(ScriptTypes.Erase(inner)) : inner; // (a value struct: Nullable<BitsN>)
+                return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? Generic(typeof(Nullable<>), ScriptTypes.Erase(inner)) : inner; // (a value struct: Nullable<BitsN>)
             }
             int lt = name.IndexOf('<');
             if (lt > 0 && name.EndsWith(">", System.StringComparison.Ordinal))
@@ -430,6 +430,29 @@ namespace SlimCs
             return m;
         }
 
+        [ThreadStatic] static Dictionary<Type, MethodInfo?>? _invokes;
+
+        /// <summary>t.GetMethod("Invoke") per thread (a search by name: once per function and pass before, slow on IL2CPP).</summary>
+        internal static MethodInfo? InvokeOf(Type t)
+        {
+            var map = _invokes ??= new Dictionary<Type, MethodInfo?>();
+            if (!map.TryGetValue(t, out var m)) map[t] = m = t.GetMethod("Invoke");
+            return m;
+        }
+
+        // MakeGenericType, per thread (no lock): the delegate type of every script function was made again in each pass,
+        // and on IL2CPP that is a search of the metadata
+        [ThreadStatic] static Dictionary<(Type, Type, Type?, Type?, Type?), Type>? _generics;
+
+        internal static Type Generic(Type open, params Type[] args)
+        {
+            if (args.Length > 4) return open.MakeGenericType(args);
+            var key = (open, args[0], args.Length > 1 ? args[1] : null, args.Length > 2 ? args[2] : null, args.Length > 3 ? args[3] : null);
+            var map = _generics ??= new Dictionary<(Type, Type, Type?, Type?, Type?), Type>();
+            if (!map.TryGetValue(key, out var t)) map[key] = t = open.MakeGenericType(args);
+            return t;
+        }
+
         static readonly Dictionary<MethodBase, ParameterInfo[]> ParamCache = new Dictionary<MethodBase, ParameterInfo[]>();
 
         /// <summary>m.GetParameters(), cached (it copies the array on every call). Shared: do not change it.</summary>
@@ -562,7 +585,7 @@ namespace SlimCs
         int LambdaScore(LambdaExpr lam, ParameterInfo p)
         {
             var param = p.ParameterType;
-            var inv = param.GetMethod("Invoke")!; // the real delegate type's (a script type stands for ScriptObject / BitsN in it)
+            var inv = InvokeOf(param)!; // the real delegate type's (a script type stands for ScriptObject / BitsN in it)
             if (inv.ReturnType == TVoid) return 2;
             var ps = Params(inv);
             var types = new Type[ps.Length];
@@ -867,7 +890,7 @@ namespace SlimCs
                 var dt = Bind(c.Callee);
                 if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
                     throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
-                var inv = dt.GetMethod("Invoke")!;
+                var inv = InvokeOf(dt)!;
                 if (PickOverload(new[] { inv }, c.Args) == null)
                     throw new SlimCsException(Params(inv).Length != c.Args.Count ? $"ラムダの引数は {Params(inv).Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
                 if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"戻り値の型 '{inv.ReturnType}' は使えません", c.Pos);
@@ -964,7 +987,7 @@ namespace SlimCs
                     if (!(args[i] is LambdaExpr lam) || lam.Body == null) continue;
                     var pt = ps[i].ParameterType;
                     if (!pt.IsGenericType || !typeof(Delegate).IsAssignableFrom(pt.GetGenericTypeDefinition())) continue;
-                    var inv = pt.GetGenericTypeDefinition().GetMethod("Invoke")!;
+                    var inv = InvokeOf(pt.GetGenericTypeDefinition())!;
                     var defArgs = pt.GetGenericTypeDefinition().GetGenericArguments();
                     var useArgs = pt.GetGenericArguments();
                     var dmap = new Dictionary<Type, Type>();
@@ -1083,7 +1106,7 @@ namespace SlimCs
                         last = k; used[k] = true;
                         // typed as the parameter it fills (new C(null): T[] d picks this(d, 0) as C# does, not this(C other, int))
                         var cf = call.Func!;
-                        var cpt = cf.SigParams?[k] ?? Params(cf.DelegateType.GetMethod("Invoke")!)[k].ParameterType;
+                        var cpt = cf.SigParams?[k] ?? Params(InvokeOf(cf.DelegateType)!)[k].ParameterType;
                         var av = call.Args[k];
                         next.Args.Add(av.Type == cpt ? av : new CastExpr { Pos = av.Pos, To = cpt, Operand = av });
                     }

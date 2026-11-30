@@ -22,7 +22,7 @@ namespace SlimCs
             Type tt;
             try { tt = Bind(m.Target); } catch (SlimCsException) { return e; }
             if (!(tt is ScriptClassType sct) || sct.Class.MethodOwner(m.Name) == null || sct.Class.Fields.ContainsKey(m.Name) || sct.Class.Props.ContainsKey(m.Name)) return e;
-            var inv = target.GetMethod("Invoke");
+            var inv = InvokeOf(target);
             if (inv == null) return e;
             var ps = Params(inv);
             var lam = new LambdaExpr { Pos = e.Pos, DelegateType = target };
@@ -59,7 +59,7 @@ namespace SlimCs
         static bool LambdaFits(LambdaExpr lam, Type param)
         {
             if (!typeof(Delegate).IsAssignableFrom(param) || param == typeof(Delegate) || param == typeof(MulticastDelegate) || param.ContainsGenericParameters) return false;
-            var inv = param.GetMethod("Invoke");
+            var inv = InvokeOf(param);
             if (inv == null) return false;
             var ps = Params(inv);
             if (ps.Length != lam.Params.Count || ps.Length > 4) return false;
@@ -97,11 +97,11 @@ namespace SlimCs
                 throw new SlimCsException("ラムダの型が決まりません (デリゲート型の引数か変数に渡します)", lam.Pos);
             foreach (var t in types) if (!IsSupported(t)) throw new SlimCsException($"型 '{t}' は使えません", lam.Pos);
             var ret = InferLambdaReturn(lam, types);
-            if (ret == TVoid) return n == 0 ? ActionTypes[0] : ActionTypes[n].MakeGenericType(types);
+            if (ret == TVoid) return n == 0 ? ActionTypes[0] : Generic(ActionTypes[n], types);
             var args = new Type[n + 1];
             types.CopyTo(args, 0);
             args[n] = ret;
-            return FuncTypes[n].MakeGenericType(args);
+            return Generic(FuncTypes[n], args);
         }
 
         /// <summary>The type a lambda's body returns (void: none), from compiling a copy of it and throwing the code away.</summary>
@@ -138,7 +138,7 @@ namespace SlimCs
         void IntoLambda(LambdaExpr lam, int dst)
         {
             var dt = lam.DelegateType!;
-            var inv = dt.GetMethod("Invoke")!;
+            var inv = InvokeOf(dt)!;
             var ps = Params(inv);
             var ret = inv.ReturnType;
             // Func<ScriptObject, bool> standing for Func<Enemy, bool>: the parameters / result as the script's types
@@ -168,7 +168,7 @@ namespace SlimCs
         int CompileLambda(LambdaExpr lam, LambdaInfo info, Type[]? inferFor = null)
         {
             var dt = info.DelegateType;
-            var inv = dt.GetMethod("Invoke")!;
+            var inv = InvokeOf(dt)!;
             bool infer = inferFor != null; // the return type is not known: find it (the code is thrown away)
             var pts = inferFor ?? info.SigParams ?? Array.ConvertAll(Params(inv), p => p.ParameterType);
             var ret = info.SigRet ?? inv.ReturnType;
@@ -490,7 +490,7 @@ namespace SlimCs
             foreach (var n in names)
             {
                 var f = _locals[n].Func!;
-                var ps = f.SigParams ?? (Params(f.DelegateType.GetMethod("Invoke")!) is var pi ? Array.ConvertAll(pi, p => p.ParameterType) : null)!;
+                var ps = f.SigParams ?? (Params(InvokeOf(f.DelegateType)!) is var pi ? Array.ConvertAll(pi, p => p.ParameterType) : null)!;
                 if (f.SpanAt != null)
                 {
                     // a span parameter takes one argument: compare with its array type
@@ -509,7 +509,7 @@ namespace SlimCs
                     if (args[i] is LambdaExpr { DelegateType: null } la)
                     {
                         // a lambda: a delegate parameter taking as many arguments (its types come from the one picked)
-                        if (!(typeof(Delegate).IsAssignableFrom(ps[i]) && ps[i].GetMethod("Invoke") is System.Reflection.MethodInfo li && Params(li).Length == la.Params.Count)) ok = false;
+                        if (!(typeof(Delegate).IsAssignableFrom(ps[i]) && InvokeOf(ps[i]) is System.Reflection.MethodInfo li && Params(li).Length == la.Params.Count)) ok = false;
                         continue;
                     }
                     if (at == ps[i]) score++;
@@ -531,7 +531,7 @@ namespace SlimCs
             var erased = args.ConvertAll(ScriptTypes.Erase);
             foreach (var t in erased) if (!IsSupported(t)) throw new SlimCsException($"型 '{t}' は使えません", fd.Pos);
             var open = fd.IsVoid ? ActionTypes[n] : FuncTypes[n];
-            var dt = args.Count == 0 ? open : open.MakeGenericType(erased.ToArray());
+            var dt = args.Count == 0 ? open : Generic(open, erased.ToArray());
             lam.DelegateType = dt;
             lam.Type = dt;
             if (_locals.TryGetValue(fd.Name, out var same) && same.Func != null)
@@ -540,7 +540,7 @@ namespace SlimCs
                 if (!_overloads.TryGetValue(fd.Name, out var ovs)) _overloads[fd.Name] = ovs = new List<string> { fd.Name };
                 var spanAt = SpanParams(lam);
                 foreach (var o in ovs)
-                    if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(Params(_locals[o].Func!.DelegateType.GetMethod("Invoke")!), q => q.ParameterType), args.GetRange(0, n))
+                    if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(Params(InvokeOf(_locals[o].Func!.DelegateType)!), q => q.ParameterType), args.GetRange(0, n))
                         && System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SpanAt ?? new bool[n], spanAt ?? new bool[n])) // (M(Span<T>) beside M(T[], int, int))
                         throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
                 Undo(UndoKind.FuncName, fd, fd.Name);
@@ -590,7 +590,13 @@ namespace SlimCs
                 if (Inlinable(lam.Body, names)) fd.Info.InlineLam = lam;
             }
             fd.Info.Name = fd.Name;
-            if (fd.Info.InlineLam == null && BlockInlinable(fd, out fd.Info.NoInline)) fd.Info.InlineBlock = lam;
+            if (fd.Info.InlineLam == null)
+            {
+                // (the tree decides it: walked once, not in each pass)
+                if (fd.Inlinable == null) { fd.Inlinable = BlockInlinable(fd, out var why); fd.NotInlinableWhy = why; }
+                fd.Info.NoInline = fd.NotInlinableWhy;
+                if (fd.Inlinable == true) fd.Info.InlineBlock = lam;
+            }
 
             fd.Patch = _code.Count + 3;
             Emit(Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled

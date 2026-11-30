@@ -87,7 +87,7 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 | Expression.Compile | 式木の組み立てと `Compile` | 0.45 ms |
 | Jint | `Engine.PrepareScript`（構文解析） | 0.77 ms |
 | MoonSharp | `Script.LoadString` | 0.78 ms |
-| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **1.6 ms** |
+| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **1.3 ms** |
 | WACS | wasm の読み込みとインスタンス化 | 7.9 ms |
 
 - PuerTS（`Eval`）はコンパイルと実行を分けられないので外しています。HybridCLR は C# のコンパイルを事前に行います。
