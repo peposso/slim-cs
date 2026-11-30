@@ -1421,6 +1421,8 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   | `[0]` | 4000+ | 3000+ |
 
   Chains of 20000 levels stop with a `SlimCsException` both on a 1 MB thread and on the main thread.
+
+  Android ARM64 IL2CPP (after the emission split): `+1` 1630, `.ToString()` 830, `?:` 2040, `x = x = ...` 2040, `[0]` 4000+. Chains of 20000 levels stop with a `SlimCsException` on a 1 MB thread and on the main thread here too.
 - **Emission frames split as well.** Four changes, all compile time only:
   - The rare branches of `Binary` moved to their own methods: `??` (`Coalesce`), `&&` / `||` (`Logic`), and the fused float and int forms (`FusedFloat`, `FusedInt`).
   - `EmitCallRaw` keeps only the receiver part; the call itself moved to `EmitCallTail`.
