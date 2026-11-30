@@ -20,6 +20,8 @@ Console.WriteLine(r);   // --> 3
 Func<float, float> f = SlimScript.Compile<float, float>("x", "x * x + 1");
 Console.WriteLine(f(2));   // --> 5
 Action<Transform> move = SlimScript.CompileAction<Transform>("t", "t.position += Vector3.up;");
+move(transform);   // transform.position が (0, 0, 0) なら
+Console.WriteLine(transform.position);   // --> (0.00, 1.00, 0.00)
 
 // ホストの値を渡す・上限を決める（インスタンスを使う）
 var engine = new SlimScript { MaxSteps = 1_000_000, MaxDepth = 200 };   // 無限ループ・深い再帰を止める
