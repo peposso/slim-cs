@@ -58,17 +58,17 @@ C# の文法のサブセットです（クラス、struct、ジェネリック�
 
 IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）で、同じ処理をネイティブの C# と比べた時間です（2026-11-29、`unity/run-perf.ps1`）。
 
-| Workload | 内容 | Native | SlimCs | 倍率 |
+| Workload | 内容 | Native | SlimCs | 速さ（Native = 100%） |
 |---|---|---|---|---|
-| Vector3 | `Vector3` の演算 100k 回（生成ラッパー） | 0.32 ms | 0.84 ms | 2.7x |
-| Dict | `Dictionary<string, int>` の集計 | 4.3 ms | 10.9 ms | 2.5x |
-| Png | BigGustave（無改変の OSS）で PNG を作って読む | 1.5 ms | 5.4 ms | 3.7x |
-| QSort | クイックソート | 11.4 ms | 47.1 ms | 4.1x |
-| BinTrees | 木の生成と走査（再帰） | 29.9 ms | 141 ms | 4.7x |
-| MiniRay | C のレイマーチャーの移植（呼び出し・`Vector3`・`MathF`） | 31.7 ms | 143 ms | 4.5x |
-| MiniJson | MiniJSON（無改変の OSS）でパースと書き出し | 13.2 ms | 95.5 ms | 7.2x |
-| Stb | SafeStbImageSharp（無改変の OSS）で JPEG / PNG をデコード | 1.7 ms | 15.1 ms | 9.1x |
-| Loop | 整数の単純なループ | 0.16 ms | 2.3 ms | 14x |
+| Vector3 | `Vector3` の演算 100k 回（生成ラッパー） | 0.32 ms | 0.84 ms | 38% |
+| Dict | `Dictionary<string, int>` の集計 | 4.3 ms | 10.9 ms | 39% |
+| Png | BigGustave（無改変の OSS）で PNG を作って読む | 1.5 ms | 5.4 ms | 28% |
+| QSort | クイックソート | 11.4 ms | 47.1 ms | 24% |
+| BinTrees | 木の生成と走査（再帰） | 29.9 ms | 141 ms | 21% |
+| MiniRay | C のレイマーチャーの移植（呼び出し・`Vector3`・`MathF`） | 31.7 ms | 143 ms | 22% |
+| MiniJson | MiniJSON（無改変の OSS）でパースと書き出し | 13.2 ms | 95.5 ms | 14% |
+| Stb | SafeStbImageSharp（無改変の OSS）で JPEG / PNG をデコード | 1.7 ms | 15.1 ms | 11% |
+| Loop | 整数の単純なループ | 0.16 ms | 2.3 ms | 7% |
 
 同じ計測での他のスクリプトエンジンとの比較（短いほど速い）:
 
