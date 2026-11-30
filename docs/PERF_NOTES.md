@@ -1444,7 +1444,7 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 ## MoonSharp on IL2CPP (2026-11-30, Win64, Loop / Fib / Call)
 
 - MoonSharp 2.0 (NuGet, lib/net40-client) runs unmodified on IL2CPP. Loop 376 ms, Fib 479 ms, Call 950 ms
-  (SlimCs 2.4 / 2.9 / 7.0 ms; Lua-CSharp 66 / 62 / 679 ms). Its tree-walking-ish VM over boxed DynValue is ~6x slower
+  (SlimCs 2.4 / 2.9 / 7.0 ms; Lua-CSharp 66 / 62 / 679 ms). Its bytecode VM over DynValue (a class: allocations per number) is ~6x slower
   than Lua-CSharp on loops; per call both pay hundreds of ns (DynValue / LuaValue argument arrays, async machinery).
 - `./unity/run-perf.ps1 -Workloads Loop,Fib,Call` passes a PowerShell array, which reaches the player as "Loop Fib Call"
   and matches only the first name: quote it (`-Workloads 'Loop,Fib,Call'`).
