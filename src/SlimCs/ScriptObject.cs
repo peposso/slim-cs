@@ -28,6 +28,27 @@ namespace SlimCs
         public override string ToString() => Name;
 
         internal ScriptType? Base; // a script base class (its fields first, at the same places)
+        internal List<ScriptType>? Interfaces; // the script interfaces it lists (an interface: the ones it extends)
+        internal bool IsInterface;
+        internal List<Type>? HostInterfaces; // host interfaces it lists (erased): its objects pass as them wrapped (ScriptAdapters)
+
+        internal bool ImplementsHost(Type erased)
+        {
+            for (var k = this; k != null; k = k.Base)
+                if (k.HostInterfaces != null) foreach (var i in k.HostInterfaces) if (i == erased || erased.IsAssignableFrom(i)) return true;
+            return false;
+        }
+
+        /// <summary>This class, a base or an interface of either is t: a value of this class passes as a t.</summary>
+        internal bool Is(ScriptType t)
+        {
+            for (var k = this; k != null; k = k.Base)
+            {
+                if (ReferenceEquals(k, t)) return true;
+                if (k.Interfaces != null) foreach (var i in k.Interfaces) if (i.Is(t)) return true;
+            }
+            return false;
+        }
         internal int InlineValUsed, InlineRefsUsed; // inline bytes / references the fields took (a derived class goes on after them)
 
         internal readonly HashSet<string> Virtuals = new HashSet<string>(); // methods declared virtual / override / abstract here
@@ -45,6 +66,7 @@ namespace SlimCs
         internal ScriptType? MethodOwner(string name)
         {
             for (var t = this; t != null; t = t.Base) if (t.MethodIndex.ContainsKey(name)) return t;
+            if (IsInterface && Interfaces != null) foreach (var i in Interfaces) if (i.MethodOwner(name) is ScriptType o) return o; // an extended interface's
             return null;
         }
 
@@ -309,14 +331,14 @@ namespace SlimCs
         public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
         public override bool IsAssignableFrom(Type? c)
         {
-            for (var k = (c as ScriptClassType)?.Class; k != null; k = k.Base) if (ReferenceEquals(Class, k)) return true; // a derived class too
+            if (c is ScriptClassType sc && sc.Class.Is(Class)) return true; // a derived class / an implementing one too
             if (Class.Value != null && c == Class.Value) return true; // a boxed value (object is Pixel: a BitsN of that size)
             return false;
         }
         /// <summary>`o is C` / `o as C` (Op.IsInst / AsRef): a script object of this class or one derived from it.</summary>
         public override bool IsInstanceOfType(object? o)
         {
-            if (o is ScriptObject so) { for (var k = so.Type; k != null; k = k.Base) if (ReferenceEquals(Class, k)) return true; return false; }
+            if (o is ScriptObject so) return so.Type.Is(Class);
             return Class.Value != null && o != null && o.GetType() == Class.Value; // a boxed value struct
         }
         public override string ToString() => Class.Name;
@@ -326,8 +348,10 @@ namespace SlimCs
     /// <summary>`T[]` of a script class T: a ScriptObject[] at run time that remembers T.</summary>
     internal sealed class ScriptArrayType : TypeDelegator
     {
-        readonly ScriptClassType _elem;
-        public ScriptArrayType(ScriptClassType e, Type runtime) : base(runtime) { _elem = e; }
+        readonly Type _elem; // a ScriptClassType, or a ScriptArrayType (T[][]: ScriptObject[][] at run time)
+        ScriptArrayType? _array;
+        public ScriptArrayType(Type e, Type runtime) : base(runtime) { _elem = e; }
+        public override Type MakeArrayType() => _array ??= new ScriptArrayType(this, UnderlyingSystemType.MakeArrayType());
         public override string Name => _elem.Name + "[]";
         public override string? FullName => Name;
         public override string? Namespace => null;

@@ -159,6 +159,7 @@ namespace SlimCs
     {
         public string Name = "";
         public bool IsStruct; // a mutable struct (value semantics: Compiler.StructValue)
+        public bool IsInterface; // an interface: abstract members only (Parser.Scan), classes list it among their bases
         public string? BaseClass; // a script base class (fields and methods inherited; calls are not virtual)
         public List<(string? TypeName, Type? Type, string Name, int Pos)> Fields = new List<(string?, Type?, string, int)>();
         public List<(string Name, FuncDeclStmt Func)> Methods = new List<(string, FuncDeclStmt)>(); // ".ctor" included

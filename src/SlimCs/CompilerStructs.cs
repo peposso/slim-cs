@@ -147,16 +147,17 @@ namespace SlimCs
         {
             bool isVirtual = false;
             for (var t = st; t != null; t = t.Base) if (t.Virtuals.Contains(m)) { isVirtual = true; break; }
+            if (st.IsInterface || owner.IsInterface) isVirtual = true; // (a member of an interface it extends)
             if (!isVirtual) return;
             var branches = new List<(ScriptType, CallExpr)>();
             var known = new List<ScriptType>();
             var impls = new Dictionary<ScriptType, List<ScriptType>>();
             foreach (var k in _classList)
             {
-                bool derived = false;
-                for (var t = k; t != null; t = t.Base) if (ReferenceEquals(t, st)) { derived = true; break; }
-                if (!derived) continue;
-                var impl = k.MethodOwner(m)!;
+                if (k.IsInterface || !k.Is(st)) continue;
+                var impl = k.MethodOwner(m);
+                if (impl == null) continue; // (an abstract class that leaves it to the classes derived from it)
+                if (!ReferenceEquals(impl, owner) && !TakesArgs(impl.Name + "." + m, c.Args.Count)) continue; // another overload's override (M(a, b) beside abstract M(a, b, c))
                 if (ReferenceEquals(impl, owner)) { known.Add(k); continue; }
                 if (!impls.TryGetValue(impl, out var ks)) impls[impl] = ks = new List<ScriptType>();
                 ks.Add(k);
@@ -171,13 +172,46 @@ namespace SlimCs
                     for (int i = 1; i < c.Args.Count; i++) bc.Args.Add(c.Args[i]);
                     branches.Add((k, bc));
                 }
+            bool byRef = false;
+            for (int i = 1; i < c.Args.Count; i++) if (c.Args[i] is RefArgExpr { Mod: not "in" } || c.Args[i] is SpanExpr) byRef = true; // (a span: three arguments, ExpandSpanArgs)
+            if (byRef)
+            {
+                // out / ref arguments: the cells are made per call (ExpandRefArgs), which a delegate call cannot do; a class another
+                // compile declared runs the declared method
+                var dn = owner.Name + "." + m;
+                if (_overloads.TryGetValue(dn, out var dovs)) dn = PickScriptOverload(dovs, c.Args, c.Pos);
+                var dc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = new NameExpr { Pos = c.Pos, Name = dn } };
+                dc.Args.Add(c.Recv);
+                for (int i = 1; i < c.Args.Count; i++) dc.Args.Add(c.Args[i]);
+                c.Branches = branches; c.Known = known; c.Fallback = dc;
+                return;
+            }
             // a class another compile declared: its method table (a delegate of the declared method's type)
-            var fb = new CallExpr { Pos = c.Pos, Callee = new CastExpr { Pos = c.Pos, To = _locals[owner.Name + "." + m].Type, Operand = new CallExpr { Pos = c.Pos,
+            var declared = owner.Name + "." + m;
+            if (_overloads.TryGetValue(declared, out var ovs)) declared = PickScriptOverload(ovs, c.Args, c.Pos); // (the one these arguments take)
+            var fb = new CallExpr { Pos = c.Pos, Callee = new CastExpr { Pos = c.Pos, To = _locals[declared].Type, Operand = new CallExpr { Pos = c.Pos,
                 Callee = new MemberExpr { Pos = c.Pos, Target = new NameExpr { Pos = c.Pos, Name = "SlimCs.ScriptType" }, Name = "VirtualOf" },
                 Args = { c.Recv, new LitExpr { Pos = c.Pos, Value = m, Type = typeof(string) } } } } };
             fb.Args.Add(c.Recv);
             for (int i = 1; i < c.Args.Count; i++) fb.Args.Add(c.Args[i]);
             c.Branches = branches; c.Known = known; c.Fallback = fb;
+        }
+
+        /// <summary>The script function (or one of its overloads) has n parameters (`this` included).</summary>
+        bool TakesArgs(string name, int n)
+        {
+            if (_overloads.TryGetValue(name, out var ovs)) { foreach (var o in ovs) if (TakesArgs1(o, n)) return true; return false; }
+            return TakesArgs1(name, n);
+        }
+
+        bool TakesArgs1(string name, int n)
+        {
+            if (!_locals.TryGetValue(name, out var l) || l.Func == null) return false;
+            int k = 0;
+            foreach (var _ in Params(l.Type.GetMethod("Invoke")!)) k++;
+            if (l.Func.SpanAt != null) foreach (var sp in l.Func.SpanAt) if (sp) k -= 2;
+            if (l.Func.ElemAt != null) foreach (var ep in l.Func.ElemAt) if (ep) k -= 1;
+            return k == n || l.Func.Defaults != null && n < k;
         }
 
         /// <summary>A virtual call: the receiver once, then the class tests and one call per branch.</summary>

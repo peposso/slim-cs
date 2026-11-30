@@ -1341,3 +1341,20 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - Found on the way: Compiler.Walk did not go into switch sections (labels / bodies: a tuple holding lists), so the
   analyses built on it (in-place struct changes, names captured by lambdas, ...) missed code inside a switch.
   AstWalkTests now generates the walk for lists inside tuples too.
+
+## NVorbis (2026-11-30)
+
+- NVorbis (a managed Ogg Vorbis decoder, 52 files / 7.3k lines, unmodified) compiles in ~0.4 s and decodes every
+  file of its TestFiles/ to the same samples as on .NET (ProjectTests.NVorbis_Decodes keeps two of them).
+- CoreCLR, the whole decode of a file (first run, so the native times include JIT):
+
+  | File | Native | SlimCs | Ratio |
+  |---|---|---|---|
+  | 2test.ogg (316k samples) | 20 ms | 132 ms | 6.6x |
+  | 3test.ogg (576k x2) | 50 ms | 340 ms | 6.8x |
+  | issue28test.ogg (5.5M x2) | 257 ms | 2580 ms | 10x |
+  | issue40test.ogg (2.6M x2) | 57 ms | 1065 ms | 19x |
+
+- Calls through a script interface are the virtual-call branches (a type test per implementing class, then a direct
+  call), so IFloor / IResidue (two or three classes each) cost a compare or two per call. The MDCT's `ref float` locals
+  become array + index pairs (bounds-checked element accesses instead of Unsafe.Add pointer steps).

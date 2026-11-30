@@ -76,6 +76,7 @@ namespace SlimCs
             public Dictionary<string, string> Base = new Dictionary<string, string>(); // class -> its first base type name
             // per class: its member names (instance / static), read off the tokens (a derived class sees its base's)
             public Dictionary<string, (HashSet<string> Inst, HashSet<string> Static)> Members = new Dictionary<string, (HashSet<string>, HashSet<string>)>();
+            public HashSet<string> Interfaces = new HashSet<string>(); // interfaces (rewritten to classes of abstract members)
             public HashSet<string> Namespaces = new HashSet<string>(); // every part of a declared namespace (N.Json is Json)
             public Dictionary<string, Dictionary<string, int>> Enums = new Dictionary<string, Dictionary<string, int>>();
         }
@@ -126,30 +127,160 @@ namespace SlimCs
             _ => null,
         };
 
+        /// <summary>
+        /// `R I.M(...)` / `R I&lt;T&gt;.M(...)` in a class body: the method M (no qualifier). When the class has another M
+        /// (`IEnumerator IEnumerable.GetEnumerator()` beside the generic one) the explicit one is dropped: scripts call the other.
+        /// </summary>
+        static void ExplicitImpls(List<Token> t)
+        {
+            for (int i = 0; i + 1 < t.Count; i++)
+            {
+                if (!(t[i].Kind == Tk.Ident && t[i].Text == "class" && t[i + 1].Kind == Tk.Ident)) continue;
+                int open = i + 2;
+                while (open < t.Count && !(t[open].Kind == Tk.Punct && (t[open].Text == "{" || t[open].Text == ";"))) open++;
+                if (open >= t.Count || t[open].Text != "{") continue;
+                var names = new Dictionary<string, int>();
+                var found = new List<(int Start, int Dot, int Name)>(); // qualifier start, the dot, the method name
+                int depth = 0, end = open;
+                for (int k = open; k < t.Count; k++)
+                {
+                    var x = t[k];
+                    if (x.Kind == Tk.Punct && (x.Text == "{" || x.Text == "(" || x.Text == "[")) { depth++; continue; }
+                    if (x.Kind == Tk.Punct && (x.Text == "}" || x.Text == ")" || x.Text == "]")) { if (--depth == 0) { end = k; break; } continue; }
+                    if (depth != 1 || x.Kind != Tk.Ident) continue;
+                    if (k + 1 < t.Count && t[k + 1].Kind == Tk.Punct && t[k + 1].Text == "(" && k > 0 && t[k - 1].Text != ".")
+                        names[x.Text] = names.TryGetValue(x.Text, out var c) ? c + 1 : 1;
+                    // the qualifier: I [<...>] . Name (   after a type (an identifier, `>`, `]`, `?`)
+                    if (x.Text.Length < 2 || x.Text[0] != 'I' || !char.IsUpper(x.Text[1])) continue;
+                    int qs = k; // Contracts.IFoo.M: the qualifier starts at Contracts
+                    while (qs >= 2 && t[qs - 1].Text == "." && t[qs - 2].Kind == Tk.Ident) qs -= 2;
+                    var prev = t[qs - 1];
+                    if (!(prev.Kind == Tk.Ident || prev.Kind == Tk.Keyword || prev.Text == ">" || prev.Text == "]" || prev.Text == "?")) continue;
+                    int q = k + 1;
+                    if (q < t.Count && t[q].Text == "<") { int d = 0; for (; q < t.Count; q++) { if (t[q].Text == "<") d++; else if (t[q].Text == ">" && --d == 0) break; else if (t[q].Text == ">>") { d -= 2; if (d <= 0) break; } } q++; }
+                    if (q + 2 < t.Count && t[q].Text == "." && t[q + 1].Kind == Tk.Ident && t[q + 2].Text == "(") found.Add((qs, q, q + 1));
+                }
+                for (int f = found.Count - 1; f >= 0; f--)
+                {
+                    var (start, dot, name) = found[f];
+                    if (names.TryGetValue(t[name].Text, out var n) && n > 0)
+                    {
+                        // drop the whole member: from its return type (after the previous member) to its body's end
+                        int from = start - 1;
+                        while (from > open && !(t[from - 1].Kind == Tk.Punct && (t[from - 1].Text == "}" || t[from - 1].Text == ";" || t[from - 1].Text == "{" || t[from - 1].Text == "]"))) from--;
+                        int to = name + 1, d = 0;
+                        for (; to < t.Count; to++) { if (t[to].Text == "(") d++; else if (t[to].Text == ")" && --d == 0) break; }
+                        to++;
+                        if (to < t.Count && t[to].Text == "{") { d = 0; for (; to < t.Count; to++) { if (t[to].Text == "{") d++; else if (t[to].Text == "}" && --d == 0) break; } }
+                        else while (to < t.Count && t[to].Text != ";") to++;
+                        t.RemoveRange(from, to - from + 1);
+                    }
+                    else t.RemoveRange(start, dot - start + 1);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Nested classes are top-level ones. When two share a name (Floor0.Data, Floor1.Data), each nested one is renamed Outer+Name:
+        /// inside its outer class Name is it, outside Outer.Name is.
+        /// </summary>
+        static void NestedNames(List<Token> t)
+        {
+            var decls = new List<(int At, int Open, int Close, int Parent)>(); // the name token, the body's braces, the enclosing class (-1)
+            var stack = new List<int>(); // (class decl index, depth of its body)
+            var bodyDepth = new List<int>();
+            int depth = 0;
+            for (int i = 0; i < t.Count; i++)
+            {
+                var x = t[i];
+                if (x.Kind == Tk.Ident && (x.Text == "class" || x.Text == "enum") && i + 1 < t.Count && t[i + 1].Kind == Tk.Ident && !(i > 0 && t[i - 1].Text == "."))
+                {
+                    int open = i + 2;
+                    while (open < t.Count && !(t[open].Kind == Tk.Punct && (t[open].Text == "{" || t[open].Text == ";"))) open++;
+                    if (open < t.Count && t[open].Text == "{") decls.Add((i + 1, open, -1, stack.Count > 0 ? stack[stack.Count - 1] : -1));
+                    continue;
+                }
+                if (x.Kind != Tk.Punct) continue;
+                if (x.Text == "{")
+                {
+                    depth++;
+                    if (decls.Count > 0 && decls[decls.Count - 1].Open == i) { stack.Add(decls.Count - 1); bodyDepth.Add(depth); }
+                }
+                else if (x.Text == "}")
+                {
+                    if (bodyDepth.Count > 0 && bodyDepth[bodyDepth.Count - 1] == depth)
+                    {
+                        int d = stack[stack.Count - 1];
+                        decls[d] = (decls[d].At, decls[d].Open, i, decls[d].Parent);
+                        stack.RemoveAt(stack.Count - 1); bodyDepth.RemoveAt(bodyDepth.Count - 1);
+                    }
+                    depth--;
+                }
+            }
+            var count = new Dictionary<string, int>();
+            foreach (var d in decls) count[t[d.At].Text] = count.TryGetValue(t[d.At].Text, out var c) ? c + 1 : 1;
+            var renames = new List<(int From, int To, string Name, string Outer, string New)>();
+            foreach (var d in decls)
+            {
+                if (d.Parent < 0 || count[t[d.At].Text] < 2) continue;
+                var par = decls[d.Parent];
+                string name = t[d.At].Text, outer = t[par.At].Text;
+                renames.Add((par.Open, par.Close, name, outer, outer + "+" + name));
+            }
+            if (renames.Count == 0) return;
+            // inside the outer class: Name (not after a dot); anywhere: Outer.Name
+            var rn = new Token?[t.Count];
+            foreach (var (from, to, name, _, nw) in renames)
+                for (int k = from; k <= to && k < t.Count; k++)
+                    if (t[k].Kind == Tk.Ident && t[k].Text == name && !(k > 0 && t[k - 1].Text == ".")) rn[k] = new Token(Tk.Ident, nw, null, t[k].Pos);
+            for (int k = 0; k < t.Count; k++) if (rn[k] is Token r) t[k] = r;
+            foreach (var (_, _, name, outer, nw) in renames)
+                for (int k = 0; k + 2 < t.Count; k++)
+                    if (t[k].Kind == Tk.Ident && t[k].Text == outer && t[k + 1].Text == "." && t[k + 2].Kind == Tk.Ident && t[k + 2].Text == name)
+                    { t[k] = new Token(Tk.Ident, nw, null, t[k].Pos); t.RemoveRange(k + 1, 2); }
+        }
+
         static ScanInfo Scan(List<Token> t)
         {
             // `readonly struct S` is a struct like any other (unmanaged fields: held as its bytes, Compiler.DeclareValueStructs)
-            // `interface I { R M(...); }`: a class whose methods throw (scripts can only pass null as an I; there is no dispatch)
+            // `interface I { R M(...); T P { get; } T this[..] { get; } }`: a class whose members are all abstract (their bodies
+            // throw; calls go by the object's class: Compiler.VirtualCall). A class lists it among its bases (ScriptType.Interfaces).
+            // Events in an interface are dropped (scripts do not raise or subscribe to them through it).
+            var interfaces = new HashSet<string>();
             for (int i = 0; i + 2 < t.Count; i++)
             {
                 if (!(t[i].Kind == Tk.Ident && t[i].Text == "interface" && t[i + 1].Kind == Tk.Ident)) continue;
                 t[i] = new Token(Tk.Ident, "class", null, t[i].Pos);
+                interfaces.Add(t[i + 1].Text);
                 int k = i + 2;
-                while (k < t.Count && t[k].Text != "{") k++;
-                for (int depth = 0, paren = 0; k < t.Count; k++)
+                bool disposable = false;
+                while (k < t.Count && t[k].Text != "{") { if (t[k].Text == "IDisposable") disposable = true; k++; }
+                if (disposable && k < t.Count)
                 {
-                    if (t[k].Kind != Tk.Punct) continue;
-                    if (t[k].Text == "{") depth++;
-                    else if (t[k].Text == "}") { if (--depth == 0) break; }
-                    else if (t[k].Text == "(") paren++;
-                    else if (t[k].Text == ")") paren--;
-                    else if (t[k].Text == ";" && depth == 1 && paren == 0 && t[k - 1].Text == ")")
+                    // `interface I : IDisposable`: I.Dispose() is called on its objects (each class implements it)
+                    var d = Lexer.Lex("void Dispose();");
+                    d.RemoveAt(d.Count - 1);
+                    for (int b = 0; b < d.Count; b++) d[b] = new Token(d[b].Kind, d[b].Text, d[b].Value, t[k].Pos);
+                    t.InsertRange(k + 1, d);
+                }
+                bool start = true;
+                for (int depth = 0; k < t.Count; k++)
+                {
+                    var x = t[k];
+                    if (x.Kind == Tk.Punct && x.Text == "{") { depth++; if (depth == 1) start = true; continue; }
+                    if (x.Kind == Tk.Punct && x.Text == "}") { if (--depth == 0) break; if (depth == 1) start = true; continue; }
+                    if (depth != 1) continue;
+                    if (x.Kind == Tk.Punct && x.Text == ";") { start = true; continue; }
+                    if (!start) continue;
+                    if (x.Kind == Tk.Punct && x.Text == "[") { int d = 0; for (; k < t.Count; k++) { if (t[k].Text == "[") d++; else if (t[k].Text == "]" && --d == 0) break; } continue; } // an attribute
+                    start = false;
+                    if (x.Kind == Tk.Ident && x.Text == "event")
                     {
-                        var body = Lexer.Lex("{ throw new System.NotSupportedException(\"interface method\"); }");
-                        body.RemoveAt(body.Count - 1); // Eof
-                        for (int b = 0; b < body.Count; b++) body[b] = new Token(body[b].Kind, body[b].Text, body[b].Value, t[k].Pos);
-                        t.RemoveAt(k); t.InsertRange(k, body); k += body.Count - 1;
+                        int e = k; while (e < t.Count && t[e].Text != ";") e++;
+                        t.RemoveRange(k, e - k + 1); k--; start = true;
+                        continue;
                     }
+                    t.Insert(k, new Token(Tk.Ident, "abstract", null, x.Pos)); k++;
                 }
             }
             // `static R operator +(A a, B b)`: a static method op_Addition (unary - / + with one parameter: op_UnaryNegation / op_UnaryPlus)
@@ -169,7 +300,9 @@ namespace SlimCs
                     t.RemoveAt(i + 1);
                 }
             }
-            var s = new ScanInfo();
+            ExplicitImpls(t);
+            NestedNames(t);
+            var s = new ScanInfo { Interfaces = interfaces };
             // `struct S` (not readonly / ref): a class with value semantics
             for (int i = 0; i + 1 < t.Count; i++)
                 if (t[i].Kind == Tk.Ident && t[i].Text == "struct" && t[i + 1].Kind == Tk.Ident && !(i > 0 && t[i - 1].Text == "ref"))
@@ -271,6 +404,42 @@ namespace SlimCs
 
         // ---- spans: a span variable s is the locals s`a (the array / string), s`o (start) and s`n (length) ----
         ScopedSet? _spans; // span variables in scope
+        // ---- ref locals: `ref T x = ref a[i]` is the locals x`ra (the array) and x`ro (the index); x is x`ra[x`ro] ----
+        ScopedSet? _refs;
+
+        static IndexExpr RefElem(string name, int pos) => new IndexExpr { Pos = pos, Target = Nm(name + "`ra", pos), Args = { Nm(name + "`ro", pos) } };
+
+        /// <summary>`Unsafe.Add(ref a[i], k)`: a[i + k] (an element of the same array; the index is checked as any).</summary>
+        static Expr UnsafeAdd(CallExpr c)
+        {
+            if (!(c.Callee is MemberExpr { Name: "Add" or "Subtract" } m && (m.Target is NameExpr { Name: "Unsafe" or "System.Runtime.CompilerServices.Unsafe" }
+                || m.Target is MemberExpr { Name: "Unsafe" }) && c.Args.Count == 2 && c.Args[0] is RefArgExpr { Mod: "ref", Operand: IndexExpr { Args: { Count: 1 } } ix } && ix.Elem == null))
+                return c;
+            var k = m.Name == "Add" ? c.Args[1] : new UnaryExpr { Pos = c.Pos, Op = "-", Operand = c.Args[1] };
+            return new IndexExpr { Pos = c.Pos, Target = ix.Target, Args = { Plus(ix.Args[0], k) } };
+        }
+
+        /// <summary>`ref [readonly] T x = ref element;` (at `ref`).</summary>
+        Stmt RefLocal()
+        {
+            Next();
+            if (Cur.Kind == Tk.Ident && Cur.Text == "readonly") Next();
+            TypeRef(out _, out _);
+            var id = Next();
+            if (id.Kind != Tk.Ident) throw new SlimCsException("変数の名前が必要です", id.Pos);
+            Expect("=");
+            if (!(Cur.Kind == Tk.Keyword && Cur.Text == "ref")) throw new SlimCsException("ref ローカルは = ref ... で初期化します", Cur.Pos);
+            Next();
+            var e = Uncast(Expression());
+            Expect(";");
+            if (!(e is IndexExpr { Args: { Count: 1 } } ix)) throw new SlimCsException("ref ローカルが指せるのは配列の要素だけです", e.Pos);
+            var d = new DeclStmt { Pos = id.Pos };
+            d.Vars.Add((id.Text + "`ra", ix.Target, id.Pos));
+            d.Vars.Add((id.Text + "`ro", ix.Args[0], id.Pos));
+            (_refs ??= new ScopedSet()).Add(id.Text);
+            Declared(id.Text);
+            return d;
+        }
         readonly HashSet<string> _nullStructs = new HashSet<string>(); // parameters of type S? (S a script struct)
         Dictionary<string, string>? _cells; // out / ref parameters in scope: name -> element type name (x is x`r.Value)
 
@@ -284,13 +453,39 @@ namespace SlimCs
             if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
             string tn = ptn ?? TypeKeywordName(pt!);
             if (mod == "in") { lam.Params.Add((id.Text, ptn, pt, id.Pos)); Declared(id.Text); return true; }
+            if (mod == "ref" && MovesAlong(id.Text))
+            {
+                // `ref T x` the body moves along (Unsafe.Add(ref x, k)): an array and an index (Compiler.ExpandElemArgs)
+                lam.Params.Add((id.Text + "`ra", tn + "[]", null, id.Pos));
+                lam.Params.Add((id.Text + "`ro", "int", null, id.Pos));
+                (_refs ??= new ScopedSet()).Add(id.Text);
+                Declared(id.Text);
+                return true;
+            }
             lam.Params.Add((id.Text + "`r", "SlimCs.Ref<" + tn + ">", null, id.Pos));
             (_cells ??= new Dictionary<string, string>())[id.Text] = tn;
             Declared(id.Text);
             return true;
         }
 
-        static string TypeKeywordName(Type t) => t.IsArray ? TypeKeywordName(t.GetElementType()!) + "[]" : t.FullName!;
+        /// <summary>The function body after the parameter list has `Unsafe.Add(ref name, ...)`.</summary>
+        bool MovesAlong(string name)
+        {
+            int k = _p, depth = 1;
+            for (; depth > 0; k++) { var x = Peek(k - _p); if (x.Kind == Tk.Eof) return false; if (x.Text == "(") depth++; else if (x.Text == ")") depth--; }
+            if (Peek(k - _p).Text != "{") return false;
+            depth = 0;
+            for (; ; k++)
+            {
+                var x = Peek(k - _p);
+                if (x.Kind == Tk.Eof) return false;
+                if (x.Kind == Tk.Punct && x.Text == "{") depth++;
+                else if (x.Kind == Tk.Punct && x.Text == "}") { if (--depth == 0) return false; }
+                else if (x.Kind == Tk.Ident && x.Text == "Unsafe" && Peek(k - _p + 1).Text == "." && Peek(k - _p + 2).Text == "Add" && Peek(k - _p + 3).Text == "(" && Peek(k - _p + 4).Text == "ref" && Peek(k - _p + 5).Text == name) return true;
+            }
+        }
+
+        static string TypeKeywordName(Type t) => t.IsArray ? TypeKeywordName(t.GetElementType()!) + "[]" : Nullable.GetUnderlyingType(t) is Type u ? TypeKeywordName(u) + "?" : t.FullName!;
 
         /// <summary>x of an out / ref parameter: x`r.Value (cast back to a script class: the cell holds it erased).</summary>
         Expr CellUse(string name, int pos)
@@ -388,8 +583,9 @@ namespace SlimCs
             bool scope = Is("{") || (Cur.Kind == Tk.Keyword && (Cur.Text == "for" || Cur.Text == "foreach" || Cur.Text == "try" || Cur.Text == "using" || Cur.Text == "switch"));
             var sd = scope ? _declared : null; int md = sd?.Mark ?? 0;
             var ss = scope ? _spans : null; int ms = ss?.Mark ?? 0;
+            var rs = scope ? _refs : null; int mr = rs?.Mark ?? 0;
             try { return Statement2(topLevel); }
-            finally { _depth--; if (sd != null) { sd.Restore(md); _declared = sd; } if (ss != null) { ss.Restore(ms); _spans = ss; } }
+            finally { _depth--; if (sd != null) { sd.Restore(md); _declared = sd; } if (ss != null) { ss.Restore(ms); _spans = ss; } if (rs != null) { rs.Restore(mr); _refs = rs; } }
         }
 
         /// <summary>Skips attributes `[Flags]`, `[A(1), B]` in front of a declaration (they do nothing in scripts).</summary>
@@ -430,6 +626,17 @@ namespace SlimCs
                 if (Peek(dk).Text == "delegate" && !IsPunct(dk + 1, "(") && !IsPunct(dk + 1, "{")) { _p += dk; return DelegateDecl(); }
             }
             if ((Cur.Text == "unchecked" || Cur.Text == "checked") && Cur.Kind != Tk.Literal && IsPunct(1, "{")) Next();
+            if (Cur.Kind == Tk.Keyword && Cur.Text == "ref" && !IsPunct(1, "(")) return RefLocal();
+            if (Cur.Kind == Tk.Ident && _refs != null && _refs.Contains(Cur.Text) && IsPunct(1, "=") && Peek(2).Kind == Tk.Keyword && Peek(2).Text == "ref")
+            {
+                // x = ref element (of any array): x`ra = array; x`ro = index;
+                var x = Next(); Next(); Next();
+                if (!(Uncast(Expression()) is IndexExpr { Args: { Count: 1 } } r)) throw new SlimCsException("ref ローカルが指せるのは配列の要素だけです", x.Pos);
+                Expect(";");
+                return new BlockStmt { Pos = x.Pos, Body = {
+                    new ExprStmt { Pos = x.Pos, E = new AssignExpr { Pos = x.Pos, Op = "=", Target = Nm(x.Text + "`ra", x.Pos), Value = r.Target } },
+                    new ExprStmt { Pos = x.Pos, E = new AssignExpr { Pos = x.Pos, Op = "=", Target = Nm(x.Text + "`ro", x.Pos), Value = r.Args[0] } } } };
+            }
             if (Cur.Kind == Tk.Ident && Cur.Text == "const" && (Peek(1).Kind == Tk.Keyword || Peek(1).Kind == Tk.Ident) && Peek(2).Kind == Tk.Ident) Next(); // a local const: a variable // arithmetic is unchecked anyway (checked: not checked)
             var tok = Cur;
             int pos = tok.Pos;
@@ -777,9 +984,10 @@ namespace SlimCs
         FuncDeclStmt FuncDecl2()
         {
             var outerSpans = _spans; var outerCells = _cells;
-            _spans = null; _cells = null; // a local function cannot use the span variables around it (C# cannot capture them either)
+            var outerRefs = _refs;
+            _spans = null; _cells = null; _refs = null; // a local function cannot use the span variables around it (C# cannot capture them either)
             try { return FuncDecl3(); }
-            finally { _spans = outerSpans; _cells = outerCells; }
+            finally { _spans = outerSpans; _cells = outerCells; _refs = outerRefs; }
         }
 
         FuncDeclStmt FuncDecl3()
@@ -813,10 +1021,7 @@ namespace SlimCs
             if (Accept("=>")) { lam.BodyStart = _p; lam.Body = Expression(); Expect(";"); }
             else if (_abstractMember && Is(";"))
             {
-                var at = Next().Pos;
-                var nse = new NewExpr { Pos = at, TypeName = "System.NotSupportedException" };
-                nse.Args.Add(new LitExpr { Pos = at, Value = "abstract method " + fd.Name, Type = typeof(string) });
-                lam.Block = new BlockStmt { Pos = at, Body = { new ThrowStmt { Pos = at, Value = nse } } };
+                lam.Block = AbstractBody(fd.Name, Next().Pos);
             }
             else
             {
@@ -856,17 +1061,24 @@ namespace SlimCs
             return new EnumDeclStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
         }
 
-        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new" }; // override: of object (ToString, Equals): a script method script calls see
+        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new", "event" }; // event: a field-like event is a delegate field; override: of object (ToString, Equals): a script method script calls see
 
         /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
         Stmt ClassDecl()
         {
             Next(); // class
             var nameTok = Next();
-            var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text, IsStruct = ScanOf.Structs.Contains(nameTok.Text) };
+            var cd = new ClassDeclStmt { Pos = nameTok.Pos, Name = nameTok.Text, IsStruct = ScanOf.Structs.Contains(nameTok.Text), IsInterface = ScanOf.Interfaces.Contains(nameTok.Text) };
             if (Accept(":"))
-                do { TypeRef(out var bt, out var bn); cd.Bases.Add(bn ?? bt?.FullName ?? ""); } while (Accept(","));
-            if (cd.Bases.Count > 0 && ScanOf.Classes.Contains(cd.Bases[0])) cd.BaseClass = cd.Bases[0];
+                do
+                {
+                    TypeRef(out var bt, out var bn);
+                    var b = bn ?? bt?.FullName ?? "";
+                    int dot = b.LastIndexOf('.');
+                    if (dot >= 0 && b.IndexOf('<') < 0 && ScanOf.Classes.Contains(b.Substring(dot + 1))) b = b.Substring(dot + 1); // Contracts.IFoo: the script's IFoo
+                    cd.Bases.Add(b);
+                } while (Accept(","));
+            if (cd.Bases.Count > 0 && ScanOf.Classes.Contains(cd.Bases[0]) && !ScanOf.Interfaces.Contains(cd.Bases[0])) cd.BaseClass = cd.Bases[0];
             if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception") && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd);
             Expect("{");
             int start = _p;
@@ -909,7 +1121,7 @@ namespace SlimCs
         }
 
         /// <summary>`T this[int i] { get ... set ... }` / `=> expr`: the methods get_Item(i) / set_Item(i, value).</summary>
-        void Indexer(ClassDeclStmt cd, Type? ft, string? ftn)
+        void Indexer(ClassDeclStmt cd, Type? ft, string? ftn, bool isAbstract = false)
         {
             var at = Next(); // this
             Expect("[");
@@ -924,7 +1136,8 @@ namespace SlimCs
                 foreach (var p in ps) { lam.Params.Add(p); Declared(p.Item1); }
                 if (!isGet) { lam.Params.Add(("value", ftn, ft, pos)); Declared("value"); }
                 lam.ClassCtx = Ctx();
-                if (Accept("=>"))
+                if (isAbstract && Accept(";")) lam.Block = AbstractBody("this[]", pos);
+                else if (Accept("=>"))
                 {
                     if (isGet) { lam.BodyStart = _p; lam.Body = Expression(); }
                     else { var b = new BlockStmt { Pos = Cur.Pos }; var e = Expression(); b.Body.Add(new ExprStmt { Pos = e.Pos, E = e }); lam.Block = b; }
@@ -946,7 +1159,15 @@ namespace SlimCs
             }
         }
 
-        bool Property(ClassDeclStmt cd, Token pn, Type? ft, string? ftn, List<Stmt> inits)
+        /// <summary>`{ throw new NotSupportedException("abstract member X"); }`: the body of an abstract member (an override runs instead).</summary>
+        static BlockStmt AbstractBody(string name, int at)
+        {
+            var nse = new NewExpr { Pos = at, TypeName = "System.NotSupportedException" };
+            nse.Args.Add(new LitExpr { Pos = at, Value = "abstract member " + name, Type = typeof(string) });
+            return new BlockStmt { Pos = at, Body = { new ThrowStmt { Pos = at, Value = nse } } };
+        }
+
+        bool Property(ClassDeclStmt cd, Token pn, Type? ft, string? ftn, List<Stmt> inits, bool isAbstract = false)
         {
             FuncDeclStmt Accessor(string name, bool isGet, int pos)
             {
@@ -977,6 +1198,23 @@ namespace SlimCs
                 if (!Accept(";")) { auto = false; break; }
             }
             _p = save;
+            if (auto && isAbstract)
+            {
+                bool g = false, st = false;
+                while (!Accept("}"))
+                {
+                    while (Cur.Kind == Tk.Ident && Modifiers.Contains(Cur.Text)) Next();
+                    var acc = Next(); Expect(";");
+                    var sd = _declared; int md = sd?.Mark ?? 0;
+                    var f = Accessor((acc.Text == "get" ? "get_" : "set_") + pn.Text, acc.Text == "get", acc.Pos);
+                    f.Lambda.Block = AbstractBody(pn.Text, acc.Pos);
+                    if (sd != null) { sd.Restore(md); _declared = sd; }
+                    if (acc.Text == "get") g = true; else st = true;
+                    cd.Methods.Add((f.Name, f));
+                }
+                cd.Props.Add((ftn, ft, pn.Text, g, st, pn.Pos));
+                return true;
+            }
             if (auto) { while (!Accept("}")) Next(); return false; }
             bool hasGet = false, hasSet = false;
             while (!Accept("}"))
@@ -1003,6 +1241,36 @@ namespace SlimCs
         }
 
         Dictionary<string, string>? _statics;
+
+        /// <summary>A script interface the class lists (or one it extends) declares member name.</summary>
+        bool InterfaceMember(ClassDeclStmt cd, string name)
+        {
+            var seen = new HashSet<string>();
+            var todo = new List<string>(cd.Bases);
+            for (int i = 0; i < todo.Count; i++)
+            {
+                var b = todo[i];
+                if (!seen.Add(b) || !ScanOf.Interfaces.Contains(b)) continue;
+                if (ScanOf.Members.TryGetValue(b, out var m) && m.Inst.Contains(name)) return true;
+                if (ScanOf.Base.TryGetValue(b, out var bb)) todo.Add(bb);
+            }
+            return false;
+        }
+
+        /// <summary>get_P() =&gt; this.field; set_P(value) { this.field = value; }</summary>
+        void AutoAccessors(ClassDeclStmt cd, Token pn, Type? ft, string? ftn, string field)
+        {
+            int at = pn.Pos;
+            MemberExpr F() => new MemberExpr { Pos = at, Target = new NameExpr { Pos = at, Name = "this" }, Name = field };
+            var g = new FuncDeclStmt { Pos = at, Name = "get_" + pn.Text, ReturnType = ft, ReturnTypeName = ftn };
+            g.Lambda = new LambdaExpr { Pos = at, Tokens = _t, TokenStart = _p, Body = F(), ClassCtx = Ctx() };
+            var st = new FuncDeclStmt { Pos = at, Name = "set_" + pn.Text, IsVoid = true };
+            st.Lambda = new LambdaExpr { Pos = at, Tokens = _t, TokenStart = _p, ClassCtx = Ctx() };
+            st.Lambda.Params.Add(("value", ftn, ft, at));
+            st.Lambda.Block = new BlockStmt { Pos = at, Body = { new ExprStmt { Pos = at, E = new AssignExpr { Pos = at, Op = "=", Target = F(), Value = new NameExpr { Pos = at, Name = "value" } } } } };
+            cd.Methods.Add((g.Name, g)); cd.Methods.Add((st.Name, st));
+            cd.Props.Add((ftn, ft, pn.Text, true, true, at));
+        }
 
         void SkipBalanced()
         {
@@ -1061,7 +1329,7 @@ namespace SlimCs
                         Expect("(");
                         var prologue = new List<Stmt>();
                         var outerSpans = _spans; var outerCells = _cells;
-                        _spans = null; _cells = null;
+                        _spans = null; _cells = null; var outerRefs = _refs; _refs = null;
                         if (!Is(")"))
                             do
                             {
@@ -1104,7 +1372,7 @@ namespace SlimCs
                         }
                         if (chain != null) { ((BlockStmt)lam.Block).Body.Insert(0, new ExprStmt { Pos = chain.Pos, E = chain }); if (!baseChained.Contains(ctor)) chained.Add(ctor); }
                         AddPrologue(lam, prologue, true);
-                        _spans = outerSpans; _cells = outerCells;
+                        _spans = outerSpans; _cells = outerCells; _refs = outerRefs;
                         ctors.Add(ctor);
                         continue;
                     }
@@ -1119,18 +1387,33 @@ namespace SlimCs
                     }
                     // fields: Type a [= init], b [= init];   properties: Type P { get; set; } [= init]  /  Type P => expr;
                     TypeRef(out var ft, out var ftn);
-                    if (Cur.Text == "this" && IsPunct(1, "[")) { Indexer(cd, ft, ftn); continue; }
+                    bool isAbstract = _abstractMember; _abstractMember = false;
+                    int firstAcc = cd.Methods.Count;
+                    if (Cur.Text == "this" && IsPunct(1, "["))
+                    {
+                        Indexer(cd, ft, ftn, isAbstract);
+                        if (isVirtual) for (int i = firstAcc; i < cd.Methods.Count; i++) cd.Methods[i].Func.IsVirtual = true;
+                        continue;
+                    }
                     if (Cur.Kind == Tk.Ident && (IsPunct(1, "{") || IsPunct(1, "=>")))
                     {
                         var pn = Next();
                         members.Add(pn.Text);
-                        if (Property(cd, pn, ft, ftn, inits)) continue; // with accessor bodies
-                        // auto property: a field (and its initializer)
-                        cd.Fields.Add((ftn, ft, pn.Text, pn.Pos));
+                        if (Property(cd, pn, ft, ftn, inits, isAbstract)) // with accessor bodies (abstract: accessors that throw)
+                        {
+                            if (isVirtual) for (int i = firstAcc; i < cd.Methods.Count; i++) cd.Methods[i].Func.IsVirtual = true;
+                            continue;
+                        }
+                        // auto property: a field (and its initializer); one an interface declares: a field <P>k and accessors
+                        // (calls through the interface go to get_P / set_P: Compiler.VirtualCall)
+                        bool viaIface = InterfaceMember(cd, pn.Text);
+                        string field = viaIface ? "<" + pn.Text + ">k" : pn.Text;
+                        cd.Fields.Add((ftn, ft, field, pn.Pos));
+                        if (viaIface) AutoAccessors(cd, pn, ft, ftn, field);
                         if (Accept("="))
                         {
                             var init = Expression();
-                            var target = new MemberExpr { Pos = pn.Pos, Target = new NameExpr { Pos = pn.Pos, Name = "this" }, Name = pn.Text };
+                            var target = new MemberExpr { Pos = pn.Pos, Target = new NameExpr { Pos = pn.Pos, Name = "this" }, Name = field };
                             inits.Add(new ExprStmt { Pos = pn.Pos, E = new AssignExpr { Pos = pn.Pos, Op = "=", Target = target, Value = init } });
                             Expect(";");
                         }
@@ -1221,7 +1504,7 @@ namespace SlimCs
             if (t.Kind == Tk.Punct) return t.Text == ")" || t.Text == ">" || t.Text == ">>" || t.Text == "," || t.Text == ";" || t.Text == "[" || t.Text == "??";
             if (t.Kind != Tk.Ident) return false;
             var u = Peek(k + 2);
-            return u.Kind == Tk.Eof || (u.Kind == Tk.Punct && (u.Text == "=" || u.Text == ";" || u.Text == "," || u.Text == ")" || u.Text == "=>" || _declHead && u.Text == "("))
+            return u.Kind == Tk.Eof || (u.Kind == Tk.Punct && (u.Text == "=" || u.Text == ";" || u.Text == "," || u.Text == ")" || u.Text == "=>" || u.Text == "{" || _declHead && u.Text == "("))
                 || (u.Kind == Tk.Keyword && u.Text == "in");
         }
 
@@ -1520,6 +1803,15 @@ namespace SlimCs
                 int vpos = Cur.Pos;
                 left = Uncast(left);
                 if (!(left is NameExpr || left is MemberExpr || left is IndexExpr || left is SpanExpr { Len: NameExpr } && op.Text == "=")) throw new SlimCsException("代入できない式です", vpos);
+                if (op.Text == "=" && Cur.Kind == Tk.Keyword && Cur.Text == "ref" && left is IndexExpr { Target: NameExpr ra, Args: { Count: 1 } la } && ra.Name.EndsWith("`ra"))
+                {
+                    // x = ref element of the same array: x`ro = index
+                    Next();
+                    if (!(Uncast(Expression()) is IndexExpr { Args: { Count: 1 } } r)) throw new SlimCsException("ref ローカルが指せるのは配列の要素だけです", vpos);
+                    var setOff = new AssignExpr { Pos = vpos, Op = "=", Target = la[0], Value = r.Args[0] };
+                    if (r.Target is NameExpr { } rn && rn.Name == ra.Name) return setOff;
+                    throw new SlimCsException("ref ローカルに別の配列の要素は入れられません (同じ配列の中だけ動かせます)", vpos);
+                }
                 var value = Assignment();
                 return new AssignExpr { Pos = vpos, Op = op.Text, Target = Uncast(left), Value = value };
             }
@@ -1976,6 +2268,7 @@ namespace SlimCs
                 {
                     var dot = Next();
                     if (Cur.Kind == Tk.Ident && Cur.Text == "Length" && !IsPunct(1, "(")) { Next(); e = SpanLen(se); }
+                    else if (Cur.Kind == Tk.Ident && Cur.Text == "IsEmpty" && !IsPunct(1, "(")) { Next(); e = new BinaryExpr { Pos = dot.Pos, Op = "==", Left = SpanLen(se), Right = IntLit(0, dot.Pos) }; }
                     else if (Cur.Kind == Tk.Ident && Cur.Text == "Slice" && IsPunct(1, "("))
                     {
                         Next();
@@ -2052,7 +2345,7 @@ namespace SlimCs
                     var call = new CallExpr { Pos = Cur.Pos, Callee = e };
                     Arguments(call.Args);
                     call.Pos = _t[_p - 1].Pos; // errors of a call are reported at its `)` (as CsLite did)
-                    e = call;
+                    e = UnsafeAdd(call);
                 }
                 else break;
             }
@@ -2072,6 +2365,12 @@ namespace SlimCs
             if (!(Cur.Kind == Tk.Keyword && (Cur.Text == "ref" || Cur.Text == "out" || Cur.Text == "in"))) return Expression();
             var mod = Next();
             var ra = new RefArgExpr { Pos = mod.Pos, Mod = mod.Text };
+            if (mod.Text == "out" && Cur.Kind == Tk.Ident && Cur.Text == "_" && (IsPunct(1, ",") || IsPunct(1, ")")) && !(_declared != null && _declared.Contains("_")))
+            {
+                Next(); // `out _`: a variable nobody reads
+                ra.DeclVar = true; ra.DeclName = "$discard" + _spanTemps++;
+                return ra;
+            }
             if (mod.Text == "out" && IsOutDecl())
             {
                 if (Cur.Kind == Tk.Keyword && Cur.Text == "var") { Next(); ra.DeclVar = true; }
@@ -2099,6 +2398,13 @@ namespace SlimCs
             if (Peek(k).Kind != Tk.Ident) return false;
             var after = Peek(k + 1);
             return after.Kind == Tk.Punct && (after.Text == "," || after.Text == ")");
+        }
+
+        /// <summary>After an identifier, at `&lt;`: type arguments then `.` (a generic type's static member, not a comparison).</summary>
+        bool GenericTypeDot()
+        {
+            int k = SkipTypeName(-1);
+            return k > 0 && IsPunct(k, ".") && IsPunct(k - 1, ">");
         }
 
         Expr Primary()
@@ -2131,6 +2437,8 @@ namespace SlimCs
                     return CellUse(tok.Text, tok.Pos);
                 case Tk.Ident when _spans != null && _spans.Contains(tok.Text):
                     return SpanVar(tok.Text, tok.Pos);
+                case Tk.Ident when _refs != null && _refs.Contains(tok.Text):
+                    return RefElem(tok.Text, tok.Pos);
                 case Tk.Ident when ScanOf.Namespaces.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)):
                     Next();
                     return Primary(); // a script namespace: N.Json is Json
@@ -2145,6 +2453,11 @@ namespace SlimCs
                     { var mn = Next(); return ConstUse(tok.Text + "." + mn.Text, tok.Pos) ?? new NameExpr { Pos = tok.Pos, Name = tok.Text + "." + mn.Text }; } // a static member
                 case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)):
                     return ConstUse(sname, tok.Pos) ?? new NameExpr { Pos = tok.Pos, Name = sname };
+                case Tk.Ident when tok.Text == "ReferenceEquals" && Is("(") && !(_declared != null && _declared.Contains(tok.Text)) && !(_statics != null && _statics.ContainsKey(tok.Text)):
+                    return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "System.Object" }, Name = tok.Text }; // object's, inside a class
+                case Tk.Ident when Is("<") && GenericTypeDot():
+                    _p--;
+                    return new NameExpr { Pos = tok.Pos, Name = GenericName() }; // Memory<byte>.Empty, EqualityComparer<int>.Default: the type
                 case Tk.Ident:
                     if (_members != null && _members.Contains(tok.Text) && !_declared!.Contains(tok.Text))
                         return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "this" }, Name = tok.Text }; // a member of the script class

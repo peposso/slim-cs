@@ -12,8 +12,45 @@ namespace SlimCs
     internal sealed partial class Compiler
     {
         /// <summary>A lambda assigned / returned / used to initialize a delegate-typed target takes that type.</summary>
+        /// <summary>
+        /// obj.M (a script class's method, not called) where a delegate is expected: `(p0, ..) =&gt; obj.M(p0, ..)` with the
+        /// delegate's parameter types (else e itself). obj is evaluated when the delegate is called.
+        /// </summary>
+        Expr ScriptMethodGroup(Expr e, Type target)
+        {
+            if (!(e is MemberExpr m) || e.Type != null || !typeof(Delegate).IsAssignableFrom(target) || target == typeof(Delegate) || target == typeof(MulticastDelegate) || target.ContainsGenericParameters) return e;
+            Type tt;
+            try { tt = Bind(m.Target); } catch (SlimCsException) { return e; }
+            if (!(tt is ScriptClassType sct) || sct.Class.MethodOwner(m.Name) == null || sct.Class.Fields.ContainsKey(m.Name) || sct.Class.Props.ContainsKey(m.Name)) return e;
+            var inv = target.GetMethod("Invoke");
+            if (inv == null) return e;
+            var ps = Params(inv);
+            var lam = new LambdaExpr { Pos = e.Pos, DelegateType = target };
+            var call = new CallExpr { Pos = e.Pos, Callee = new MemberExpr { Pos = e.Pos, Target = m.Target, Name = m.Name } };
+            for (int i = 0; i < ps.Length; i++)
+            {
+                var pn = "$mg" + _hidden++;
+                lam.Params.Add((pn, null, ps[i].ParameterType, e.Pos));
+                call.Args.Add(new NameExpr { Pos = e.Pos, Name = pn });
+            }
+            lam.Body = call;
+            return lam;
+        }
+
         static void TargetLambda(Expr e, Type target)
         {
+            if (e is TupleExpr te && te.Type == null && target.IsGenericType && target.FullName?.StartsWith("System.ValueTuple`") == true)
+            {
+                // (0, 0) where a (long, int) is expected: each element as the target's (the binder then sees a (long, int))
+                var ta = target.GetGenericArguments();
+                if (ta.Length == te.Elems.Count)
+                    for (int i = 0; i < ta.Length; i++)
+                    {
+                        TargetLambda(te.Elems[i], ta[i]);
+                        if (te.Elems[i] is LitExpr { Value: { } } lit && lit.Type != ta[i] && IsNumeric(lit.Type!) && IsNumeric(ta[i])) { lit.Value = ConvertConst(lit.Value, ta[i]); lit.Type = ta[i]; }
+                    }
+                return;
+            }
             if (!(e is LambdaExpr lam) || lam.DelegateType != null) return;
             if (!LambdaFits(lam, target)) throw new SlimCsException($"ラムダが {target.Name} に合いません", lam.Pos);
             lam.DelegateType = target;
@@ -367,6 +404,37 @@ namespace SlimCs
             c.Args.Clear(); c.Args.AddRange(args);
         }
 
+        /// <summary>`ref a[i]` to a `ref T x` parameter that moves along its array (Parser.CellParam): the arguments a, i.</summary>
+        static void ExpandElemArgs(CallExpr c, bool[] elemAt)
+        {
+            Snap(c);
+            var args = new List<Expr>();
+            int k = 0;
+            for (int j = 0; j < elemAt.Length && k < c.Args.Count; k++)
+            {
+                var a = c.Args[k];
+                if (!elemAt[j]) { args.Add(a); j++; continue; }
+                if (!(a is RefArgExpr { Mod: "ref", Operand: IndexExpr { Elem: null, Args: { Count: 1 } } ix })) throw new SlimCsException($"引数 {k + 1} には ref 配列[添字] が必要です", a.Pos);
+                args.Add(ix.Target); args.Add(ix.Args[0]);
+                j += 2;
+            }
+            for (; k < c.Args.Count; k++) args.Add(c.Args[k]);
+            c.Args.Clear(); c.Args.AddRange(args);
+        }
+
+        /// <summary>t as the compiler reads type names back (long?, List&lt;int&gt;, int[]).</summary>
+        static string SourceName(Type t)
+        {
+            if (t.IsArray) return SourceName(t.GetElementType()!) + "[]";
+            if (Nullable.GetUnderlyingType(t) is Type u) return SourceName(u) + "?";
+            if (t.IsConstructedGenericType)
+            {
+                var n = t.GetGenericTypeDefinition().FullName!;
+                return n.Substring(0, n.IndexOf('`')) + "<" + string.Join(",", Array.ConvertAll(t.GetGenericArguments(), SourceName)) + ">";
+            }
+            return t.FullName!;
+        }
+
         int _cellCount;
 
         /// <summary>out / ref arguments of a script function: a new cell per call (Before), then the value copied back (After).</summary>
@@ -388,7 +456,7 @@ namespace SlimCs
                 string cell = "`c" + _cellCount++;
                 var cellType = typeof(Ref<>).MakeGenericType(ScriptTypes.Erase(et));
                 Declare(cell, cellType, ra.Pos);
-                var mk = new NewExpr { Pos = ra.Pos, TypeName = "SlimCs.Ref<" + ScriptTypes.Erase(et).FullName + ">" };
+                var mk = new NewExpr { Pos = ra.Pos, TypeName = "SlimCs.Ref<" + SourceName(ScriptTypes.Erase(et)) + ">" };
                 (c.Before ??= new List<Expr>()).Add(new AssignExpr { Pos = ra.Pos, Op = "=", Target = new NameExpr { Pos = ra.Pos, Name = cell }, Value = mk });
                 var val = new MemberExpr { Pos = ra.Pos, Target = new NameExpr { Pos = ra.Pos, Name = cell }, Name = "Value" };
                 if (ra.Mod == "ref") c.Before.Add(new AssignExpr { Pos = ra.Pos, Op = "=", Target = val, Value = ra.Operand });
@@ -414,7 +482,10 @@ namespace SlimCs
         string PickScriptOverload(List<string> names, List<Expr> args, int pos)
         {
             var ats = new Type[args.Count];
-            for (int i = 0; i < ats.Length; i++) ats[i] = args[i] is SpanExpr ? TVoid : Bind(args[i]);
+            for (int i = 0; i < ats.Length; i++)
+                ats[i] = args[i] is SpanExpr || args[i] is LambdaExpr { DelegateType: null } ? TVoid
+                    : args[i] is RefArgExpr ra ? (ra.Operand != null ? typeof(Ref<>).MakeGenericType(ScriptTypes.Erase(Bind(ra.Operand))) : TVoid) // a cell parameter: Ref<T>
+                    : Bind(args[i]);
             string? best = null; int bestScore = -1;
             foreach (var n in names)
             {
@@ -434,6 +505,13 @@ namespace SlimCs
                 for (int i = 0; i < ats.Length && ok; i++)
                 {
                     var at = args[i] is SpanExpr sa ? Bind(sa.Arr) : ats[i];
+                    if (args[i] is RefArgExpr { Operand: null } && ps[i].IsGenericType && ps[i].GetGenericTypeDefinition() == typeof(Ref<>)) { score++; continue; } // out var x
+                    if (args[i] is LambdaExpr { DelegateType: null } la)
+                    {
+                        // a lambda: a delegate parameter taking as many arguments (its types come from the one picked)
+                        if (!(typeof(Delegate).IsAssignableFrom(ps[i]) && ps[i].GetMethod("Invoke") is System.Reflection.MethodInfo li && Params(li).Length == la.Params.Count)) ok = false;
+                        continue;
+                    }
                     if (at == ps[i]) score++;
                     else if (!ImplicitlyConvertible(at, ps[i]) && !ConstFits(args[i], ps[i])) ok = false;
                 }
@@ -460,8 +538,10 @@ namespace SlimCs
             {
                 // an overload: declared as Name`k, calls pick one by their argument types (Compiler.PickScriptOverload)
                 if (!_overloads.TryGetValue(fd.Name, out var ovs)) _overloads[fd.Name] = ovs = new List<string> { fd.Name };
+                var spanAt = SpanParams(lam);
                 foreach (var o in ovs)
-                    if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(Params(_locals[o].Func!.DelegateType.GetMethod("Invoke")!), q => q.ParameterType), args.GetRange(0, n)))
+                    if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(Params(_locals[o].Func!.DelegateType.GetMethod("Invoke")!), q => q.ParameterType), args.GetRange(0, n))
+                        && System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SpanAt ?? new bool[n], spanAt ?? new bool[n])) // (M(Span<T>) beside M(T[], int, int))
                         throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
                 var plain = fd.Name; Undo(() => fd.Name = plain);
                 ovs.Add(fd.Name += "`" + ovs.Count);
@@ -469,6 +549,8 @@ namespace SlimCs
             var local = Declare(fd.Name, dt, fd.Pos);
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor, DeclIn = _curFn };
             fd.Info.SpanAt = SpanParams(lam);
+            for (int i = 0; i + 1 < lam.Params.Count; i++)
+                if (lam.Params[i].Name.EndsWith("`ra") && lam.Params[i + 1].Name.EndsWith("`ro")) (fd.Info.ElemAt ??= new bool[lam.Params.Count])[i] = true;
             fd.Info.HasLambdas = Info(((object?)lam.Block ?? lam.Body)!).Captured.Count > 0;
             if (fd.Name.EndsWith("..ctor") || fd.Name.Contains("..ctor`"))
                 if (lam.Block is BlockStmt { Body: { Count: 1 } cb } && cb[0] is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr ccn } chainCall } && ccn.Name.EndsWith("..ctor")
@@ -822,6 +904,17 @@ namespace SlimCs
                     if (!_classes.TryGetValue(cb.BaseClass, out var bt)) throw new SlimCsException($"基底クラス '{cb.BaseClass}' がありません", cb.Pos);
                     cb.Type!.Class.Base = bt.Class;
                 }
+            foreach (var s in stmts) if (s is ClassDeclStmt ci) ci.Type!.Class.IsInterface = ci.IsInterface;
+            foreach (var s in stmts)
+                if (s is ClassDeclStmt ci && ci.Type!.Class.Interfaces == null) // (kept from the first pass)
+                    foreach (var b in ci.Bases)
+                    {
+                        if (b == ci.BaseClass) continue;
+                        if (_classes.TryGetValue(b, out var it)) { if (it.Class.IsInterface) (ci.Type.Class.Interfaces ??= new List<ScriptType>()).Add(it.Class); continue; }
+                        Type? ht = null;
+                        try { ht = ResolveType(b); } catch (SlimCsException) { }
+                        if (ht != null && ht.IsInterface) (ci.Type.Class.HostInterfaces ??= new List<Type>()).Add(ScriptTypes.Erase(ht));
+                    }
             foreach (var s in stmts) if (s is ClassDeclStmt vd) DeclareValueStruct(vd);
             var laid = new HashSet<ClassDeclStmt>();
             foreach (var s in stmts)
@@ -914,7 +1007,9 @@ namespace SlimCs
                     foreach (var (tn, t0, name, pos) in st.Value != null ? new List<(string?, Type?, string, int)>() : cd.Fields) // (a value struct's: DeclareValueStruct)
                     {
                         var t = t0 ?? ResolveTypeOrThrow(tn!, pos);
-                        if (st.Fields.ContainsKey(name)) throw new SlimCsException(st.Base?.Fields.ContainsKey(name) == true ? $"フィールド '{name}' は基底クラスにあります" : $"フィールド '{name}' は既にあります", pos);
+                        // a base's field of that name is hidden (a new place; the base's methods keep using theirs)
+                        if (st.Fields.TryGetValue(name, out var same) && !(st.Base != null && st.Base.Fields.TryGetValue(name, out var bf) && ReferenceEquals(bf, same)))
+                            throw new SlimCsException($"フィールド '{name}' は既にあります", pos);
                         var rt = ScriptTypes.Erase(t);
                         if (!IsSupported(rt)) throw new SlimCsException($"型 '{t}' は使えません", pos);
                         var f = new ScriptField { Name = name, Type = t, Runtime = rt, IsRef = IsRef(t) };

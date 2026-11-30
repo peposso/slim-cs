@@ -514,6 +514,7 @@ namespace SlimCs
             if (IsNullable(to) && !IsNullable(from)) return StdImplicit(from, Nullable.GetUnderlyingType(to)!); // T -> T?
             int nf = Num(from);
             if (nf > 0) { int nt = Num(to); if (nt > 0) return (ImplicitTo[nf] >> nt & 1) != 0; }
+            if (from is ScriptClassType fsc && to.IsInterface && !(to is ScriptClassType) && fsc.Class.ImplementsHost(ScriptTypes.Erase(to))) return true; // wrapped (EmitConvert)
             if (IsRef(from) && IsRef(to) && !IsMarker(from)) return to.IsAssignableFrom(from); // reference upcast
             if (IsBoxing(from, to)) return true;
             return false;
@@ -780,6 +781,14 @@ namespace SlimCs
         void EmitConvert(int dst, int src, Type from, Type to)
         {
             if (from == to) { EmitMove(dst, src, to); return; }
+            if (from is ScriptClassType fsc && to.IsInterface && !(to is ScriptClassType) && fsc.Class.ImplementsHost(ScriptTypes.Erase(to)))
+            {
+                // a script object as a host interface its class lists: a host adapter calling its methods
+                int ts = Temp(typeof(Type));
+                EmitConst(ts, ScriptTypes.Erase(to), typeof(Type));
+                EmitCallRaw(typeof(ScriptAdapters).GetMethod(nameof(ScriptAdapters.Wrap))!, null, new[] { src, ts }, dst);
+                return;
+            }
             if (to == TString)
             {
                 if (from == TNull) { EmitMove(dst, src, to); return; }
@@ -1070,18 +1079,20 @@ namespace SlimCs
                     if (a.Target is IndexExpr { ScriptGet: { } sg } six)
                     {
                         // x[i] = v / x[i] op= v of a script indexer: set_Item(x, i, v) (op=: with get_Item(x, i) op v)
-                        var own = ((ScriptClassType)six.Target.Type!).Class.MethodOwner("set_Item") ?? throw new SlimCsException("このインデクサには set がありません", a.Pos);
+                        _ = ((ScriptClassType)six.Target.Type!).Class.MethodOwner("set_Item") ?? throw new SlimCsException("このインデクサには set がありません", a.Pos);
                         Expr v = a.Op == "=" ? a.Value : new CastExpr { Pos = a.Pos, To = tt, Operand = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = sg, Right = a.Value } };
-                        a.ScriptSet = new CallExpr { Pos = a.Pos, HasThis = true, Callee = new NameExpr { Pos = a.Pos, Name = own.Name + ".set_Item" } };
-                        a.ScriptSet.Args.Add(six.Target); a.ScriptSet.Args.AddRange(six.Args); a.ScriptSet.Args.Add(v);
+                        a.ScriptSet = new CallExpr { Pos = a.Pos, Callee = new MemberExpr { Pos = a.Pos, Target = six.Target, Name = "set_Item" } };
+                        a.ScriptSet.Args.AddRange(six.Args); a.ScriptSet.Args.Add(v);
                         Bind(a.ScriptSet);
                         return a.Type = tt;
                     }
                     if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.ScriptProperty || tm.M.Kind == MemberKind.Property))
                         throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
                     if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
+                    if ((a.Op == "+=" || a.Op == "-=") && typeof(Delegate).IsAssignableFrom(tt)) TargetLambda(a.Value, tt); // e += x => ..
                     if (a.Op == "=")
                     {
+                        if (a.Value is MemberExpr && ScriptMethodGroup(a.Value, tt) is LambdaExpr mgl) { var mg0 = a.Value; Undo(() => a.Value = mg0); a.Value = mgl; }
                         TargetLambda(a.Value, tt);
                         var av0 = a.Value; Undo(() => a.Value = av0);
                         a.Value = StructValue(a.Value, tt, a.Target is NameExpr { Local: { } } atn ? atn.Name : null);
@@ -1106,8 +1117,12 @@ namespace SlimCs
                 case CondExpr c:
                 {
                     if (Bind(c.Cond) != TBool) throw new SlimCsException("条件は bool でなければなりません", c.Cond.Pos);
+                    if (c.Then is LambdaExpr && !(c.Else is LambdaExpr)) TargetLambda(c.Then, Bind(c.Else)); // cond ? x => .. : (Func<..>)..: the other arm's type
                     var ta = Bind(c.Then);
+                    if (c.Else is LambdaExpr) TargetLambda(c.Else, ta);
                     var tb = Bind(c.Else);
+                    if (c.Else is ThrowExpr && !(c.Then is ThrowExpr)) return c.Type = ta; // a ? b : throw e
+                    if (c.Then is ThrowExpr && !(c.Else is ThrowExpr)) return c.Type = tb;
                     if (ImplicitlyConvertible(tb, ta) || ConstFits(c.Else, ta)) return c.Type = ta;
                     if (ImplicitlyConvertible(ta, tb) || ConstFits(c.Then, tb)) return c.Type = tb;
                     throw new SlimCsException($"{Name(ta)} と {Name(tb)} の型が合いません", c.Pos);
@@ -1241,6 +1256,12 @@ namespace SlimCs
             var l = Bind(b.Left);
             var r = Bind(b.Right);
             if (l == TVoid || r == TVoid) throw new SlimCsException("値のない式です", b.Pos);
+            if ((b.Op == "+" || b.Op == "-") && typeof(Delegate).IsAssignableFrom(l) && (r == l || r == TNull))
+            {
+                // d + e / d - e (an event's += / -=): Delegate.Combine / Remove, the same delegate type
+                b.OpMethod = typeof(Delegate).GetMethod(b.Op == "+" ? "Combine" : "Remove", new[] { typeof(Delegate), typeof(Delegate) });
+                return b.Type = l;
+            }
             if ((l is ScriptClassType || r is ScriptClassType) && Parser.OperatorName(b.Op, 2) is string opn && (ScriptOperator(l, opn) ?? ScriptOperator(r, opn)) is string opf)
             {
                 b.ScriptOp = new CallExpr { Pos = b.Pos, Callee = new NameExpr { Pos = b.Pos, Name = opf } };
@@ -1248,6 +1269,11 @@ namespace SlimCs
                 return b.Type = Bind(b.ScriptOp);
             }
             if (b.Op == "??" && l == TNull && r != TNull && !IsMarker(r)) { b.Lifted = b.Right; return b.Type = r; }
+            if (b.Op == "??" && b.Right is ThrowExpr && IsRef(l) && !IsMarker(l) && l != TNull)
+            {
+                b.OpType = l; // x ?? throw e: x's value (T? gives a T)
+                return b.Type = IsNullable(l) ? Nullable.GetUnderlyingType(l)! : l;
+            }
             if (b.Op == "??")
             {
                 if (!IsRef(l) || IsMarker(l) || r == TVoid || IsMarker(r)) throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
@@ -1469,6 +1495,14 @@ namespace SlimCs
             var et = Bind(e);
             if (t == TLong && _widen != null && e is NameExpr { Local: { } wl } && _widen.TryGetValue(wl, out int ws)) { EmitMove(dst, ws, TLong); return; }
             if (et == t || NumConvIsMove(et, t)) { Into(e, dst); return; }
+            if (e is TupleExpr te && t.IsGenericType && t.FullName?.StartsWith("System.ValueTuple`") == true && et.IsGenericType && t.GetGenericArguments().Length == te.Elems.Count)
+            {
+                // (5, 6) as a (long, int): a tuple of the elements converted (not the int pair's bytes)
+                var ta = t.GetGenericArguments();
+                var conv = new TupleExpr { Pos = te.Pos };
+                for (int i = 0; i < ta.Length; i++) conv.Elems.Add(Bind(te.Elems[i]) == ta[i] ? te.Elems[i] : new CastExpr { Pos = te.Elems[i].Pos, To = ta[i], Operand = te.Elems[i] });
+                if (Bind(conv) == t) { Into(conv, dst); return; }
+            }
             if (e is LitExpr lit && lit.Value != null && IsNumeric(et) && IsNumeric(t))
             {
                 EmitConst(dst, ConvertConst(lit.Value, t), t);
@@ -1638,10 +1672,10 @@ namespace SlimCs
                     var els = new Label();
                     var end = new Label();
                     Jump(c.Cond, false, els);
-                    IntoAs(c.Then, dst, type);
+                    if (c.Then is ThrowExpr) Into(c.Then, -1); else IntoAs(c.Then, dst, type);
                     EmitJump(Op.Jmp, end);
                     Mark(els);
-                    IntoAs(c.Else, dst, type);
+                    if (c.Else is ThrowExpr) Into(c.Else, -1); else IntoAs(c.Else, dst, type);
                     Mark(end);
                     return;
                 }
@@ -1806,6 +1840,7 @@ namespace SlimCs
                 var end = new Label();
                 int l = AnyAs(b.Left, ot);
                 EmitJump(Op.JmpNull, rhs, l);
+                if (b.Right is ThrowExpr) { EmitConvert(dst, l, ot, t); EmitJump(Op.Jmp, end); Mark(rhs); Into(b.Right, -1); Mark(end); return; }
                 if (ot != t) { EmitConvert(dst, l, ot, t); EmitJump(Op.Jmp, end); Mark(rhs); IntoAs(b.Right, dst, t); Mark(end); return; }
                 EmitMove(dst, l, ot);
                 EmitJump(Op.Jmp, end);
@@ -2327,6 +2362,7 @@ namespace SlimCs
         {
             if (_result != null) TargetLambda(e, _result);
             var t = Bind(e);
+            if (e is ThrowExpr) { Into(e, -1); return; } // `=> throw ...`: no value
             if (t == TVoid && _result == null) { Into(e, -1); return; }
             if (t == TVoid || IsMarker(t)) throw new SlimCsException("値のない式です", e.Pos);
             if (_result == null && _lamDepth == 0 && SlotBytes(t) > _resBytes) throw new SlimCsException($"結果の構造体 '{t.Name}' が大きすぎます", e.Pos);

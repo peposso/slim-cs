@@ -471,6 +471,7 @@ namespace SlimCs
                 if (!m.IsGenericMethodDefinition) { if (explicitArgs == null) cands.Add(m); continue; }
                 var targs = explicitArgs ?? InferTypeArgs(m, args);
                 if (targs == null || targs.Length != m.GetGenericArguments().Length) continue;
+                for (int i = 0; i < targs.Length; i++) if (targs[i] is ScriptClassType || targs[i] is ScriptArrayType) targs[i] = ScriptTypes.Erase(targs[i]); // (Array.Sort(N[], .., IComparer<N>): over ScriptObject)
                 try { cands.Add(m.MakeGenericMethod(targs)); }
                 catch (ArgumentException) { } // constraint violation
             }
@@ -487,14 +488,15 @@ namespace SlimCs
                 var et = param.GetElementType()!;
                 if (!IsSupported(et)) return -1;
                 if (!(arg is RefArgExpr ra)) return p.IsIn ? ArgScore(arg, et) : -1; // `in` may be passed by value
-                if (ra.Mod != (p.IsOut ? "out" : p.IsIn ? "in" : "ref")) return -1;
+                if (ra.Mod != (p.IsOut ? "out" : p.IsIn ? "in" : "ref") && !(p.IsIn && ra.Mod == "ref")) return -1; // (`ref readonly`: Volatile.Read(ref x))
                 if (ra.Operand == null)
                 {
                     if (ra.DeclVar) return 3;
                     var dt = ra.DeclType ?? ResolveType(ra.DeclTypeName!);
                     return dt == et ? 3 : -1;
                 }
-                return Bind(ra.Operand) == et ? 3 : -1;
+                var ot = Bind(ra.Operand);
+                return ot == et || ot is ScriptClassType && ScriptTypes.Erase(ot) == et ? 3 : -1; // (ref a script object: as a ScriptObject)
             }
             if (arg is RefArgExpr) return -1;
             if (arg is LambdaExpr lam) return LambdaFits(lam, param) ? 2 : -1;
@@ -536,7 +538,7 @@ namespace SlimCs
                 cache.Add((types, ret));
             }
             if (ret == null) return 2; // it does not compile with these types: left to the binder as before
-            if (ret == want) return 3;
+            if (ret == want || ret is ScriptClassType && ScriptTypes.Erase(ret) == want) return 3; // (Task.Run(() => new C()): Func<ScriptObject>)
             return ret == TVoid || !(ImplicitlyConvertible(ret, want) || ret == TNull && IsRef(want)) ? -1 : 1;
         }
 
@@ -556,6 +558,18 @@ namespace SlimCs
         T? PickOverload<T>(IEnumerable<T> candidates, List<Expr> args) where T : MethodBase
         {
             var list = candidates as IList<T> ?? candidates.ToList();
+            for (int i = 0; i < args.Count; i++)
+            {
+                if (!(args[i] is MemberExpr { Type: null })) continue;
+                // a script method group: the delegate type of the first candidate with a delegate parameter there
+                foreach (var cand in list)
+                {
+                    var cps = Params(cand);
+                    if (i >= cps.Length || !typeof(Delegate).IsAssignableFrom(cps[i].ParameterType)) continue;
+                    if (ScriptMethodGroup(args[i], cps[i].ParameterType) is LambdaExpr mgl) { var mg0 = args[i]; int at = i; Undo(() => args[at] = mg0); args[i] = mgl; }
+                    break;
+                }
+            }
             var saved = _pickArgs; _pickArgs = args;
             try { return PickExact(list, args) ?? PickExpanded(list, args, false) ?? PickExpanded(list, args, true); }
             finally { _pickArgs = saved; }
@@ -740,6 +754,9 @@ namespace SlimCs
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodOwner(sm.Name) is ScriptType owner)
             {
+                // an overload only a base declares (D overrides Add(a, b, c); B also has Add(a, b)): the nearest class taking these
+                for (var ob = owner; ob != null && !TakesArgs(ob.Name + "." + sm.Name, c.Args.Count + 1); ob = ob.Base?.MethodOwner(sm.Name))
+                    if (ob.Base?.MethodOwner(sm.Name) is ScriptType nb && TakesArgs(nb.Name + "." + sm.Name, c.Args.Count + 1)) { owner = nb; break; }
                 Snap(c);
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
@@ -758,6 +775,7 @@ namespace SlimCs
                 // invoking a delegate value: d(args) == d.Invoke(args)
                 if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) { var plain = on.Name; Undo(() => on.Name = plain); on.Name = PickScriptOverload(ovs, c.Args, c.Pos); }
                 if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
+                if (c.Callee is NameExpr en && _locals.TryGetValue(en.Name, out var el) && el.Func?.ElemAt is bool[] elemAt) ExpandElemArgs(c, elemAt);
                 if (c.Before == null && c.Callee is NameExpr rn && _locals.TryGetValue(rn.Name, out var rl) && rl.Func?.RefAt is Type?[] refAt) ExpandRefArgs(c, refAt);
                 if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
                     for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) { Snap(c); c.Args.Add(defs[i]!); } // default arguments
@@ -773,6 +791,9 @@ namespace SlimCs
                     if (types.Length != pending.Pending.Params.Count) throw new SlimCsException($"ラムダの引数は {pending.Pending.Params.Count} 個です ({types.Length} 個渡しました)", c.Pos);
                     throw new LambdaHint(pending.Pending.Pos, types);
                 }
+                if (c.Callee is NameExpr sfn && _locals.TryGetValue(sfn.Name, out var sfl) && sfl.Func?.SigParams is Type[] ssig)
+                    for (int i = 0; i < c.Args.Count && i < ssig.Length; i++)
+                        if (c.Args[i] is LambdaExpr && ssig[i] is ScriptGenericType) TargetLambda(c.Args[i], ssig[i]); // Func<C, int> of a script function: x is a C
                 var dt = Bind(c.Callee);
                 if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
                     throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
@@ -795,7 +816,7 @@ namespace SlimCs
                         return c.Type = c.Func.SigRet!;
                     }
                 }
-                return c.Type = inv.ReturnType;
+                return c.Type = dt is ScriptGenericType ? Unerase(inv.ReturnType, dt, inv) : inv.ReturnType; // Func<.., C>: a C
             }
             var g = callee.M!;
             var flags = BindingFlags.Public | BindingFlags.NonPublic | (g.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
@@ -960,6 +981,9 @@ namespace SlimCs
         {
             for (var b = t; b != null; b = b.BaseType) yield return b;
             foreach (var i in t.GetInterfaces()) yield return i;
+            if (t is ScriptClassType sc) // the host interfaces a script class lists (passed wrapped: ScriptAdapters)
+                for (var k = sc.Class; k != null; k = k.Base)
+                    if (k.HostInterfaces != null) foreach (var i in k.HostInterfaces) yield return i;
         }
 
         Type BindNew(NewExpr n)
@@ -1033,7 +1057,7 @@ namespace SlimCs
             var ps = Params(m);
             for (int i = 0; i < args.Count; i++)
             {
-                if (args[i] is LambdaExpr lam) { lam.DelegateType = m is MethodInfo lmi ? Unerase(ps[i].ParameterType, owner, lmi, i) : ps[i].ParameterType; continue; }
+                if (args[i] is LambdaExpr lam) { if (lam.DelegateType is ScriptGenericType sgd && ScriptTypes.Erase(sgd) == ps[i].ParameterType) continue; /* typed by a script function's signature */ lam.DelegateType = m is MethodInfo lmi ? Unerase(ps[i].ParameterType, owner, lmi, i) : ps[i].ParameterType; continue; }
                 if (!(args[i] is RefArgExpr ra) || ra.Finalized) continue;
                 ra.Finalized = true;
                 var et = ps[i].ParameterType.GetElementType()!;
@@ -1139,8 +1163,8 @@ namespace SlimCs
                 case MemberKind.ScriptProperty:
                 {
                     if (!mm.SProp!.Get) throw new SlimCsException($"プロパティ '{m.Name}' は読めません (get がありません)", m.Pos);
-                    var call = new CallExpr { Pos = m.Pos, Callee = new NameExpr { Pos = m.Pos, Name = ((ScriptClassType)m.Target.Type!).Name + ".get_" + m.Name } };
-                    call.Args.Add(m.Target);
+                    // obj.get_P(): a virtual / interface property goes by the object's class (Compiler.VirtualCall)
+                    var call = new CallExpr { Pos = m.Pos, Callee = new MemberExpr { Pos = m.Pos, Target = m.Target, Name = "get_" + m.Name } };
                     Bind(call);
                     Into(call, dst < 0 ? Temp(m.Type!) : dst);
                     return;
@@ -1287,8 +1311,7 @@ namespace SlimCs
                 case MemberKind.ScriptProperty:
                 {
                     if (!mm.SProp!.Set) throw new SlimCsException($"プロパティ '{m.Name}' には代入できません (set がありません)", m.Pos);
-                    var call = new CallExpr { Pos = m.Pos, Callee = new NameExpr { Pos = m.Pos, Name = ((ScriptClassType)m.Target.Type!).Name + ".set_" + m.Name } };
-                    call.Args.Add(m.Target);
+                    var call = new CallExpr { Pos = m.Pos, Callee = new MemberExpr { Pos = m.Pos, Target = m.Target, Name = "set_" + m.Name } };
                     call.Args.Add(new HoleExpr { Pos = m.Pos, Type = mm.SProp.Type, Slot = src });
                     Bind(call);
                     Into(call, -1);

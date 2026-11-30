@@ -78,6 +78,8 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 - 数値リテラル（16 進・2 進・`_` 区切り・サフィックス）、文字列（エスケープ、`@"..."`、`$"..."` の補間と書式）
 - クラス（フィールド、コンストラクタ、`: this(...)` / `: base(...)`、メソッド、プロパティ、static メンバー、継承、`virtual` / `override` / `abstract`、演算子のオーバーロード、ホストのインターフェースの実装）
 - struct（C# と同じ値の意味）、enum、スクリプトのジェネリック型（使われる型引数ごとに展開）
+- interface（実体のクラスで振り分け。明示的な実装も可）、`event`、ホストのインターフェース（`IComparer<T>` / `IReadOnlyList<T>` など）として渡す
+- 配列の要素を指す `ref` ローカルと `Unsafe.Add`
 - 関数（トップレベルとローカル、再帰、オーバーロード、既定値の引数、`ref` / `out` / `in`）、拡張メソッド（`this` 引数）
 - ラムダとクロージャ（変数は参照でキャプチャ）、C# のデリゲートとの相互変換、LINQ
 - `try` / `catch` / `finally` / `throw`、`using` 文、`is` / `as` / `is T x` / `is not`、`?.` / `??`
@@ -142,5 +144,5 @@ dotnet run -c Release --project bench/SlimCs.Benchmarks -- cstacks 30 2 Png  # �
 ## 同梱しているサードパーティのコード
 
 テストと計測のために、次のライブラリを無改変（または記載のパッチ付き）で同梱しています。ライセンスは各ディレクトリの README / LICENSE を参照してください。
-- テスト: MiniJSON、QoiSharp、BigGustave、SafeStbImageSharp（`tests/SlimCs.Tests/Projects/`）
+- テスト: MiniJSON、QoiSharp、BigGustave、SafeStbImageSharp、NVorbis（`tests/SlimCs.Tests/Projects/`）
 - 計測: YukataScript（`unity/SlimCs.Unity/Assets/ThirdParty/YukataScript`、パッチは PATCHES.md）、WACS の変換結果の一部（`tools/wasm`）

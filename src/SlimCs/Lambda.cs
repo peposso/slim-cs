@@ -17,6 +17,7 @@ namespace SlimCs
         // the static signature when it has script classes (the delegate type has them erased to ScriptObject)
         public Type[]? SigParams; public Type? SigRet;
         public bool[]? SpanAt;
+        public bool[]? ElemAt; // per parameter: the first of a `ref T x` parameter's two (array, index) (Compiler.ExpandElemArgs)
         public bool[]? CopyParam;
         public bool HasLambdas;
         public string? Name, NoInline;

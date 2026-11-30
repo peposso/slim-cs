@@ -14,12 +14,19 @@ namespace SlimCs
 
         Type BindIndex(IndexExpr ix)
         {
+            if (ix.Target is MemberExpr { Name: "Span" } msp && ix.Args.Count == 1 && Bind(msp.Target) is { IsGenericType: true } mt
+                && (mt.GetGenericTypeDefinition() == typeof(Memory<>) || mt.GetGenericTypeDefinition() == typeof(ReadOnlyMemory<>)))
+            {
+                // m.Span[i] of a Memory<T>: ScriptRanges.At(m, i) (a Span cannot be a value here; reading only)
+                ix.ScriptGet = new CallExpr { Pos = ix.Pos, Callee = new MemberExpr { Pos = ix.Pos, Target = new NameExpr { Pos = ix.Pos, Name = "SlimCs.ScriptRanges" }, Name = "At" }, Args = { msp.Target, ix.Args[0] } };
+                return ix.Type = Bind(ix.ScriptGet);
+            }
             var tt = Bind(ix.Target);
             if (tt is ScriptClassType ist && (ist.Class.MethodOwner("get_Item") ?? ist.Class.MethodOwner("set_Item")) is ScriptType iown)
             {
                 // a script indexer: get_Item(target, args) (a setter-only one: the type of set_Item's value)
-                ix.ScriptGet = new CallExpr { Pos = ix.Pos, HasThis = true, Callee = new NameExpr { Pos = ix.Pos, Name = iown.Name + ".get_Item" } };
-                ix.ScriptGet.Args.Add(ix.Target); ix.ScriptGet.Args.AddRange(ix.Args);
+                ix.ScriptGet = new CallExpr { Pos = ix.Pos, Callee = new MemberExpr { Pos = ix.Pos, Target = ix.Target, Name = "get_Item" } };
+                ix.ScriptGet.Args.AddRange(ix.Args);
                 if (ist.Class.MethodOwner("get_Item") == null) throw new SlimCsException("この インデクサには get がありません", ix.Pos);
                 return ix.Type = Bind(ix.ScriptGet);
             }
@@ -398,6 +405,31 @@ namespace SlimCs
             PopScope(mark);
         }
 
+        /// <summary>
+        /// x (a type erased from one of sg's arguments: ScriptObject, KeyValuePair&lt;int, ScriptObject&gt;) with the script type
+        /// back where a single script argument of sg erases to it (Dictionary&lt;int, C&gt;: the pairs' Value is a C).
+        /// </summary>
+        static Type UneraseBy(Type x, ScriptGenericType sg)
+        {
+            Type? only = null;
+            foreach (var a in sg.Args)
+                if (!ReferenceEquals(a, x) && ScriptTypes.Erase(a) == x)
+                {
+                    if (only != null && !ReferenceEquals(only, a)) return x; // two script types erase to it: unknown which
+                    only = a;
+                }
+            if (only != null) return only;
+            if (x.IsConstructedGenericType && !(x is ScriptGenericType))
+            {
+                var xa = x.GetGenericArguments();
+                var mapped = new Type[xa.Length];
+                bool any = false;
+                for (int i = 0; i < xa.Length; i++) { mapped[i] = UneraseBy(xa[i], sg); any |= !ReferenceEquals(mapped[i], xa[i]); }
+                if (any) return ScriptGenericType.Of(x, mapped);
+            }
+            return x;
+        }
+
         static bool HasIntIndexer(Type t)
         {
             // a dictionary keyed by int has Count and this[int] too, but its elements are the pairs
@@ -441,7 +473,7 @@ namespace SlimCs
             Expr EnumName() => new NameExpr { Pos = fe.Pos, Name = e.Name };
             Expr MoveNext() => new CallExpr { Pos = fe.Pos, Callee = new MemberExpr { Pos = fe.Pos, Target = EnumName(), Name = "MoveNext" } };
             var current = new MemberExpr { Pos = fe.Pos, Target = EnumName(), Name = "Current" };
-            var ct2 = Bind(current);
+            var ct2 = coll.Type is ScriptGenericType csg ? UneraseBy(Bind(current), csg) : Bind(current);
             if (Bind(MoveNext()) != TBool) throw new SlimCsException($"'{et!.Name}.MoveNext()' は bool を返さなければなりません", fe.Coll.Pos);
             Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : ct2);
             if (!ExplicitlyConvertible(ct2, vt) && !(IsRef(ct2) && IsRef(vt))) throw new SlimCsException($"{Name(ct2)} を {Name(vt)} の変数に入れられません (暗黙の変換がありません)", fe.Pos);
@@ -494,7 +526,7 @@ namespace SlimCs
             // the collection's public GetEnumerator() when it returns a struct IEnumerator<T> (as C# does), else the interface
             var ct = ScriptTypes.Erase(coll.Type);
             // List<Enemy>: the variable is an Enemy (the same value as the erased element)
-            var st = coll.Type is ScriptGenericType sgt && sgt.Args.Length == 1 && ScriptTypes.Erase(sgt.Args[0]) == t ? sgt.Args[0] : t;
+            var st = coll.Type is ScriptGenericType sgt ? UneraseBy(t, sgt) : t;
             var ge = ct.GetMethod("GetEnumerator", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
             object adapter;
             if (ge != null && ge.ReturnType.IsValueType && typeof(IEnumerator<>).MakeGenericType(t).IsAssignableFrom(ge.ReturnType)

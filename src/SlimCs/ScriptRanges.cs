@@ -6,6 +6,12 @@ namespace SlimCs
     /// the common element types: IL2CPP has no AOT code for a generic one over a value type.</summary>
     public static class ScriptRanges
     {
+        /// <summary>m.Span[i] (Compiler.BindIndex).</summary>
+        public static T At<T>(Memory<T> m, int i) => m.Span[i];
+        public static T At<T>(ReadOnlyMemory<T> m, int i) => m.Span[i];
+        public static byte At(Memory<byte> m, int i) => m.Span[i]; // (no AOT code for the generic one over a value type)
+        public static float At(Memory<float> m, int i) => m.Span[i];
+        public static int At(Memory<int> m, int i) => m.Span[i];
         static int Len(int start, int end, int n)
         {
             if (end == int.MaxValue) end = n;

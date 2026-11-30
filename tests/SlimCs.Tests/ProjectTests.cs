@@ -97,5 +97,30 @@ return enc.Length * 1000L + bad + dec.Width + dec.Height;
             var fn = SlimScript.Compile<int, long>("n", sb + File.ReadAllText(Path.Combine(dir, "driver.txt")));
             Assert.Equal(3078749L, fn(1)); // the native result (bench Stb)
         }
+
+        // NVorbis as it is (every file of its directory, in order), then a decode to the end: channels, rate, samples and a
+        // weighted sum of them
+        const string NVorbisDriver = @"
+var r = new NVorbis.VorbisReader(path);
+var buf = new float[4096];
+long n = 0; double sum = 0; int c;
+while ((c = r.ReadSamples(buf, 0, buf.Length)) > 0) { n += c; for (int i = 0; i < c; i++) sum += buf[i] * (i % 7 + 1); }
+r.Dispose();
+return $""{r.Channels} {r.SampleRate} {n} {sum:F6}"";
+";
+
+        [Theory]
+        [InlineData("1test.ogg", "1 44100 17318 22.673534")] // the values NVorbis gives on .NET
+        [InlineData("pop-2.ogg", "1 8000 826 26.529179")]
+        public void NVorbis_Decodes(string file, string expect)
+        {
+            var dir = Path.Combine(System.AppContext.BaseDirectory, "Projects", "NVorbis");
+            var src = new System.Text.StringBuilder();
+            var files = new List<string>(Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories));
+            files.Sort(System.StringComparer.Ordinal);
+            foreach (var f in files) src.Append(File.ReadAllText(f)).Append('\n');
+            var fn = SlimScript.Compile<string, string>("path", src + NVorbisDriver);
+            Assert.Equal(expect, fn(Path.Combine(dir, file)));
+        }
     }
 }

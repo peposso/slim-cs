@@ -1,3 +1,4 @@
 # every text file is LF in the repo and in the working tree (binaries are auto-detected)
 * text=auto eol=lf
 *.dll binary
+*.ogg binary

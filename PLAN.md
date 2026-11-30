@@ -144,12 +144,22 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - `switch` 文と `switch` 式（定数・関係演算子・`and` / `or` / `not`・型のパターン・`var x`・`when`）、文字列補間、タプルと分解、範囲と span、`?.` / `??`、`is` / `as`、`#if`
 - ラムダの自然型（`var f = (int n) => ...`、引数の型は最初の呼び出しからも決まる）、ブロックラムダの戻り値推論
 - ラムダの戻り値の型だけが違うオーバーロード（`Sum(x => ..)` の int / double 版など）はラムダの本体の型で選ぶ
+- スクリプトの `interface`: メンバー（メソッド・プロパティ・インデクサ）はすべて抽象で、呼び出しは実体のクラスで振り分ける（virtual と同じ仕組み。
+  インターフェースの継承、基底クラスでの実装、自動実装プロパティでの実装も可）。明示的な実装 `int IFoo.M()`（同名のメンバーがあれば捨てる）。
+  インターフェースの中の `event` は捨てる。クラスの `event` はデリゲートのフィールド（`+=` / `-=` は `Delegate.Combine` / `Remove`）
+- ホストのインターフェースを書いたクラス（`class C : IComparer<T>` / `IReadOnlyList<T>` / `IEnumerable<T>` / `IDisposable`）は、
+  ホストへ渡すときにアダプター（`ScriptAdapters`、スクリプトのメソッドを呼ぶ）で包む: `Array.Sort(a, cmp)`、`IReadOnlyList<int> l = r`
+- `ref` ローカル（`ref T x = ref a[i]`）と `Unsafe.Add(ref x, k)`: 配列と添字の組に置き換える（配列の要素だけ指せる。別の配列への `x = ref b[j]` も可）。
+  `Unsafe.Add` で動かす `ref T` 引数は (配列, 添字) の 2 引数になる
+- 名前が重なる入れ子のクラスは `外側+名前` に改名（`Floor0.Data` と `Floor1.Data`）。基底クラスと同名のフィールドは隠す（別の場所）
+- 式中のジェネリック型（`Memory<byte>.Empty`）、`Memory<T>.Span[i]` の読み取り、`out _`、`x ?? throw e`、`c ? a : throw e`、`=> throw e`、
+  タプルのリテラルの要素ごとの変換（`(0, 0)` を `(long, int)` に）、スクリプトのメソッドグループからデリゲート（`Go(Twice)`、`F = Add`）
 
 ### 次に対応
 - 多次元配列（`new int[2, 3]`）、`catch (E e) when (...)`
 
 ### 後回し
-- `async` / `await`・`yield`（中断と再開）、foreach 列挙子の例外時 Dispose、式中のジェネリック型（`List<int>.X`）
+- `async` / `await`・`yield`（中断と再開）、foreach 列挙子の例外時 Dispose、文の先頭のタプル型の宣言（`(long, int) t = ...`）
 
 ### 作らない
 - Reflection.Emit / 実行時のコード生成に頼るもの、`unsafe` / ポインタ、`goto`
