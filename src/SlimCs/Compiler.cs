@@ -140,6 +140,69 @@ namespace SlimCs
         }
 
         /// <summary>Clears what pass 1's binder wrote into a node that pass 2 must decide again (slots, locals, functions).</summary>
+        /// <summary>
+        /// f on n and every expression / statement below it, pre-order in field order (nested lambdas / local functions too).
+        /// A stack of its own (no recursion: a deep expression does not overflow the thread's stack).
+        /// </summary>
+        static void Walk(object n, Action<object> f)
+        {
+            var st = new List<object> { n };
+            while (st.Count > 0)
+            {
+                var x = st[st.Count - 1];
+                st.RemoveAt(st.Count - 1);
+                f(x);
+                int m = st.Count;
+                Children(x, st);
+                if (st.Count - m > 1) st.Reverse(m, st.Count - m); // the first child on top
+            }
+        }
+
+        /// <summary>
+        /// Throws when the tree below a statement is deeper than max (SlimScript.MaxExpressionDepth): the binder and the
+        /// emitter recurse on it, and a stack overflow ends the process (IL2CPP cannot catch it).
+        /// </summary>
+        static void CheckDepth(List<Stmt> stmts, int max)
+        {
+            var st = new List<object>();
+            var depth = new List<int>();
+            foreach (var s in stmts) { st.Add(s); depth.Add(1); }
+            while (st.Count > 0)
+            {
+                var x = st[st.Count - 1]; int d = depth[depth.Count - 1];
+                st.RemoveAt(st.Count - 1); depth.RemoveAt(depth.Count - 1);
+                if (d > max)
+                    throw new SlimCsException($"式が深すぎます (上限 {max}: SlimScript.MaxExpressionDepth)", x is Expr e ? e.Pos : ((Stmt)x).Pos);
+                int m = st.Count;
+                Children(x, st);
+                for (int i = m; i < st.Count; i++) depth.Add(d + 1);
+            }
+        }
+
+        /// <summary>
+        /// The backstop for MaxExpressionDepth (a deep tree the limit lets through on a small stack, or a compile that starts
+        /// deep in the host's stack): a SlimCsException instead of a stack overflow. Compile time only.
+        /// </summary>
+        /// <summary>
+        /// A readonly field of a host type cannot be assigned (`date._dateData = 0` would break DateTime), nor a field of a
+        /// struct held in one: the target's member chain is followed while the outer value is a struct.
+        /// </summary>
+        static void Writable(Expr target, int pos)
+        {
+            for (var e = target; e is MemberExpr m && m.M != null; e = m.Target)
+            {
+                if ((m.M.Kind == MemberKind.Field || m.M.Kind == MemberKind.StructField) && m.M.Field is System.Reflection.FieldInfo f && f.IsInitOnly)
+                    throw new SlimCsException($"readonly フィールド '{f.DeclaringType?.Name}.{f.Name}' には代入できません", pos);
+                if (m.Target == null || m.Target.Type == null || !m.Target.Type.IsValueType) break;
+            }
+        }
+
+        internal static void EnoughStack(int pos)
+        {
+            if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                throw new SlimCsException("式が深すぎます (スタックが足りません。式を分けるか、SlimScript.MaxExpressionDepth を下げます)", pos);
+        }
+
         static void ResetBinding(object n)
         {
             switch (n)
@@ -170,6 +233,7 @@ namespace SlimCs
         {
             int nesting = engine?.MaxNesting ?? 64;
             var stmts = Parser.Parse(pre, nesting);
+            CheckDepth(stmts, engine?.MaxExpressionDepth ?? SlimScript.DefaultMaxExpressionDepth);
             // pass 1 discovers the constants, pass 2 emits with the constant slots reserved
             var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, null, -1, -1, hints, null, null, pre.Tokens.Count * 2, pre.Tokens.Count / 2); // Stb: 2.0 code ints, 0.46 position ints a token
             var decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
@@ -207,7 +271,7 @@ namespace SlimCs
                 foreach (var l in c._globals.Values)
                     globals[gi++] = new GlobalSlot { G = l.Global!, Slot = l.Slot, Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
             }
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Map = map, Engine = engine, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
+            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Map = map, Engine = engine, Raw = engine == null, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
         /// <summary>Which parameters (bit i) and the result (bit 31) are Nullable&lt;T&gt;: they live in ref slots.</summary>
@@ -968,6 +1032,7 @@ namespace SlimCs
         Type Bind(Expr e)
         {
             if (e.Type != null) return e.Type;
+            EnoughStack(e.Pos);
             switch (e)
             {
                 case NameExpr n:
@@ -1070,6 +1135,7 @@ namespace SlimCs
                                 // a field / property of an object (or a narrow struct field): x.f++ is x.f += 1
                                 if (!(u.Operand is MemberExpr um && (um.M!.Kind == MemberKind.Field || um.M.Kind == MemberKind.ScriptField || um.M.Kind == MemberKind.ScriptProperty || um.M.Kind == MemberKind.Property || um.M.Kind == MemberKind.StructField)))
                                     throw new SlimCsException("代入できない式です", u.Pos);
+                                Writable(u.Operand, u.Pos);
                                 u.Compound = new AssignExpr { Pos = u.Pos, Op = u.Op == "++" ? "+=" : "-=", Target = u.Operand, Value = new LitExpr { Pos = u.Pos, Value = 1, Type = TInt } };
                                 Bind(u.Compound);
                             }
@@ -1102,6 +1168,7 @@ namespace SlimCs
                     }
                     if (a.Target is MemberExpr tm && !(tm.M!.Kind == MemberKind.StructField || tm.M.Kind == MemberKind.Field || tm.M.Kind == MemberKind.ScriptField || tm.M.Kind == MemberKind.ScriptProperty || tm.M.Kind == MemberKind.Property))
                         throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
+                    Writable(a.Target, a.Pos);
                     if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
                     if ((a.Op == "+=" || a.Op == "-=") && typeof(Delegate).IsAssignableFrom(tt)) TargetLambda(a.Value, tt); // e += x => ..
                     if (a.Op == "=")
@@ -1571,6 +1638,7 @@ namespace SlimCs
 
         void IntoCore(Expr e, int dst)
         {
+            EnoughStack(e.Pos);
             var type = Bind(e);
             switch (e)
             {
@@ -2121,6 +2189,7 @@ namespace SlimCs
 
         void Statement(Stmt s)
         {
+            EnoughStack(s.Pos);
             if ((s is WhileStmt || s is ForStmt || s is ForeachStmt) && !ReferenceEquals(s, _sbLoop) && StringBuilderLoop(s)) return;
             switch (s)
             {

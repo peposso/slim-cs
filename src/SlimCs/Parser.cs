@@ -579,6 +579,7 @@ namespace SlimCs
         Stmt Statement(bool topLevel = false)
         {
             Enter();
+            Compiler.EnoughStack(Cur.Pos);
             // a block (and for / foreach / try / using / switch) ends the scope of the names declared in it
             bool scope = Is("{") || (Cur.Kind == Tk.Keyword && (Cur.Text == "for" || Cur.Text == "foreach" || Cur.Text == "try" || Cur.Text == "using" || Cur.Text == "switch"));
             var sd = scope ? _declared : null; int md = sd?.Mark ?? 0;
@@ -1796,6 +1797,7 @@ namespace SlimCs
 
         Expr Assignment()
         {
+            Compiler.EnoughStack(Cur.Pos); // (`a ? b : c ? ...` and `x = y = ...` nest through here, past Enter's count)
             if (IsLambdaStart()) return Lambda();
             var left = Conditional();
             if (Cur.Kind == Tk.Punct && AssignOps.Contains(Cur.Text))

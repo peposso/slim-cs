@@ -36,6 +36,13 @@ namespace SlimCs
         public int MaxNesting = 64;
 
         /// <summary>
+        /// How deep the tree of an expression may be (`1 + 1 + ... + 1`, `a.B().C()...`, statements and lambdas inside it count
+        /// too): compiling a deeper one would overflow the stack, which ends the process.
+        /// </summary>
+        public int MaxExpressionDepth = DefaultMaxExpressionDepth;
+        internal const int DefaultMaxExpressionDepth = 128;
+
+        /// <summary>
         /// Registers a value scripts can read by name (an object, a number, a delegate). The same name replaces the value.
         /// T is the declared type, and it cannot change for a name (scripts compiled before rely on it).
         /// A script sees the names registered when it is parsed, and reads their values when a run starts.
@@ -193,8 +200,21 @@ namespace SlimCs
             return Parse(code).Evaluate<TReturn>();
         }
 
-        /// <summary>Runs top-level statements and returns the value of the final expression (or null).</summary>
-        public static object? Run(string source) => Compiler.Compile(null, source, Array.Empty<string>(), Type.EmptyTypes, null, false).Run();
+        /// <summary>
+        /// Runs top-level statements and returns the value of the final expression (or null). An endless loop stops
+        /// (SlimCsException): loops may run <see cref="RunMaxSteps"/> iterations (an engine of its own sets other limits: new SlimScript { MaxSteps = .. }).
+        /// </summary>
+        public static object? Run(string source)
+        {
+            var e = new SlimScript { MaxSteps = RunMaxSteps };
+            e.Namespaces.Remove("System.Collections.Generic"); // (the static entry points see System only)
+            var p = e.Parse(source);
+            p.Raw = true; // (as the other static entry points: an exception of the host leaves as it is)
+            return p.Run();
+        }
+
+        /// <summary>The loop limit of the static <see cref="Run(string)"/> (the static Compile ones have none: they run in loops of the host).</summary>
+        public const int RunMaxSteps = 10_000_000;
 
         internal static ScriptProgram CompileProgram(string source, string arg, Type argType, Type result) =>
             Compiler.Compile(null, source, new[] { arg }, new[] { argType }, result, false);

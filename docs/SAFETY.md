@@ -9,6 +9,26 @@ SlimCs は IL2CPP 上で動く C# サブセットのインタプリタで、ホ�
 
 ---
 
+## 対応状況（2026-11-30）
+
+| ID | 状態 | 内容 |
+|---|---|---|
+| S1 | **対応済** | `Walk` を明示スタックにした。生成部は `Children` だけを出し、`Walk` は `Compiler.cs` に手書きで置く。パース直後に木の深さを反復で測り、`MaxExpressionDepth`（既定 128）を超えたら `SlimCsException` |
+| S2 | **対応済** | 深さ上限に加え、`Bind` / `IntoCore` / `Statement` とパーサーの `Assignment` / `Statement` で `RuntimeHelpers.TryEnsureSufficientExecutionStack` を確かめる（コンパイル時のみ）。上限を外しても、小さいスタックでも、2 万段の式が例外で止まる |
+| S3 | **一部対応** | static の `Run` は `MaxSteps = 10,000,000`（`SlimScript.RunMaxSteps`）、`MaxDepth = 1000`。static の `Compile` 系は上限なしのまま（ホストのループで使い、ループに `Step` を足さない）。`Limits` 構造体は作らない（上限が要るならインスタンスを使う） |
+| S4 | **対応済** | ホストの型の readonly フィールド（static を含む。readonly フィールドに入った struct のフィールドも）への代入・複合代入・`++` はコンパイルエラー。スクリプトのクラスの `readonly` は今も強制していない |
+| S7 | **Debug のみ対応** | Debug ビルドでは、フレームが使用中のときに別のスレッドから `Rent` すると `InvalidOperationException`。判定は遅い経路だけで行い、Release ではコードが入らない（IL2CPP ではスレッド ID の取得が icall になるため） |
+| S8 | 見送り | VM の外で投げうる処理（`LoadGlobals`、結果の読み取り、`BoxResult`）は、型の決まったコピーだけ。`Failed` は最初に `Return(f)` する。10 個ある `Invoke` を触る利点が薄い |
+| S9 | 見送り | `Dispose` でコードを解放すると、残ったデリゲートやラムダが解放済みのメモリを実行する。ファイナライザに任せるほうが安全 |
+| S12 | **対応済** | `tests/SlimCs.Tests/SafetyTests.cs`: 4 つの上限、readonly、Debug の同時実行、トークンをランダムに並べた fuzz（3 万件、0.6 秒）。fuzz で `ParserGenerics.CloseBrace` の範囲外（`class C < x >` の後に `{` が無い）を見つけて直した |
+| S14 | 見送り | static API の実行時例外は、元の型のまま投げる。包むと、ホストが `IndexOutOfRangeException` などを型で catch できなくなる（既存テスト 19 件がこれに依存） |
+| 付録 A | 対応済（別の変更で） | REPL は `new SlimScript().Parse(...)` |
+| S5, S6, S10, S11, S13 | 未対応 | 優先度どおり |
+
+**計測（CoreCLR / 1 MB スタック）:** `Bind` と `BindCall` の再帰は 1 段あたり約 4.5 KB 使う（`Bind` は巨大な switch で、フレームが大きい）。上限なしで落ちる深さは、`+1` が約 250、`.ToString()` が約 215、`[0]` が約 300、`?:` が約 400。既存のテストのスクリプト（NVorbis、Stb などを含む）は、上限 40 でもすべて通る。
+
+---
+
 ## 0. 前提（脅威モデル）
 
 **スクリプトはホスト自身が書いた信頼済みコード**とする（2026-11-29 確認）。

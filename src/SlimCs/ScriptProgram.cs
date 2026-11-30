@@ -149,6 +149,9 @@ namespace SlimCs
         readonly long[] _constInit;
         Frame? _frame;
         bool _busy;
+#if DEBUG
+        int _owner; // the thread holding _frame (Debug: concurrent runs are reported)
+#endif
 
         internal GlobalSlot[]? Globals; // the host's values to copy in when a run starts
         internal ScriptType[] Types = System.Array.Empty<ScriptType>(); // the script's classes
@@ -201,7 +204,8 @@ namespace SlimCs
         }
         internal bool Prep; // Globals != null || MaxSteps > 0 (one test per run)
         internal int MaxSteps; // > 0: loops count their iterations down from this in the frame header (the Step instruction)
-        internal SlimScript? Engine; // null: compiled by the static entry points (exceptions leave as they are)
+        internal SlimScript? Engine; // null: compiled by the static entry points
+        internal bool Raw; // exceptions of the host leave as they are (the static entry points: hosts catch them by type)
         internal int Nul; // Nullable<T> (kept in a ref slot) by position: bit i = parameter i, bit 31 = result (see SlotOf.Hot)
         internal EhEntry[]? Eh; // exception table; null when the script has no try (plain, faster VM loop)
         internal int[] Code => new Span<int>(_codePtr, _codeLen).ToArray(); // a copy (Disassemble, tools)
@@ -233,14 +237,29 @@ namespace SlimCs
         {
             if (_busy || _frame == null) return RentSlow(); // FreshFrames: _frame stays null, so every run comes here
             _busy = true;
+#if DEBUG
+            _owner = Environment.CurrentManagedThreadId;
+#endif
             return _frame;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         Frame RentSlow()
         {
+#if DEBUG
+            // a run of another thread holds the frame: concurrent runs of one program share its frame state (not supported)
+            if (_busy && _owner != Environment.CurrentManagedThreadId)
+                throw new InvalidOperationException("同じスクリプトが別のスレッドで実行中です (ScriptProgram / コンパイルしたデリゲートはスレッドごとに作ります)");
+#endif
             if (FreshFrames) return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
-            if (_frame == null) { _frame = new Frame(this, _valCount, _refCount, _constInit, _lambdas); _busy = true; return _frame; }
+            if (_frame == null)
+            {
+                _frame = new Frame(this, _valCount, _refCount, _constInit, _lambdas); _busy = true;
+#if DEBUG
+                _owner = Environment.CurrentManagedThreadId;
+#endif
+                return _frame;
+            }
             // a re-entrant run (script -> C# -> the same script): a frame from the spares, else a new one (docs/PERF_NOTES.md (GC P1-2))
             if (_nSpare > 0) { var sp = _spare![--_nSpare]!; _spare[_nSpare] = null; return sp; }
             return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
@@ -334,7 +353,7 @@ namespace SlimCs
             *(int*)(f.S - 24) = -1;
             f.Unwind(0); Return(f);
             if (e is SlimCsException ce) return ce.Line != 0 ? null : Map.At(ce.Position, ce.Text, ce.InnerException);
-            if (Engine == null) return null;
+            if (Raw) return null;
             while (e is System.Reflection.TargetInvocationException && e.InnerException != null) e = e.InnerException;
             return Map.At(at < 0 ? 0 : SourcePos(at), $"{e.GetType().Name}: {e.Message}", e);
         }

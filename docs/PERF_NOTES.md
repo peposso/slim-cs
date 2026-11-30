@@ -1387,3 +1387,10 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
     guarded by `typeof(T).IsValueType`: IL2CPP **6.5x slower** (1.50 -> 9.76 ms). In generic code shared over a reference
     type, typeof(T) facts are run-time lookups on IL2CPP; keep such tests out of hot generic paths (Slot.IsRef uses
     RuntimeHelpers.IsReferenceOrContainsReferences, which IL2CPP folds).
+
+## Safety limits and their cost (docs/SAFETY.md, 2026-11-30)
+
+- **Stack use of the binder:** `Bind` -> `BindCall` -> `Bind` uses about 4.5 KB of stack per level on CoreCLR x64 (`Bind` is one huge switch, so its frame is large). On a 1 MB stack, a chain of about 215 `.ToString()` calls overflows, and so does a sum of about 250 terms. `MaxExpressionDepth` defaults to 128 for this reason. If the frame ever needs to shrink, the first step is to move the large `case` bodies of `Bind` out to methods of their own.
+- **`RuntimeHelpers.TryEnsureSufficientExecutionStack`** runs once for each `Bind`, `IntoCore` and `Statement` call, and in the parser's `Assignment` and `Statement`. It is compile time only. The quick bench compile times stayed within noise (+0 to 1 ms on MiniRay's 26 ms).
+- **`Walk`** now uses an explicit `List<object>` stack, one per call. This is compile time only, and the `AllocTests` compile budget still passes.
+- **Thread check:** reading `Environment.CurrentManagedThreadId` is an icall on IL2CPP, so it is not placed in `Rent`'s hot path. The check is compiled only in Debug builds, and it runs only on the slow path (`RentSlow`, when the frame is busy).

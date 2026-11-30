@@ -61,7 +61,7 @@ namespace SlimCs
                 if (t[k].Text == "{") depth++;
                 else if (t[k].Text == "}" && --depth == 0) return k;
             }
-            throw new SlimCsException("'}' が必要です", t[open].Pos);
+            throw new SlimCsException(open < t.Count ? "'}' が必要です" : "'{' が必要です", t[Math.Min(open, t.Count - 1)].Pos);
         }
 
         static string Text(List<Token> t, int from, int to)
