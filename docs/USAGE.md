@@ -28,10 +28,6 @@ static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeEx
 
 `using` なしで使える名前空間は、.NET の暗黙の using（コンソールアプリ）と `System.Text` です: `System`、`System.Collections.Generic`、`System.IO`、`System.Linq`、`System.Net.Http`、`System.Threading`、`System.Threading.Tasks`、`System.Text`（`SlimScript.DefaultNamespaces`）。static の `Run` / `Compile` も同じです。インスタンスでは `engine.Namespaces` で増減できます。
 
-## readonly
-
-ホストの型の readonly フィールドへの代入はコンパイルエラーです。
-
 ## スレッド
 
 - static の `Run` / `Compile` は何も共有しないので、どのスレッドから呼んでもかまいません。
