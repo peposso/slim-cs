@@ -71,12 +71,9 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 | Expression.Compile | 式木（IL2CPP ではインタプリタ） | 208 ms | 204 ms | 330 ms | 310 ms |
 | WACS | WebAssembly、C# 製インタプリタ | 239 ms | 395 ms | 274 ms | 9.7 s |
 | MoonSharp | Lua 5.2、C# 製 VM | 376 ms | 479 ms | 644 ms | 950 ms |
-| DynamicExpresso | C# の式、式木 | - | - | - | 343 ms |
-| SendMessage | Unity のメソッド名での呼び出し（参考） | - | - | - | 125 ms |
-| DataTable | System.Data の計算列の式 | - | - | - | 999 ms |
 
 - Loop: 整数の和を 100 万回。Fib: 加算と代入を 100 万回。Float: `s += 1.0 / (x * x)` を 100 万回（double）。Call: C# から `x * x + 1` のスクリプト関数を 100 万回呼ぶ。
-- DynamicExpresso と DataTable は式しか書けないので、Call だけです。DataTable は計算列 `x * x + 1` に値を書いて結果を読みます。SendMessage はスクリプトではなく、C# のメソッドを名前で呼ぶコストの参考です。Expression.Compile のループは `Expression.Loop` / `Block` で組み立てています。
+- Expression.Compile のループは `Expression.Loop` / `Block` で組み立てています。
 - HybridCLR は無料のコミュニティ版 9.1.0 です（命令の最適化を強めた商用版は未計測）。il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
 - WACS の Call は、C# からの呼び出し 1 回に約 10 µs かかります（`CreateInvokerFunc` の経路）。
 
