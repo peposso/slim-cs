@@ -47,7 +47,10 @@ if (-not $SkipBuild) {
     $out = Join-Path $srcRoot 'src/SlimCs/bin/Release/netstandard2.1'
     $dst = Join-Path $proj 'Assets/Plugins/SlimCs'
     New-Item -ItemType Directory -Force $dst | Out-Null
-    foreach ($f in 'SlimCs.dll', 'SlimCs.pdb', 'System.Runtime.CompilerServices.Unsafe.dll') { Copy-Item (Join-Path $out $f) $dst -Force }
+    # SlimCs.dll goes to package/ (Packages/manifest.json: file:../../../package); Unsafe stays in Assets/Plugins
+    $pkgDir = Join-Path $root 'package/Runtime'
+    Copy-Item (Join-Path $out 'SlimCs.dll') $pkgDir -Force
+    foreach ($f in 'System.Runtime.CompilerServices.Unsafe.dll') { Copy-Item (Join-Path $out $f) $dst -Force }
     # WACS (wasm interpreter, MiniRayWasm.cs) and its dependencies, from the NuGet cache (restored by bench/SlimCs.Benchmarks)
     $nuget = Join-Path $env:USERPROFILE '.nuget/packages'
     $wacsDst = Join-Path $proj 'Assets/Plugins/Wacs'
@@ -63,7 +66,7 @@ if (-not $SkipBuild) {
     Copy-Item (Join-Path $nuget 'wacs.hostbindings.abstractions/0.3.0/lib/netstandard2.0/Wacs.HostBindings.Abstractions.dll') $wacsDst -Force
     dotnet build (Join-Path $srcRoot 'src/SlimCs.Generator') -c Release --nologo -v q | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'dotnet build (generator) failed' }
-    Copy-Item (Join-Path $srcRoot 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $proj 'Assets/Plugins/SlimCsGenerator') -Force
+    Copy-Item (Join-Path $srcRoot 'src/SlimCs.Generator/bin/Release/netstandard2.0/SlimCs.Generator.dll') (Join-Path $root 'package/Analyzers') -Force
 
     Write-Host 'build: android apk'
     unity build $proj --target Android --execute-method PerfBuild.BuildAndroid -o $apk `
