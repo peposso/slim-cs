@@ -41,7 +41,6 @@ namespace SlimCs.PerfTests
         {
             var e = new SlimScript();
             e.Namespaces.Add("SlimCs.PerfTests");
-            SlimCs.Generated.SlimCsRelays.Register(e);
             return (Mover)e.Parse(Script).Run()!;
         }
     }
