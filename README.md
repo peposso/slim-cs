@@ -64,7 +64,7 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 | **SlimCs** | C# サブセット、C# 製 VM | **2.4 ms** | **2.9 ms** | **3.8 ms** | **7.0 ms** |
 | xLua | Lua 5.3、C 製 VM | 5.4 ms | 6.4 ms | 9.7 ms | 94 ms |
 | YukataScript | 独自言語、C# 製 VM | 17 ms | 19 ms | 31 ms | 17 ms |
-| HybridCLR | C#（IL）、il2cpp に組み込んだ C++ のインタプリタ | 19 ms | 16 ms | 31 ms | 34 ms |
+| HybridCLR（コミュニティ版） | C#（IL）、il2cpp に組み込んだ C++ のインタプリタ | 19 ms | 16 ms | 31 ms | 34 ms |
 | PuerTS | JavaScript、QuickJS（C 製） | 56 ms | 68 ms | 71 ms | 76 ms |
 | Lua-CSharp | Lua 5.2、C# 製 VM | 66 ms | 62 ms | 87 ms | 679 ms |
 | Jint | JavaScript、C# 製 | 110 ms | 316 ms | 313 ms | 741 ms |
@@ -75,7 +75,7 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 
 - Loop: 整数の和を 100 万回。Fib: 加算と代入を 100 万回。Float: `s += 1.0 / (x * x)` を 100 万回（double）。Call: C# から `x * x + 1` のスクリプト関数を 100 万回呼ぶ。
 - DynamicExpresso は式しか書けないので、Call だけです。Expression.Compile のループは `Expression.Loop` / `Block` で組み立てています。
-- HybridCLR は il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
+- HybridCLR は無料のコミュニティ版 9.1.0 です（命令の最適化を強めた商用版は未計測）。il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
 - WACS の Call は、C# からの呼び出し 1 回に約 10 µs かかります（`CreateInvokerFunc` の経路）。
 
 C# との比較:
