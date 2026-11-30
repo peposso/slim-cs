@@ -106,8 +106,8 @@ back.Hp                  // Hp は中継（Enemy）のフィールド: 10 - 7 = 
 
 ```sh
 dotnet run --project src/SlimCs.Repl                 # REPL（:q で終了）
-dotnet run --project src/SlimCs.Repl -- game.scs     # ファイルを実行して結果を表示
-dotnet run --project src/SlimCs.Repl -- --dis game.scs  # バイトコードを表示
+dotnet run --project src/SlimCs.Repl -- game.cs     # ファイルを実行して結果を表示
+dotnet run --project src/SlimCs.Repl -- --dis game.cs  # バイトコードを表示
 ```
 
 ## Unity への組み込み

@@ -50,7 +50,7 @@ SlimBindings.MissingAotHint = h => Debug.LogWarning(h);            // 遅い経�
 |---|---|---|
 | `src/SlimCs` | ランタイム（Lexer / Parser / Binder+Compiler / VM / Interop） | netstandard2.1（Unity 互換, C# 9, unsafe） |
 | `src/SlimCs.Generator` | Source Generator（ラッパー + 構造体レイアウト） | netstandard2.0, Microsoft.CodeAnalysis 3.8（Unity では RoslynAnalyzer ラベル） |
-| `src/SlimCs.Repl` | REPL / `slimcs file.scs` / `slimcs --dis file.scs`（バイトコード表示） | net10.0 |
+| `src/SlimCs.Repl` | REPL / `slimcs file.cs` / `slimcs --dis file.cs`（バイトコード表示） | net10.0 |
 | `tests/SlimCs.Tests` | xUnit テスト | net10.0 |
 | `bench/SlimCs.Benchmarks` | BenchmarkDotNet + `quick`（Stopwatch, 数秒） | net10.0 |
 | `unity/SlimCs.Unity` | IL2CPP 計測用 Unity 6000.3 プロジェクト（他エンジン同梱） | – |
