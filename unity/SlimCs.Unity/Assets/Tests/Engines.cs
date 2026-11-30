@@ -70,6 +70,11 @@ namespace SlimCs.PerfTests
                 return CallFunc(System.Linq.Expressions.Expression.Lambda<Func<float, float>>(body, x).Compile(preferInterpretation: true));
             });
 
+            // Expression.Compile with loops (Expression.Loop / Block); IL2CPP has no JIT, so it runs in the expression interpreter
+            yield return new("Loop.Expression", () => { var f = ExprLoop(false); Assert.AreEqual(loopExpected, f(n)); return () => _sinkI = f(n); });
+            yield return new("Fib.Expression", () => { var f = ExprLoop(true); return () => _sinkI = f(n); });
+            yield return new("Float.Expression", () => { var f = ExprFloat(); Assert.AreEqual(floatExpected, f(n), 1e-9); return () => _sinkD = f(n); });
+
             yield return new("Float.Jint", () => Jint(n, "function f(n) { let s = 0; for (let i = 1; i <= n; i++) { const x = i; s += 1 / (x * x); } return s; }", floatExpected));
         }
 
@@ -276,6 +281,59 @@ namespace SlimCs.PerfTests
 
         static SlimCs.Workloads.SmallWasm.Exports _wasm;
         static SlimCs.Workloads.SmallWasm.Exports SmallWasm() => _wasm ??= SlimCs.Workloads.SmallWasm.Load();
+
+        // ---------------- Expression trees ----------------
+
+        /// <summary>fib: a, b = b, a + b n times (returns a); otherwise s += i &amp; 7 for i &lt; n.</summary>
+        static Func<int, int> ExprLoop(bool fib)
+        {
+            var n = System.Linq.Expressions.Expression.Parameter(typeof(int), "n");
+            var i = System.Linq.Expressions.Expression.Variable(typeof(int), "i");
+            var a = System.Linq.Expressions.Expression.Variable(typeof(int), "a");
+            var b = System.Linq.Expressions.Expression.Variable(typeof(int), "b");
+            var t = System.Linq.Expressions.Expression.Variable(typeof(int), "t");
+            var brk = System.Linq.Expressions.Expression.Label("brk");
+            System.Linq.Expressions.Expression step = fib
+                ? System.Linq.Expressions.Expression.Block(
+                    System.Linq.Expressions.Expression.Assign(t, System.Linq.Expressions.Expression.Add(a, b)),
+                    System.Linq.Expressions.Expression.Assign(a, b),
+                    System.Linq.Expressions.Expression.Assign(b, t))
+                : System.Linq.Expressions.Expression.AddAssign(a, System.Linq.Expressions.Expression.And(i, System.Linq.Expressions.Expression.Constant(7)));
+            var body = System.Linq.Expressions.Expression.Block(new[] { i, a, b, t },
+                System.Linq.Expressions.Expression.Assign(b, System.Linq.Expressions.Expression.Constant(1)),
+                System.Linq.Expressions.Expression.Loop(
+                    System.Linq.Expressions.Expression.IfThenElse(
+                        System.Linq.Expressions.Expression.LessThan(i, n),
+                        System.Linq.Expressions.Expression.Block(step, System.Linq.Expressions.Expression.PreIncrementAssign(i)),
+                        System.Linq.Expressions.Expression.Break(brk)),
+                    brk),
+                a);
+            return System.Linq.Expressions.Expression.Lambda<Func<int, int>>(body, n).Compile(preferInterpretation: true);
+        }
+
+        /// <summary>s += 1.0 / (x * x) for x = 1..n.</summary>
+        static Func<int, double> ExprFloat()
+        {
+            var n = System.Linq.Expressions.Expression.Parameter(typeof(int), "n");
+            var i = System.Linq.Expressions.Expression.Variable(typeof(int), "i");
+            var s = System.Linq.Expressions.Expression.Variable(typeof(double), "s");
+            var x = System.Linq.Expressions.Expression.Variable(typeof(double), "x");
+            var brk = System.Linq.Expressions.Expression.Label("brk");
+            var body = System.Linq.Expressions.Expression.Block(new[] { i, s, x },
+                System.Linq.Expressions.Expression.Assign(i, System.Linq.Expressions.Expression.Constant(1)),
+                System.Linq.Expressions.Expression.Loop(
+                    System.Linq.Expressions.Expression.IfThenElse(
+                        System.Linq.Expressions.Expression.LessThanOrEqual(i, n),
+                        System.Linq.Expressions.Expression.Block(
+                            System.Linq.Expressions.Expression.Assign(x, System.Linq.Expressions.Expression.Convert(i, typeof(double))),
+                            System.Linq.Expressions.Expression.AddAssign(s, System.Linq.Expressions.Expression.Divide(
+                                System.Linq.Expressions.Expression.Constant(1.0), System.Linq.Expressions.Expression.Multiply(x, x))),
+                            System.Linq.Expressions.Expression.PreIncrementAssign(i)),
+                        System.Linq.Expressions.Expression.Break(brk)),
+                    brk),
+                s);
+            return System.Linq.Expressions.Expression.Lambda<Func<int, double>>(body, n).Compile(preferInterpretation: true);
+        }
 
         // ---------------- Jint ----------------
 

@@ -1452,6 +1452,7 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 ## Engine comparison: Float, WACS and HybridCLR (2026-11-30, Win64 IL2CPP)
 
 - Float (`s += 1.0 / (x * x)`, 1M, double): C# 0.96 ms, SlimCs 3.8, xLua 9.7, YukataScript 31, PuerTS 71, Lua-CSharp 87,
+  Expression.Compile 330 (loops built with Expression.Loop / Block; Loop 208, Fib 204 ms: the IL2CPP expression interpreter),
   WACS 274, Jint 313, MoonSharp 644.
 - WACS (wasm; module hand-assembled by tools/wasm/small_wasm.py, switch runtime + super-instructions): Loop 239 ms,
   Fib 395 ms, Float 274 ms, Call 9.7 s (about 10 us per C# -> wasm call through CreateInvokerFunc).
