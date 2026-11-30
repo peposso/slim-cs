@@ -77,18 +77,18 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 - HybridCLR は無料のコミュニティ版 9.1.0 です（命令の最適化を強めた商用版は未計測）。il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
 - WACS の Call は、C# からの呼び出し 1 回に約 10 µs かかります（`CreateInvokerFunc` の経路）。
 
-コンパイル時間（Fib と同じ形の関数 25 個で、各関数が前の関数を呼ぶスクリプト。1 回あたり）:
+コンパイル時間（Fib と同じ形の関数 25 個で、各関数が前の関数を呼ぶスクリプト。1 回あたり。2026-12-01）:
 
 | エンジン | 測った処理 | 時間 |
 |---|---|---|
-| xLua | `luaL_loadbuffer` | 0.05 ms |
-| YukataScript | `Compiler.Compile` | 0.12 ms |
-| Lua-CSharp | `LuaState.Load` | 0.28 ms |
-| Expression.Compile | 式木の組み立てと `Compile` | 0.48 ms |
-| Jint | `Engine.PrepareScript`（構文解析） | 0.73 ms |
+| xLua | `luaL_loadbuffer` | 0.07 ms |
+| YukataScript | `Compiler.Compile` | 0.13 ms |
+| Lua-CSharp | `LuaState.Load` | 0.40 ms |
+| Expression.Compile | 式木の組み立てと `Compile` | 0.45 ms |
+| Jint | `Engine.PrepareScript`（構文解析） | 0.77 ms |
 | MoonSharp | `Script.LoadString` | 0.78 ms |
-| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **1.7 ms** |
-| WACS | wasm の読み込みとインスタンス化 | 6.8 ms |
+| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **1.6 ms** |
+| WACS | wasm の読み込みとインスタンス化 | 7.9 ms |
 
 - PuerTS（`Eval`）はコンパイルと実行を分けられないので外しています。HybridCLR は C# のコンパイルを事前に行います。
 - YukataScript は関数がないので、ループを 25 個並べた版です（字句解析が 1000 トークンで止まるため、この規模にしています）。
