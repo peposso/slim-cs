@@ -1839,24 +1839,20 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfSpanCheckExpr(SpanCheckExpr sc, int dst, Type type, Expr e)
         {
-        {
             int a = AnyAs(sc.Start, TInt), l = AnyAs(sc.Len, TInt), n = AnyAs(sc.N, TInt);
             Emit(Op.SpanChk, dst, a, l);
             Emit(n);
             return;
         }
-        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfSpanIndexExpr(SpanIndexExpr si, int dst, Type type, Expr e)
-        {
         {
             // SpanIx dst i off len: dst = off + i after (uint)i < (uint)len
             int i = AnyAs(si.Index, TInt), o = AnyAs(si.Off, TInt), n = AnyAs(si.Len, TInt);
             Emit(Op.SpanIx, dst, i, o);
             Emit(n);
             return;
-        }
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -1881,7 +1877,6 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfAssignExpr(AssignExpr a, int dst, Type type, Expr e)
         {
-        {
             int slot;
             if (a.ScriptSet != null) { Into(a.ScriptSet, -1); if (dst >= 0) Into(((IndexExpr)a.Target).ScriptGet!, dst); return; }
             if (a.Target is IndexExpr tix) { AssignIndex(a, tix, dst); return; }
@@ -1904,11 +1899,9 @@ namespace SlimCs
             if (dst >= 0) EmitMove(dst, slot, type);
             return;
         }
-        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfSwitchExpr(SwitchExpr se, int dst, Type type, Expr e)
-        {
         {
             se.Hole.Slot = Any(se.Subject);
             if (dst < 0 && type != TVoid) dst = Temp(type);
@@ -1927,11 +1920,9 @@ namespace SlimCs
             Mark(end);
             return;
         }
-        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfCondExpr(CondExpr c, int dst, Type type, Expr e)
-        {
         {
             if (dst < 0) dst = Temp(type);
             var els = new Label();
@@ -1944,11 +1935,9 @@ namespace SlimCs
             Mark(end);
             return;
         }
-        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfCastExpr(CastExpr ce, int dst, Type type, Expr e)
-        {
         {
             if (dst < 0) dst = Temp(type);
             var from = ce.Operand.Type!;
@@ -1968,7 +1957,6 @@ namespace SlimCs
             IntoAs(ce.Operand, dst, ce.To);
             return;
         }
-        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfTypeExpr(TypeExpr te, int dst, Type type, Expr e)
@@ -1982,7 +1970,6 @@ namespace SlimCs
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfNullCondExpr(NullCondExpr nc, int dst, Type type, Expr e)
-        {
         {
             nc.Hole.Slot = Any(nc.Target);
             var nul = new Label();
@@ -2001,7 +1988,6 @@ namespace SlimCs
             EmitConst(dst, null, type);
             Mark(end);
             return;
-        }
         }
 
         void Unary(UnaryExpr u, int dst)
@@ -2103,39 +2089,15 @@ namespace SlimCs
             if (b.Lifted != null) { Into(b.Lifted, dst); return; }
             if (dst < 0) dst = Temp(t);
             var ot = b.OpType;
-            if (b.Op == "??")
-            {
-                // the left value goes through a temp: dst may be a variable the right side reads
-                var rhs = new Label();
-                var end = new Label();
-                int l = AnyAs(b.Left, ot);
-                EmitJump(Op.JmpNull, rhs, l);
-                if (b.Right is ThrowExpr) { EmitConvert(dst, l, ot, t); EmitJump(Op.Jmp, end); Mark(rhs); Into(b.Right, -1); Mark(end); return; }
-                if (ot != t) { EmitConvert(dst, l, ot, t); EmitJump(Op.Jmp, end); Mark(rhs); IntoAs(b.Right, dst, t); Mark(end); return; }
-                EmitMove(dst, l, ot);
-                EmitJump(Op.Jmp, end);
-                Mark(rhs);
-                IntoAs(b.Right, dst, ot);
-                Mark(end);
-                return;
-            }
+            if (b.Op == "??") { Coalesce(b, dst, t, ot); return; }
             if (b.OpMethod != null) { EmitCall(b.OpMethod, null, new[] { b.Left, b.Right }, dst); return; }
             if (ot == typeof(object) && (b.Op == "==" || b.Op == "!=")) { Emit(b.Op == "==" ? Op.RefEq : Op.RefNe, dst, Any(b.Left), Any(b.Right)); return; }
             switch (b.Op)
             {
                 case "&&":
                 case "||":
-                {
-                    var f = new Label();
-                    var end = new Label();
-                    Jump(b, false, f);
-                    EmitConst(dst, true, TBool);
-                    EmitJump(Op.Jmp, end);
-                    Mark(f);
-                    EmitConst(dst, false, TBool);
-                    Mark(end);
+                    Logic(b, dst);
                     return;
-                }
                 case "<<":
                 case ">>":
                 {
@@ -2156,65 +2118,8 @@ namespace SlimCs
                 Emit(b.Op == "+" ? Op.Concat : b.Op == "==" ? Op.StrEq : Op.StrNe, dst, l, r);
                 return;
             }
-            if ((ot == TFloat || ot == TDouble) && (b.Op == "+" || b.Op == "-"))
-            {
-                // a*b + c, c + a*b, a*b - c, c - a*b: one op (no FMA: same rounding as Mul then Add)
-                bool f = ot == TFloat;
-                if (IsPlainMul(b.Left, ot, out var m))
-                {
-                    int ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot), c = AnyAs(b.Right, ot);
-                    Emit(b.Op == "+" ? (f ? Op.MulAddF32 : Op.MulAddF64) : (f ? Op.MulSubF32 : Op.MulSubF64), dst, ma, mb, c);
-                    return;
-                }
-                if (IsPlainMul(b.Right, ot, out m))
-                {
-                    int c = AnyAs(b.Left, ot), ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot);
-                    Emit(b.Op == "+" ? (f ? Op.MulAddF32 : Op.MulAddF64) : (f ? Op.SubMulF32 : Op.SubMulF64), dst, ma, mb, c);
-                    return;
-                }
-                // a[i] - b[j] (double arrays): both checked loads and the subtraction in one op; the right index has no
-                // effects, so evaluating it before the left load changes nothing
-                if (!f && b.Op == "-" && b.Left is IndexExpr lx && b.Right is IndexExpr rx && IsPlainElemF64(lx) && IsPlainElemF64(rx) && NoEffects(rx))
-                {
-                    var (la, li) = ArrIdx(lx);
-                    var (ra, ri) = ArrIdx(rx);
-                    if (lx.Off != 0 || rx.Off != 0) // a[i + k]: known only after ArrIdx; the plain loads take the offset
-                    {
-                        int lv = Temp(TDouble), rv = Temp(TDouble);
-                        EmitElem(Op.LdElem8, lv, la, li, TDouble, lx.Off);
-                        EmitElem(Op.LdElem8, rv, ra, ri, TDouble, rx.Off);
-                        Emit(Op.SubF64, dst, lv, rv);
-                        return;
-                    }
-                    _code.Add(Op.SubElemF64); _code.Add(dst); _code.Add(la); _code.Add(li); _code.Add(ra); _code.Add(ri);
-                    return;
-                }
-            }
-            if (b.Op == "+" && (ot == TInt || ot == typeof(uint)))
-            {
-                // o.f + x / x + o.f (an inline int field of a script object): one op; x has no effects, so it may come first
-                foreach (var (fe, other) in new[] { (b.Left, b.Right), (b.Right, b.Left) })
-                    if (fe is MemberExpr { M: { Kind: MemberKind.ScriptField, SField: { IsRef: false, Inline: true } sf } } fm && (sf.Type == TInt || sf.Type == typeof(uint))
-                        && Bind(fe) == ot && Bind(other) == ot && NoEffects(other))
-                    {
-                        int obj = Any(fm.Target), xo = AnyAs(other, ot);
-                        Emit(Op.AddOF4, dst, obj, sf.Offset, xo);
-                        return;
-                    }
-                // a*b + c / c + a*b on int / uint: one op (same wraparound)
-                if (IsPlainMul(b.Left, ot, out var m))
-                {
-                    int ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot), c = AnyAs(b.Right, ot);
-                    Emit(Op.MulAddI32, dst, ma, mb, c);
-                    return;
-                }
-                if (IsPlainMul(b.Right, ot, out m))
-                {
-                    int c = AnyAs(b.Left, ot), ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot);
-                    Emit(Op.MulAddI32, dst, ma, mb, c);
-                    return;
-                }
-            }
+            if ((ot == TFloat || ot == TDouble) && (b.Op == "+" || b.Op == "-") && FusedFloat(b, dst, ot)) return;
+            if (b.Op == "+" && (ot == TInt || ot == typeof(uint)) && FusedInt(b, dst, ot)) return;
             var k = KindOf(ot);
             if (k == Kind.I32 && (b.Op == "+" || b.Op == "-"))
             {
@@ -2256,6 +2161,103 @@ namespace SlimCs
                 }
                 Emit(ArithOp(b.Op, k), dst, l, r);
             }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void Coalesce(BinaryExpr b, int dst, Type t, Type ot)
+        {
+            // the left value goes through a temp: dst may be a variable the right side reads
+            var rhs = new Label();
+            var end = new Label();
+            int l = AnyAs(b.Left, ot);
+            EmitJump(Op.JmpNull, rhs, l);
+            if (b.Right is ThrowExpr) { EmitConvert(dst, l, ot, t); EmitJump(Op.Jmp, end); Mark(rhs); Into(b.Right, -1); Mark(end); return; }
+            if (ot != t) { EmitConvert(dst, l, ot, t); EmitJump(Op.Jmp, end); Mark(rhs); IntoAs(b.Right, dst, t); Mark(end); return; }
+            EmitMove(dst, l, ot);
+            EmitJump(Op.Jmp, end);
+            Mark(rhs);
+            IntoAs(b.Right, dst, ot);
+            Mark(end);
+            return;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void Logic(BinaryExpr b, int dst)
+        {
+            var f = new Label();
+            var end = new Label();
+            Jump(b, false, f);
+            EmitConst(dst, true, TBool);
+            EmitJump(Op.Jmp, end);
+            Mark(f);
+            EmitConst(dst, false, TBool);
+            Mark(end);
+            return;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        bool FusedFloat(BinaryExpr b, int dst, Type ot)
+        {
+            // a*b + c, c + a*b, a*b - c, c - a*b: one op (no FMA: same rounding as Mul then Add)
+            bool f = ot == TFloat;
+            if (IsPlainMul(b.Left, ot, out var m))
+            {
+                int ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot), c = AnyAs(b.Right, ot);
+                Emit(b.Op == "+" ? (f ? Op.MulAddF32 : Op.MulAddF64) : (f ? Op.MulSubF32 : Op.MulSubF64), dst, ma, mb, c);
+                return true;
+            }
+            if (IsPlainMul(b.Right, ot, out m))
+            {
+                int c = AnyAs(b.Left, ot), ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot);
+                Emit(b.Op == "+" ? (f ? Op.MulAddF32 : Op.MulAddF64) : (f ? Op.SubMulF32 : Op.SubMulF64), dst, ma, mb, c);
+                return true;
+            }
+            // a[i] - b[j] (double arrays): both checked loads and the subtraction in one op; the right index has no
+            // effects, so evaluating it before the left load changes nothing
+            if (!f && b.Op == "-" && b.Left is IndexExpr lx && b.Right is IndexExpr rx && IsPlainElemF64(lx) && IsPlainElemF64(rx) && NoEffects(rx))
+            {
+                var (la, li) = ArrIdx(lx);
+                var (ra, ri) = ArrIdx(rx);
+                if (lx.Off != 0 || rx.Off != 0) // a[i + k]: known only after ArrIdx; the plain loads take the offset
+                {
+                    int lv = Temp(TDouble), rv = Temp(TDouble);
+                    EmitElem(Op.LdElem8, lv, la, li, TDouble, lx.Off);
+                    EmitElem(Op.LdElem8, rv, ra, ri, TDouble, rx.Off);
+                    Emit(Op.SubF64, dst, lv, rv);
+                    return true;
+                }
+                _code.Add(Op.SubElemF64); _code.Add(dst); _code.Add(la); _code.Add(li); _code.Add(ra); _code.Add(ri);
+                return true;
+            }
+            return false;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        bool FusedInt(BinaryExpr b, int dst, Type ot)
+        {
+            // o.f + x / x + o.f (an inline int field of a script object): one op; x has no effects, so it may come first
+            foreach (var (fe, other) in new[] { (b.Left, b.Right), (b.Right, b.Left) })
+                if (fe is MemberExpr { M: { Kind: MemberKind.ScriptField, SField: { IsRef: false, Inline: true } sf } } fm && (sf.Type == TInt || sf.Type == typeof(uint))
+                    && Bind(fe) == ot && Bind(other) == ot && NoEffects(other))
+                {
+                    int obj = Any(fm.Target), xo = AnyAs(other, ot);
+                    Emit(Op.AddOF4, dst, obj, sf.Offset, xo);
+                    return true;
+                }
+            // a*b + c / c + a*b on int / uint: one op (same wraparound)
+            if (IsPlainMul(b.Left, ot, out var m))
+            {
+                int ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot), c = AnyAs(b.Right, ot);
+                Emit(Op.MulAddI32, dst, ma, mb, c);
+                return true;
+            }
+            if (IsPlainMul(b.Right, ot, out m))
+            {
+                int c = AnyAs(b.Left, ot), ma = AnyAs(m.Left, ot), mb = AnyAs(m.Right, ot);
+                Emit(Op.MulAddI32, dst, ma, mb, c);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>Jumps to target when cond evaluates to `when`; otherwise falls through.</summary>

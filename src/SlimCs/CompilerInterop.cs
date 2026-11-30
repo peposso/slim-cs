@@ -1377,28 +1377,41 @@ namespace SlimCs
             {
                 var pt = ps[i].ParameterType;
                 if (!pt.IsByRef) { argOps[i] = AnyAs(args[i], pt); continue; }
-                var et = pt.GetElementType()!;
-                if (args[i] is RefArgExpr { Operand: IndexExpr { Elem: { } } ix } ra)
-                {
-                    // array element: copy in, pass the copy by reference, copy back after the call
-                    var (arr, idx) = ArrIdx(ix);
-                    int tmp = Temp(et);
-                    var ops = ElemOps(et);
-                    if (ra.Mod != "out") EmitElem(ops.Ld, tmp, arr, idx, et, ix.Off);
-                    if (ra.Mod != "in") (writeBack ??= new List<(IndexExpr, int, int, int)>()).Add((ix, arr, idx, tmp));
-                    argOps[i] = tmp;
-                }
-                else if (args[i] is RefArgExpr { Operand: MemberExpr { M: { Kind: MemberKind.Field or MemberKind.ScriptField } } fm } fra && !TryPlace(fm, out _))
-                {
-                    // a field of an object: copy in, pass the copy by reference, copy back after the call
-                    int tmp = Temp(et);
-                    if (fra.Mod != "out") IntoMember(fm, tmp);
-                    if (fra.Mod != "in") (fieldBack ??= new List<(MemberExpr, int)>()).Add((fm, tmp));
-                    argOps[i] = tmp;
-                }
-                else argOps[i] = RefOperand(args[i], et);
+                argOps[i] = RefArgOperand(args[i], pt.GetElementType()!, ref writeBack, ref fieldBack);
             }
             EmitCallRaw(method, receiver, argOps, dst);
+            if (fieldBack != null || writeBack != null) CopyBack(fieldBack, writeBack);
+        }
+
+        // (EmitCall's ref arguments and their copies back, out of line: EmitCall's frame stays small while a chained
+        // receiver emits, docs/PERF_NOTES.md)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        int RefArgOperand(Expr arg, Type et, ref List<(IndexExpr Ix, int Arr, int Idx, int Tmp)>? writeBack, ref List<(MemberExpr M, int Tmp)>? fieldBack)
+        {
+            if (arg is RefArgExpr { Operand: IndexExpr { Elem: { } } ix } ra)
+            {
+                // array element: copy in, pass the copy by reference, copy back after the call
+                var (arr, idx) = ArrIdx(ix);
+                int tmp = Temp(et);
+                var ops = ElemOps(et);
+                if (ra.Mod != "out") EmitElem(ops.Ld, tmp, arr, idx, et, ix.Off);
+                if (ra.Mod != "in") (writeBack ??= new List<(IndexExpr, int, int, int)>()).Add((ix, arr, idx, tmp));
+                return tmp;
+            }
+            if (arg is RefArgExpr { Operand: MemberExpr { M: { Kind: MemberKind.Field or MemberKind.ScriptField } } fm } fra && !TryPlace(fm, out _))
+            {
+                // a field of an object: copy in, pass the copy by reference, copy back after the call
+                int tmp = Temp(et);
+                if (fra.Mod != "out") IntoMember(fm, tmp);
+                if (fra.Mod != "in") (fieldBack ??= new List<(MemberExpr, int)>()).Add((fm, tmp));
+                return tmp;
+            }
+            return RefOperand(arg, et);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void CopyBack(List<(MemberExpr M, int Tmp)>? fieldBack, List<(IndexExpr Ix, int Arr, int Idx, int Tmp)>? writeBack)
+        {
             if (fieldBack != null) foreach (var (fm, tmp) in fieldBack) StoreToMember(fm, tmp);
             if (writeBack != null)
                 foreach (var (ix, arr, idx, tmp) in writeBack) EmitElem(ElemOps(ix.Type!).St, arr, idx, tmp, ix.Type!, ix.Off);
@@ -1444,6 +1457,16 @@ namespace SlimCs
                 recvType = method.DeclaringType!.IsValueType ? recvType : method.DeclaringType;
                 if (ListRead(method, ops, argOps)) return;
             }
+            EmitCallTail(method, receiver, argOps, dst, ops, ret, hasRet, discard, recvType, writeBackTo, writeBackSlot);
+        }
+
+        /// <summary>
+        /// The call itself, after the receiver (EmitCallRaw): out of line, so the frame left on the stack while a chained
+        /// receiver (`s.F().G()...`) emits is EmitCallRaw's small one (docs/PERF_NOTES.md).
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void EmitCallTail(MethodBase method, Expr? receiver, int[] argOps, int dst, List<int> ops, Type ret, bool hasRet, bool discard, Type? recvType, Expr? writeBackTo, int writeBackSlot)
+        {
             ops.AddRange(argOps);
             int lambdaSkip = -1;
             if (receiver != null && method.Name == "Invoke" && typeof(Delegate).IsAssignableFrom(method.DeclaringType) && SlimBindings.UseDirectLambdaCalls)

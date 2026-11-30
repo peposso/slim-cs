@@ -1421,6 +1421,20 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   | `[0]` | 4000+ | 3000+ |
 
   Chains of 20000 levels stop with a `SlimCsException` both on a 1 MB thread and on the main thread.
+- **Emission frames split as well.** Four changes, all compile time only:
+  - The rare branches of `Binary` moved to their own methods: `??` (`Coalesce`), `&&` / `||` (`Logic`), and the fused float and int forms (`FusedFloat`, `FusedInt`).
+  - `EmitCallRaw` keeps only the receiver part; the call itself moved to `EmitCallTail`.
+  - `EmitCall`'s ref arguments and copies back moved to `RefArgOperand` and `CopyBack`.
+  - All the new methods are marked `NoInlining`.
+
+  Deepest chain within the 512 KB budget (CoreCLR Release):
+
+  | Chain | Before | After |
+  |---|---|---|
+  | `+1` | 310 | 460 |
+  | `.ToString()` | 175 | 370 |
+
+  Test results and bench results are unchanged. The MiniRay compile time measured 23 to 31 ms over four runs, the same spread as before.
 - **`RuntimeHelpers.TryEnsureSufficientExecutionStack`** runs once for each `Bind`, `IntoCore` and `Statement` call, and in the parser's `Assignment` and `Statement`. It is compile time only. The quick bench compile times stayed within noise (+0 to 1 ms on MiniRay's 26 ms).
 - **`Walk`** now uses an explicit `List<object>` stack, one per call. This is compile time only, and the `AllocTests` compile budget still passes.
 - **Thread check:** reading `Environment.CurrentManagedThreadId` is an icall on IL2CPP, so it is not placed in `Rent`'s hot path. The check is compiled only in Debug builds, and it runs only on the slow path (`RentSlow`, when the frame is busy).
