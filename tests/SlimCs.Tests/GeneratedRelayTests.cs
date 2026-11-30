@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.Animal))]
+[assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.Grid))]
+[assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.IRow))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.RefWorker))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.Stepper))]
 [assembly: SlimCs.SlimCsRelay(typeof(SlimCs.Tests.IArea))]
@@ -91,6 +93,19 @@ namespace SlimCs.Tests
         public int BumpMany(int n) { int x = 0; for (int i = 0; i < n; i++) Bump(ref x); return x; }
     }
 
+    // indexers (the script's get_Item / set_Item), and a generic abstract method (not relayed: SLIMCS001, it throws)
+    public abstract class Grid
+    {
+        public abstract int this[int x, int y] { get; set; }
+        public virtual string this[string k] => "base:" + k;
+        public abstract T Pick<T>(T a);
+        public int Diagonal(int n) { int s = 0; for (int i = 0; i < n; i++) { this[i, i] = i + 1; s += this[i, i]; } return s; }
+        public string Named(string k) => this[k];
+    }
+
+    public interface IRow { int this[int i] { get; } int Count { get; } }
+    public static class RowHost { public static int Sum(IRow r) { int s = 0; for (int i = 0; i < r.Count; i++) s += r[i]; return s; } }
+
     public class GeneratedRelayTests
     {
         static object? Run(string code)
@@ -134,6 +149,20 @@ namespace SlimCs.Tests
         [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = 0; return false; } } new P().Run(\"\")", "no")]
         [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = s.Length; return true; } public override void Bump(ref int x) { base.Bump(ref x); x *= 2; } public override int Sum(in int a, int b) => a * b; } new P().Run(\"ab\")", "16")]
         public void RefOutIn(string code, string expected) => Assert.Equal(expected, Run(code));
+
+        [Theory]
+        [InlineData("class G : Grid { int[] d = new int[100]; public override int this[int x, int y] { get => d[x * 10 + y]; set => d[x * 10 + y] = value * 2; } } new G().Diagonal(3)", "12")]
+        [InlineData("class G : Grid { public override int this[int x, int y] { get => 0; set { } } public override string this[string k] => \"s:\" + k; } new G().Named(\"a\")", "s:a")]
+        [InlineData("class G : Grid { public override int this[int x, int y] { get => 0; set { } } } new G().Named(\"a\")", "base:a")]
+        [InlineData("class R : IRow { public int this[int i] => i * 10; public int Count => 4; } RowHost.Sum(new R())", "60")]
+        public void Indexers(string code, string expected) => Assert.Equal(expected, Run(code)!.ToString());
+
+        [Fact]
+        public void AGenericAbstractMethodThrows()
+        {
+            var ex = Assert.ThrowsAny<Exception>(() => Run("class G : Grid { public override int this[int x, int y] { get => 0; set { } } } Grid g = new G(); g.Pick(1)"));
+            Assert.Contains("中継できません", ex.ToString());
+        }
 
         [Fact]
         public void RefCellsInANestedCall()

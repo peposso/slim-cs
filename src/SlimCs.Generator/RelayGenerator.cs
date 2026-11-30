@@ -33,6 +33,8 @@ namespace SlimCs.Generator
             var attr = context.Compilation.GetTypeByMetadataName("SlimCs.SlimCsRelayAttribute");
             if (attr == null) return;
             var types = new List<INamedTypeSymbol>();
+            _ctx = context;
+            _where = new Dictionary<INamedTypeSymbol, Location>(SymbolEqualityComparer.Default);
             foreach (var a in context.Compilation.Assembly.GetAttributes())
             {
                 if (!SymbolEqualityComparer.Default.Equals(a.AttributeClass, attr) || a.ConstructorArguments.Length != 1) continue;
@@ -40,6 +42,7 @@ namespace SlimCs.Generator
                 var t = raw.IsUnboundGenericType ? raw.OriginalDefinition : raw; // typeof(X<>): the definition
                 if (t.IsSealed || t.IsStatic || (t.TypeKind != TypeKind.Class && t.TypeKind != TypeKind.Interface)) continue;
                 if (!types.Contains(t, SymbolEqualityComparer.Default)) types.Add(t);
+                if (a.ApplicationSyntaxReference?.GetSyntax().GetLocation() is Location at) _where[t] = at;
             }
             if (types.Count == 0) return;
 
@@ -146,6 +149,26 @@ namespace SlimCs.Generator
 
         static string Key(IMethodSymbol m) => m.Name + "(" + string.Join(",", m.Parameters.Select(p => Mod(p) + p.Type.ToDisplayString(Fq))) + ")";
 
+        GeneratorExecutionContext _ctx;
+        Dictionary<INamedTypeSymbol, Location> _where = null!;
+
+        static readonly DiagnosticDescriptor NotRelayed = new DiagnosticDescriptor("SLIMCS001", "Member not relayed",
+            "{0}.{1} は中継されません ({2}){3}", "SlimCs", DiagnosticSeverity.Warning, true);
+        static readonly DiagnosticDescriptor NoRelay = new DiagnosticDescriptor("SLIMCS002", "No relay",
+            "{0} の中継クラスは作られません ({1})", "SlimCs", DiagnosticSeverity.Warning, true);
+
+        void Warn(INamedTypeSymbol t, ISymbol m, string why, bool isAbstract) =>
+            _ctx.ReportDiagnostic(Diagnostic.Create(NotRelayed, _where.TryGetValue(t, out var l) ? l : Location.None, t.Name, m.Name, why,
+                isAbstract ? "。abstract なので、スクリプトのクラスでは実装できず、呼ぶと NotSupportedException になります" : "。スクリプトのクラスで override しても、ホストからの呼び出しは基底の実装になります"));
+
+        /// <summary>Why a method cannot be relayed (null: it can).</summary>
+        static string? WhyNot(IMethodSymbol m) =>
+            m.IsGenericMethod ? "ジェネリックメソッド"
+            : m.ReturnsByRef || m.ReturnsByRefReadonly ? "ref を返す"
+            : m.Parameters.Length > 8 ? "引数が 8 個を超える"
+            : !m.ReturnsVoid && !PlainType(m.ReturnType) || m.Parameters.Any(q => !PlainType(q.Type)) ? "ポインタ / ref struct の型"
+            : null;
+
         void EmitRelay(INamedTypeSymbol t, string name, IAssemblySymbol here, StringBuilder src, StringBuilder reg)
         {
             bool iface = t.TypeKind == TypeKind.Interface;
@@ -205,7 +228,16 @@ namespace SlimCs.Generator
                                          : $"{access} override {(m.ReturnsVoid ? "void" : m.ReturnType.ToDisplayString(Fq))} {m.Name}({Params(m)})";
                         if (!Relayable(m))
                         {
-                            if (m.IsAbstract) body.AppendLine($"        {head} => throw new global::System.NotSupportedException(\"{t.Name}.{m.Name} は中継できません\");");
+                            Warn(t, m, WhyNot(m) ?? "対応していない形", m.IsAbstract || iface);
+                            if (m.IsAbstract || iface)
+                            {
+                                // it must exist: one that throws (a generic one keeps its type parameters; an interface's is explicit,
+                                // so its constraints come from the interface)
+                                var tps = m.IsGenericMethod ? "<" + string.Join(", ", m.TypeParameters.Select(q => q.Name)) + ">" : "";
+                                var ret = m.ReturnsVoid ? "void" : (m.ReturnsByRef ? "ref " : m.ReturnsByRefReadonly ? "ref readonly " : "") + m.ReturnType.ToDisplayString(Fq);
+                                var h = iface ? $"{ret} {m.ContainingType.ToDisplayString(Fq)}.{m.Name}{tps}({Params(m)})" : $"{access} override {ret} {m.Name}{tps}({Params(m)})";
+                                body.AppendLine($"        {h} => throw new global::System.NotSupportedException(\"{t.Name}.{m.Name} は中継できません\");");
+                            }
                             continue;
                         }
                         body.AppendLine($"        {head}");
@@ -215,12 +247,25 @@ namespace SlimCs.Generator
                         body.AppendLine("        }");
                         if (!m.IsAbstract && !iface) body.AppendLine($"        public {(m.ReturnsVoid ? "void" : m.ReturnType.ToDisplayString(Fq))} Base{m.Name}({Params(m)}) => base.{m.Name}({Args(m)});");
                     }
-                    else if (member is IPropertySymbol p && !p.IsIndexer)
+                    else if (member is IPropertySymbol p)
                     {
-                        if (!seenProps.Add(p.Name)) continue;
-                        if (!overridable || !iface && !Visible(p, here) || !PlainType(p.Type) || p.ReturnsByRef || p.ReturnsByRefReadonly) continue;
+                        // a property P (the script's get_P / set_P) or an indexer this[..] (the script's get_Item / set_Item: the
+                        // index first, as the accessors take it)
+                        var pkey = p.IsIndexer ? "this[" + string.Join(",", p.Parameters.Select(q => q.Type.ToDisplayString(Fq))) + "]" : p.Name;
+                        if (!seenProps.Add(pkey)) continue;
+                        if (!overridable || !iface && !Visible(p, here)) continue;
+                        if (!PlainType(p.Type) || p.ReturnsByRef || p.ReturnsByRefReadonly || p.Parameters.Any(q => q.RefKind != RefKind.None || !PlainType(q.Type)))
+                        {
+                            Warn(t, p, p.ReturnsByRef || p.ReturnsByRefReadonly ? "ref を返す" : "ポインタ / ref struct の型、または ref の添字", p.IsAbstract || iface);
+                            continue; // (an abstract one: the relay does not compile; the warning says why)
+                        }
                         var ptn = p.Type.ToDisplayString(Fq);
-                        body.AppendLine(iface ? $"        public {ptn} {p.Name}" : $"        {Access(p, here)} override {ptn} {p.Name}");
+                        var ips = string.Join(", ", p.Parameters.Select(q => q.Type.ToDisplayString(Fq) + " @" + q.Name));
+                        var ias = string.Join(", ", p.Parameters.Select(q => "@" + q.Name));
+                        var decl = p.IsIndexer ? $"this[{ips}]" : p.Name;
+                        var baseAt = p.IsIndexer ? $"base[{ias}]" : $"base.{p.Name}";
+                        var script = p.IsIndexer ? "Item" : p.Name;
+                        body.AppendLine(iface ? $"        public {ptn} {decl}" : $"        {Access(p, here)} override {ptn} {decl}");
                         body.AppendLine("        {");
                         bool abs = iface || p.IsAbstract;
                         if (p.GetMethod != null && (iface || Visible(p.GetMethod, here)))
@@ -229,18 +274,18 @@ namespace SlimCs.Generator
                             var acc = !iface && g.DeclaredAccessibility != p.DeclaredAccessibility ? Access(g, here) + " " : "";
                             body.AppendLine($"            {acc}get");
                             body.AppendLine("            {");
-                            body.AppendLine($"            {Lookup(g, "get_" + p.Name)}");
-                            body.AppendLine(abs ? $"            {Missing(p.Name)}" : $"            return base.{p.Name};");
+                            body.AppendLine($"            {Lookup(g, "get_" + script)}");
+                            body.AppendLine(abs ? $"            {Missing(p.IsIndexer ? "this[]" : p.Name)}" : $"            return {baseAt};");
                             body.AppendLine("            }");
                         }
                         if (p.SetMethod != null && !p.SetMethod.IsInitOnly && (iface || Visible(p.SetMethod, here)))
                         {
-                            var s = p.SetMethod;
-                            var acc = !iface && s.DeclaredAccessibility != p.DeclaredAccessibility ? Access(s, here) + " " : "";
+                            var st2 = p.SetMethod;
+                            var acc = !iface && st2.DeclaredAccessibility != p.DeclaredAccessibility ? Access(st2, here) + " " : "";
                             body.AppendLine($"            {acc}set");
                             body.AppendLine("            {");
-                            body.AppendLine($"            {Lookup(s, "set_" + p.Name)}");
-                            body.AppendLine(abs ? $"            {Missing(p.Name)}" : $"            base.{p.Name} = value;");
+                            body.AppendLine($"            {Lookup(st2, "set_" + script)}");
+                            body.AppendLine(abs ? $"            {Missing(p.IsIndexer ? "this[]" : p.Name)}" : $"            {baseAt} = value;");
                             body.AppendLine("            }");
                         }
                         body.AppendLine("        }");
@@ -250,7 +295,12 @@ namespace SlimCs.Generator
             // ---- constructors and the factory ----
             var ctors = iface ? new List<IMethodSymbol>()
                 : t.InstanceConstructors.Where(c => Visible(c, here) && c.Parameters.All(q => q.RefKind == RefKind.None && PlainType(q.Type))).ToList();
-            if (!iface && ctors.Count == 0) return; // nothing a relay can call
+            if (!iface && ctors.Count == 0)
+            {
+                // nothing a relay can call
+                _ctx.ReportDiagnostic(Diagnostic.Create(NoRelay, _where.TryGetValue(t, out var nl) ? nl : Location.None, t.Name, "呼べるコンストラクタ (public / protected、ref / out の引数なし) がありません"));
+                return;
+            }
             bool open = IsDefinition(t);
             src.AppendLine($"    /// <summary>The relay for script classes deriving from {t.Name} (generated).</summary>");
             src.AppendLine($"    public sealed class {name}{TypeParams(t)} : {tn}, global::SlimCs.IScriptRelay{Constraints(t)}");
