@@ -7,8 +7,6 @@ C# のサブセットを実行するスクリプト VM です。Unity の **IL2C
 - **実行時の割り当てを C# 以上に増やさない:** 値はフレーム上に型ごとに置くので、ボクシングしません。デリゲートの引数もフレームに直接書き込みます。
 - **文字列を実行する、またはデリゲートにする:** `SlimScript.Run("1 + 2")`、`SlimScript.Compile<float, float>("x", "x * x + 1")` の 2 通りの使い方ができます。
 
-設計は [YukataScript](https://github.com/Akeit0/YukataScript) を下敷きにしています。
-
 ## 使い方
 
 ```csharp
