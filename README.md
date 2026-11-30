@@ -56,7 +56,17 @@ C# の文法のサブセットです（クラス、struct、ジェネリック�
 
 ## 性能
 
-IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）で、同じ処理を、スクリプトにせず普通にビルドした C#（以下「C#」）と比べた時間です（2026-11-29、`unity/run-perf.ps1`）。
+IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026-11-29、`unity/run-perf.ps1`）。「C#」は同じ処理をスクリプトにせず普通にビルドしたものです。
+
+他のスクリプトエンジンとの比較（短いほど速い）:
+
+| Workload | C# | **SlimCs** | YukataScript | xLua (Lua 5.3) | PuerTS (QuickJS) | Jint |
+|---|---|---|---|---|---|---|
+| Loop | 0.16 ms | **2.3 ms** | 16.0 ms | 4.9 ms | 50.2 ms | 103 ms |
+| Fib | 0.20 ms | **2.4 ms** | 16.2 ms | 5.3 ms | 65.1 ms | 279 ms |
+| Call | 1.35 ms | **6.3 ms** | 14.5 ms | 90.5 ms | 70.6 ms | 641 ms |
+
+C# との比較:
 
 | Workload | 内容 | C# | SlimCs | 速さ（C# = 100%） |
 |---|---|---|---|---|
@@ -69,14 +79,6 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）で、同じ処理を、�
 | MiniJson | MiniJSON（無改変の OSS）でパースと書き出し | 13.2 ms | 95.5 ms | 14% |
 | Stb | SafeStbImageSharp（無改変の OSS）で JPEG / PNG をデコード | 1.7 ms | 15.1 ms | 11% |
 | Loop | 整数の単純なループ | 0.16 ms | 2.3 ms | 7% |
-
-同じ計測での他のスクリプトエンジンとの比較（短いほど速い）:
-
-| Workload | C# | **SlimCs** | YukataScript | xLua (Lua 5.3) | PuerTS (QuickJS) | Jint |
-|---|---|---|---|---|---|---|
-| Loop | 0.16 ms | **2.3 ms** | 16.0 ms | 4.9 ms | 50.2 ms | 103 ms |
-| Fib | 0.20 ms | **2.4 ms** | 16.2 ms | 5.3 ms | 65.1 ms | 279 ms |
-| Call | 1.35 ms | **6.3 ms** | 14.5 ms | 90.5 ms | 70.6 ms | 641 ms |
 
 - 計測の揺れは同じバイナリでも ±10〜25% あります。採否は 2 回の計測で同じ向きに 10% 以上かで判断しています。
 - 全 workload と計測の方法は [docs/PERF_NOTES.md](docs/PERF_NOTES.md)、IL2CPP で効いた手法は [docs/IL2CPP_PERF.md](docs/IL2CPP_PERF.md) にあります。
