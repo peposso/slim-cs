@@ -395,7 +395,7 @@ namespace SlimCs.PerfTests
         static Action Compile<T>(Func<T> compile) => Compile(() => { _sinkO = compile(); });
         static object _sinkO;
 
-        public const int LongCount = 50, LongRuns = 10;
+        public const int LongCount = 25, LongRuns = 10; // 25: YukataScript's lexer stops at 1000 tokens (Lexer.cs: "over")
         static string Long(Func<int, string> f) => string.Concat(System.Linq.Enumerable.Range(0, LongCount).Select(f));
         /// <summary>" + f{k-1}(n)" for k &gt; 0: each function adds the previous one's result, so none is dead code.</summary>
         static string Prev(string name, int k) => k > 0 ? " + " + name + (k - 1) + "(n)" : "";
