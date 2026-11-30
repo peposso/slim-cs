@@ -329,7 +329,12 @@ namespace SlimCs
                 foreach (var l in c._globals.Values)
                     globals[gi++] = new GlobalSlot { G = l.Global!, Slot = l.Slot, Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
             }
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Map = map, Engine = engine, Raw = engine == null, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
+            // the script's top-level variables and functions, read by name after a run (ScriptProgram.Evaluate(name))
+            var names = new Dictionary<string, (Type, int)>();
+            foreach (var l in c._locals.Values)
+                if (l.LamDepth == 0 && !l.Alias && l.Global == null && l.Pending == null && l.Name.Length > 0 && l.Name[0] != '$' && l.Name.IndexOf('`') < 0 && l.Name.IndexOf('.') < 0 && Array.IndexOf(paramNames, l.Name) < 0)
+                    names[l.Name] = (l.Type, l.Slot);
+            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Names = names, Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Globals = globals, Map = map, Engine = engine, Raw = engine == null, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
         /// <summary>Which parameters (bit i) and the result (bit 31) are Nullable&lt;T&gt;: they live in ref slots.</summary>
@@ -518,7 +523,7 @@ namespace SlimCs
             return Kind.Ref;
         }
 
-        static bool IsRef(Type t) => KindOf(t) == Kind.Ref;
+        internal static bool IsRef(Type t) => KindOf(t) == Kind.Ref;
 
         /// <summary>Numeric type index: 1 sbyte, 2 byte, 3 short, 4 ushort, 5 char, 6 int, 7 uint, 8 long, 9 ulong, 10 float, 11 double; 0 otherwise.</summary>
         static int Num(Type t) =>

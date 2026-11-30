@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -251,7 +252,7 @@ namespace SlimCs
             if (_busy && _owner != Environment.CurrentManagedThreadId)
                 throw new InvalidOperationException("同じスクリプトが別のスレッドで実行中です (ScriptProgram / コンパイルしたデリゲートはスレッドごとに作ります)");
 #endif
-            if (FreshFrames) return new Frame(this, _valCount, _refCount, _constInit, _lambdas);
+            if (FreshFrames) return _lastFresh = new Frame(this, _valCount, _refCount, _constInit, _lambdas);
             if (_frame == null)
             {
                 _frame = new Frame(this, _valCount, _refCount, _constInit, _lambdas); _busy = true;
@@ -386,27 +387,52 @@ namespace SlimCs
             return r;
         }
 
-        object? BoxResult(Frame f)
+        object? BoxResult(Frame f) => BoxAt(f, ResultType, 0, 0);
+
+        // the value of type t at value slot v (bytes) / ref slot r
+        static object? BoxAt(Frame f, Type t, int v, int r)
         {
-            var t = ResultType;
-            if (t == typeof(int)) return *(int*)f.S;
-            if (t == typeof(long)) return *(long*)f.S;
-            if (t == typeof(float)) return *(float*)f.S;
-            if (t == typeof(double)) return *(double*)f.S;
-            if (t == typeof(bool)) return *(int*)f.S != 0;
-            if (t == typeof(char)) return (char)*(int*)f.S;
-            if (t == typeof(byte)) return (byte)*(int*)f.S;
-            if (t == typeof(sbyte)) return (sbyte)*(int*)f.S;
-            if (t == typeof(short)) return (short)*(int*)f.S;
-            if (t == typeof(ushort)) return (ushort)*(int*)f.S;
-            if (t == typeof(uint)) return *(uint*)f.S;
-            if (t == typeof(ulong)) return *(ulong*)f.S;
-            if (t == typeof(string)) return f.Refs[0];
+            byte* p = f.S + v;
+            if (t == typeof(int)) return *(int*)p;
+            if (t == typeof(long)) return *(long*)p;
+            if (t == typeof(float)) return *(float*)p;
+            if (t == typeof(double)) return *(double*)p;
+            if (t == typeof(bool)) return *(int*)p != 0;
+            if (t == typeof(char)) return (char)*(int*)p;
+            if (t == typeof(byte)) return (byte)*(int*)p;
+            if (t == typeof(sbyte)) return (sbyte)*(int*)p;
+            if (t == typeof(short)) return (short)*(int*)p;
+            if (t == typeof(ushort)) return (ushort)*(int*)p;
+            if (t == typeof(uint)) return *(uint*)p;
+            if (t == typeof(ulong)) return *(ulong*)p;
+            if (t == typeof(string)) return f.Refs[r];
             if (t == typeof(void)) return null;
-            if (t.IsEnum) return Enum.GetUnderlyingType(t) == typeof(long) || Enum.GetUnderlyingType(t) == typeof(ulong) ? Enum.ToObject(t, *(long*)f.S) : Enum.ToObject(t, *(int*)f.S);
-            if (t.IsValueType && !Compiler.IsBoxed(t)) return SlimBindings.Box(t, f.S);
-            return f.Refs[0];
+            if (t.IsEnum) return Enum.GetUnderlyingType(t) == typeof(long) || Enum.GetUnderlyingType(t) == typeof(ulong) ? Enum.ToObject(t, *(long*)p) : Enum.ToObject(t, *(int*)p);
+            if (t.IsValueType && !Compiler.IsBoxed(t)) return SlimBindings.Box(t, p);
+            return f.Refs[r];
         }
+
+        internal Dictionary<string, (Type Type, int Slot)> Names = new Dictionary<string, (Type, int)>(); // top-level variables and functions
+        Frame? _lastFresh; // FreshFrames: the frame of the latest run (Evaluate(name) reads it)
+
+        /// <summary>
+        /// The value of a top-level variable or function (as a delegate) of the script, as the latest run left it
+        /// (the script runs first if it has not run yet). Converted like <see cref="Evaluate{TReturn}()"/>.
+        /// </summary>
+        public T? Evaluate<T>(string name)
+        {
+            if (!Names.TryGetValue(name, out var n)) throw new SlimCsException($"トップレベルの変数・関数 '{name}' はありません", -1);
+            var f = FreshFrames ? _lastFresh : _frame;
+            if (f == null) { Evaluate(); f = FreshFrames ? _lastFresh! : _frame!; }
+            object? o = Compiler.IsRef(n.Type) ? f.Refs[n.Slot] : BoxAt(f, n.Type, n.Slot, 0);
+            if (o is T same) return same;
+            if (o == null) return default(T) == null ? default : throw new InvalidCastException($"'{name}' の null を {typeof(T).Name} にできません");
+            if (Compiler.ConvertResult(o, typeof(T), out var c)) return (T?)c;
+            throw new InvalidCastException($"'{name}' の {o.GetType().Name} を {typeof(T).Name} にできません");
+        }
+
+        /// <summary>The names of the script's top-level variables and functions.</summary>
+        public IEnumerable<string> TopLevelNames => Names.Keys;
 
         // ---- delegate targets (instantiated per call-site type arguments; AOT safe) ----
 

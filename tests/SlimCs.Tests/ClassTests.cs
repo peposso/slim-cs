@@ -85,9 +85,10 @@ var c = new Counter(); c.Twice(4); c.Get()
         var engine = new SlimScript();
         var p1 = engine.Parse(@"
 int Score(int hits, int combo) => hits * 100 + combo * 10;
-(Func<int, int, int>)Score
+int best = Score(5, 1);
 ");
-        Assert.Equal(320, p1.Evaluate<Func<int, int, int>>()!(3, 2));
+        Assert.Equal(320, p1.Evaluate<Func<int, int, int>>("Score")!(3, 2));
+        Assert.Equal(510, p1.Evaluate<int>("best"));
 
         var p = engine.Parse(@"
 class Enemy
@@ -104,6 +105,31 @@ class Enemy
         Assert.Equal(70, e.Get<int>("Hp"));
         Func<ScriptObject, int, int> damage = enemy.Func<int, int>("Damage");
         Assert.Equal(60, damage(e, 10));
+    }
+
+    [Fact]
+    public void EvaluateByName()
+    {
+        var p = new SlimScript().Parse(@"
+int n = 3; long big = 1L << 40; double d = 1.5; bool ok = true; string s = ""hi""; System.Numerics.Vector2 v = new System.Numerics.Vector2(1, 2);
+int[] arr = { 1, 2 }; int? opt = 7; var list = new System.Collections.Generic.List<int> { 4 };
+int Twice(int x) => x * 2;
+Func<int, int> add = x => x + n;
+n = 10;
+");
+        Assert.Equal(10, p.Evaluate<int>("n"));
+        Assert.Equal(1L << 40, p.Evaluate<long>("big"));
+        Assert.Equal(1.5, p.Evaluate<double>("d"));
+        Assert.True(p.Evaluate<bool>("ok"));
+        Assert.Equal("hi", p.Evaluate<string>("s"));
+        Assert.Equal(new System.Numerics.Vector2(1, 2), p.Evaluate<System.Numerics.Vector2>("v"));
+        Assert.Equal(new[] { 1, 2 }, p.Evaluate<int[]>("arr"));
+        Assert.Equal(7, p.Evaluate<int?>("opt"));
+        Assert.Equal(4, p.Evaluate<System.Collections.Generic.List<int>>("list")![0]);
+        Assert.Equal(10.0, p.Evaluate<double>("n")); // converted
+        Assert.Equal(8, p.Evaluate<Func<int, int>>("Twice")!(4));
+        Assert.Equal(11, p.Evaluate<Func<int, int>>("add")!(1));
+        Assert.Throws<SlimCsException>(() => p.Evaluate<int>("nope"));
     }
 
     [Theory]

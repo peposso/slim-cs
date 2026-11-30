@@ -38,14 +38,16 @@ ScriptProgram game = engine.Begin()
     .Build();
 ```
 
-スクリプトの関数を C# から呼ぶ（最後の式で関数をデリゲートとして返す）:
+スクリプトのトップレベルの変数・関数を C# から使う（実行後の値を名前で読む。まだ実行していなければ先に実行する）:
 
 ```csharp
 ScriptProgram p = engine.Parse(@"
 int Score(int hits, int combo) => hits * 100 + combo * 10;
-(Func<int, int, int>)Score
+int best = Score(5, 1);
 ");
-Func<int, int, int> score = p.Evaluate<Func<int, int, int>>()!;
+Console.WriteLine(p.Evaluate<int>("best"));   // --> 510
+
+Func<int, int, int> score = p.Evaluate<Func<int, int, int>>("Score")!;   // 関数はデリゲートで
 Console.WriteLine(score(3, 2));   // --> 320
 ```
 
