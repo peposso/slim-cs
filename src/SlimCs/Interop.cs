@@ -146,6 +146,17 @@ namespace SlimCs
         static readonly MethodInfo SizeOfDefinition = typeof(SlimBindings).GetMethod(nameof(SizeOfT), BindingFlags.NonPublic | BindingFlags.Static)!;
         static int SizeOfT<T>() => System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
 
+        // sizes known without MakeGenericMethod (NativeAOT has no code for SizeOfT<T> of a type nothing instantiated):
+        // primitives, and structs with an explicit packed size (the BitsN of script structs)
+        static int? KnownSize(Type t)
+        {
+            if (t.IsPrimitive) return t == typeof(bool) || t == typeof(byte) || t == typeof(sbyte) ? 1 : t == typeof(char) || t == typeof(short) || t == typeof(ushort) ? 2
+                : t == typeof(int) || t == typeof(uint) || t == typeof(float) ? 4 : t == typeof(long) || t == typeof(ulong) || t == typeof(double) ? 8 : IntPtr.Size;
+            if (t.IsEnum) return KnownSize(Enum.GetUnderlyingType(t));
+            if (t.StructLayoutAttribute is { Pack: 1, Size: > 0 } sl && t.Assembly == typeof(SlimBindings).Assembly) return sl.Size;
+            return null;
+        }
+
         /// <summary>The first byte of a boxed value (just after the object header). Hot code calls <see cref="Boxes.Payload"/>.</summary>
         internal static ref byte Payload(object box) => ref Boxes.Payload(box);
 
@@ -155,7 +166,7 @@ namespace SlimCs
             if (Layouts.TryGetValue(t, out var l)) return l.Size;
             lock (Sizes)
             {
-                if (!Sizes.TryGetValue(t, out int n)) Sizes[t] = n = (int)SizeOfDefinition.MakeGenericMethod(t).Invoke(null, null)!;
+                if (!Sizes.TryGetValue(t, out int n)) Sizes[t] = n = KnownSize(t) ?? (int)SizeOfDefinition.MakeGenericMethod(t).Invoke(null, null)!;
                 return n;
             }
         }
@@ -315,9 +326,13 @@ namespace SlimCs
     internal sealed class MemberComparer : IEqualityComparer<MemberInfo>
     {
         public static readonly MemberComparer Instance = new MemberComparer();
+        // NativeAOT has no metadata tokens (MetadataToken throws): there MemberInfo.Equals compares the members themselves
+        static readonly bool Tokens = HasTokens();
+        static bool HasTokens() { try { return typeof(MemberComparer).GetField(nameof(Instance))!.MetadataToken != 0; } catch (Exception) { return false; } }
+
         public bool Equals(MemberInfo? a, MemberInfo? b) =>
-            ReferenceEquals(a, b) || (a != null && b != null && a.MetadataToken == b.MetadataToken && a.Module == b.Module && a.DeclaringType == b.DeclaringType
-                && SameMethodArgs(a, b));
+            ReferenceEquals(a, b) || (a != null && b != null && (Tokens ? a.MetadataToken == b.MetadataToken && a.Module == b.Module : a.Name == b.Name && a.Equals(b))
+                && a.DeclaringType == b.DeclaringType && SameMethodArgs(a, b));
 
         // instantiations of one generic method share a token: compare their type arguments too
         static bool SameMethodArgs(MemberInfo a, MemberInfo b)
@@ -330,14 +345,14 @@ namespace SlimCs
             for (int i = 0; i < x.Length; i++) if (x[i] != y[i]) return false;
             return true;
         }
-        public int GetHashCode(MemberInfo m) => m.MetadataToken;
+        public int GetHashCode(MemberInfo m) => Tokens ? m.MetadataToken : m.Name.GetHashCode();
     }
 
     internal sealed class FieldKeyComparer : IEqualityComparer<(FieldInfo, bool)>
     {
         public static readonly FieldKeyComparer Instance = new FieldKeyComparer();
         public bool Equals((FieldInfo, bool) a, (FieldInfo, bool) b) => a.Item2 == b.Item2 && MemberComparer.Instance.Equals(a.Item1, b.Item1);
-        public int GetHashCode((FieldInfo, bool) k) => k.Item1.MetadataToken * 2 + (k.Item2 ? 1 : 0);
+        public int GetHashCode((FieldInfo, bool) k) => MemberComparer.Instance.GetHashCode(k.Item1) * 2 + (k.Item2 ? 1 : 0);
     }
 
     internal enum SiteKind { Method, Ctor, FieldGet, FieldSet, PropertyGet, PropertySet }

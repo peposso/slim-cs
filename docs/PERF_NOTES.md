@@ -1555,3 +1555,9 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - `RuntimeMethodHandle.GetFunctionPointer` は IL2CPP では `MethodInfo*` をそのまま返すので比較には使えない（libil2cpp `RuntimeMethodHandle.cpp`）。
 - Unity 6000.3 の IL2CPP プレイヤーで true を確認（`player-cur.log` の `[SlimCs] IL2CPP method pointers: True`）。
 - Unity の mscorlib にも `ModuleInitializerAttribute` があるが internal。ジェネレーターはアクセスできる場合だけ付け、Unity では `RuntimeInitializeOnLoadMethod` だけを付ける。
+
+## NativeAOT（.NET 10、2026-12-01）
+
+- 試験アプリ（16 項目）で動作を確認。Fib 1M 2.5 ms、Loop 1M 2.3 ms（IL2CPP の 2.9 / 2.4 ms と同程度）。メソッドポインタ経路は IL2CPP 判定が false なので使わない。
+- ライブラリ側の修正: `MemberInfo.MetadataToken` が NativeAOT では例外になる（MemberComparer は起動時に判定して `Equals` / 名前のハッシュに切り替え）。`SizeOfT<T>` の `MakeGenericMethod` はネイティブコードがない（プリミティブ・enum・BitsN は計算で出す）。
+- 残る制約はアプリ側の設定で解決する: 使う型の rd.xml、値型のジェネリックメソッド（`Enumerable.Where<int>` など）のインスタンス化。

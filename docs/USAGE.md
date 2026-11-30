@@ -97,6 +97,15 @@ Source Generator（`SlimCs.Generator.dll`、`package/Analyzers` に `RoslynAnaly
 `SlimBindings.MissingAotHint = h => Debug.LogWarning(h);` を設定すると、事前のインスタンス化（`SlimCs.AotHint`）が足りない呼び出しを報告します。
 報告された 1 行をプレイヤーに含まれるコードに書けば、速い経路に乗ります。
 
+## .NET の NativeAOT
+
+動きます（スクリプトのループは IL2CPP と同程度の速さ: 1M 回のループで約 2.4 ms）。ただし、NativeAOT は使われない型・メンバーを削り、実行時に組み立てるジェネリックのコードを持たないので、スクリプトから使う型をアプリ側で残します。
+
+- スクリプトから使う型を `rd.xml`（`<RdXmlFile Include="rd.xml" />`）で残します（例: `System.Math`、`System.Text.StringBuilder`、`System.Collections.Generic.List`1`）。自分のアセンブリは `<TrimmerRootAssembly Include="MyGame" />` で丸ごと残せます。
+- 値型を引数にとるジェネリックメソッド・デリゲート（LINQ の `Where<int>`、`Func<long, long>` など）は、そのインスタンス化を `rd.xml` に書くか、C# のコードで一度使っておきます。足りないと実行時に `NotSupportedException`（missing native code）になります。
+- `System.Private.CoreLib` を丸ごと `TrimmerRootAssembly` にするとリンクに失敗します（.NET 10）。型ごとに指定します。
+- 発行時の `vswhere.exe` が見つからないエラーは、`C:\Program Files (x86)\Microsoft Visual Studio\Installer` を PATH に足すと直ります。
+
 ## コマンドライン（REPL）
 
 ```sh
