@@ -67,7 +67,27 @@ public sealed class EnemyRelay : Enemy, IScriptRelay
 }
 
 engine.AddRelay<Enemy, EnemyRelay>((o, args) => new EnemyRelay(o, (int)args[0]!));   // args: : base(...) の引数
-// スクリプト: class Goblin : Enemy { public Goblin() : base(10) { } public override int Damage(int x) => x * 3; }
+```
+
+スクリプト側:
+
+```csharp
+class Goblin : Enemy
+{
+    int _rage;                                   // スクリプト側のフィールド
+    public Goblin() : base(10) { }               // base(...) の引数は factory の args へ
+    public override int Damage(int x)
+    {
+        _rage++;
+        return base.Damage(x) * 3 + _rage;       // base.Damage → 中継の BaseDamage
+    }
+}
+
+var g = new Goblin();
+g.Hit(2);                // ホストの Enemy.Hit → 中継の Damage → Goblin.Damage（2 * 3 + 1 = 7）
+Enemy e = Host.Pass(g);  // ホストには中継オブジェクトが渡る（Host.Pass(Enemy e) => e）
+var back = (Goblin)e;    // キャストでスクリプトのオブジェクトに戻る
+back.Hp                  // Hp は中継（Enemy）のフィールド: 10 - 7 = 3
 ```
 
 - `new Goblin()` はスクリプトのオブジェクトと中継オブジェクトを 1 つずつ作ります。`Enemy` が要る場所には中継オブジェクトが渡り、`(Goblin)e` で元に戻ります。
