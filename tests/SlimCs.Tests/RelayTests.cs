@@ -65,8 +65,59 @@ namespace SlimCs.Tests
         public int Score(int x) => _score(Script, x);
     }
 
+    // like a MonoBehaviour: the host makes it (AddComponent), then attaches a script object to it
+    public abstract class Behaviour
+    {
+        public string Name = "go";
+        public int Frames;
+        public abstract void Update();
+    }
+
+    public sealed class BehaviourRelay : Behaviour, IScriptRelay
+    {
+        public ScriptObject Script { get; set; } = null!;
+        Action<ScriptObject>? _update; bool _found;
+        public override void Update()
+        {
+            if (!_found) { _update = ScriptRelays.Find<Action<ScriptObject>>(Script, "Update"); _found = true; }
+            _update?.Invoke(Script);
+        }
+    }
+
     public class RelayTests
     {
+        static SlimScript BehaviourEngine()
+        {
+            var e = new SlimScript();
+            e.Namespaces.Add("SlimCs.Tests");
+            e.AddRelay<Behaviour, BehaviourRelay>(o => throw new InvalidOperationException("Behaviour は AddComponent で作ります"));
+            return e;
+        }
+
+        [Fact]
+        public void AttachToAHostMadeRelay()
+        {
+            var p = BehaviourEngine().Parse("class Spin : Behaviour { public int Step; public Spin(int step) { Step = step; } public override void Update() { Frames += Step; Name = \"spun\"; } } 0");
+            p.Run(); // registers the class's methods
+            var b = new BehaviourRelay();
+            b.Script = p.Attach("Spin", b, 3);
+            b.Update(); b.Update();
+            Assert.Equal(6, b.Frames);
+            Assert.Equal("spun", b.Name);
+        }
+
+        [Fact]
+        public void AttachChecksTheRelayAndTheConstructor()
+        {
+            var p = BehaviourEngine().Parse("class Idle : Behaviour { public override void Update() { } } 0");
+            p.Run();
+            Assert.Throws<SlimCsException>(() => p.Attach("Idle", new object()));
+            Assert.Throws<SlimCsException>(() => p.Attach("Idle", new BehaviourRelay(), 1));
+            Assert.Throws<SlimCsException>(() => p.Attach("Nope", new BehaviourRelay()));
+            var ex = Assert.Throws<SlimCsException>(() => BehaviourEngine().Parse("class Idle : Behaviour { public override void Update() { } } var i = new Idle(); 0").Run());
+            Assert.Contains("AddComponent", ex.Message);
+        }
+
         static object? Run(string code)
         {
             var e = new SlimScript();

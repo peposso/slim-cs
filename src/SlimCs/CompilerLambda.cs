@@ -1105,6 +1105,7 @@ namespace SlimCs
                         if (st.Fields.ContainsKey(cd.Methods[i].Name))
                             throw new SlimCsException($"メンバー '{cd.Methods[i].Name}' は既にあります", cd.Methods[i].Func.Pos);
                         if (!st.MethodIndex.ContainsKey(cd.Methods[i].Name)) st.MethodIndex[cd.Methods[i].Name] = i; // overloads: Compiler.PickScriptOverload
+                        if (cd.Methods[i].Name == ".ctor") st.CtorIndexes.Add(i);
                     }
                 }
         }

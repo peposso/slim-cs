@@ -153,6 +153,36 @@ namespace SlimCs
         internal GlobalSlot[]? Globals; // the host's values to copy in when a run starts
         internal ScriptType[] Types = System.Array.Empty<ScriptType>(); // the script's classes
 
+        /// <summary>
+        /// A new object of script class className (it lists a host base with a relay) on a relay the host made itself
+        /// (a MonoBehaviour from AddComponent): its constructor runs with args, and its relay is that object (no factory
+        /// call). The host keeps the result (and gives it to the relay: <see cref="IScriptRelay.Script"/>). Run the program first
+        /// (that registers the class's methods).
+        /// </summary>
+        public ScriptObject Attach(string className, object relay, params object?[] args)
+        {
+            ScriptType? st = null;
+            foreach (var t in Types) if (t.Name == className) st = t;
+            if (st == null) throw new SlimCsException($"クラス '{className}' はありません", -1);
+            bool fits = false;
+            foreach (var (h, _) in st.AllRelays()) if (h.IsInstanceOfType(relay)) fits = true;
+            if (!fits)
+                throw new SlimCsException($"{className} の中継は {relay.GetType().Name} ではありません", -1);
+            Delegate? ctor = null; // the first one taking that many arguments
+            foreach (int i in st.CtorIndexes) if (st.Methods[i] is Delegate d && d.GetType().GetMethod("Invoke")!.GetParameters().Length == args.Length + 1) { ctor = d; break; }
+            if (ctor == null) throw new SlimCsException($"{className} に引数 {args.Length} 個のコンストラクタがありません (プログラムを先に実行します)", -1);
+            var o = st.Alloc();
+            ScriptRelays.Pending = relay; ScriptRelays.PendingFor = o;
+            try
+            {
+                if (ctor is Action<ScriptObject> a0) a0(o);
+                else { var all = new object?[args.Length + 1]; all[0] = o; Array.Copy(args, 0, all, 1, args.Length); ctor.DynamicInvoke(all); }
+            }
+            catch (System.Reflection.TargetInvocationException e) when (e.InnerException != null) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw(); }
+            finally { ScriptRelays.Pending = null; ScriptRelays.PendingFor = null; }
+            return o;
+        }
+
         /// <summary>A class the script declares (`class Enemy { ... }`). Its methods are registered when the program runs.</summary>
         public ScriptType Type(string name)
         {

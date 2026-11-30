@@ -30,8 +30,14 @@ namespace SlimCs
         }
 
         /// <summary>The relay of a new script object (the code a script class's constructor starts with).</summary>
+        // ScriptProgram.Attach: the relay the host made, and the object whose constructor takes it (a `new` in a field
+        // initializer of that class makes its own)
+        [ThreadStatic] internal static object? Pending;
+        [ThreadStatic] internal static ScriptObject? PendingFor;
+
         public static object Make(int id, object self, object?[] args)
         {
+            if (Pending is object p && ReferenceEquals(PendingFor, self)) { Pending = null; PendingFor = null; return p; }
             Func<ScriptObject, object?[], object> make;
             lock (Factories) make = Factories[id];
             return make((ScriptObject)self, args);
