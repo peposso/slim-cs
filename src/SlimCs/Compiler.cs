@@ -1163,6 +1163,8 @@ namespace SlimCs
                     if (ce.To == null) ce.To = ResolveTypeOrThrow(ce.ToName!, ce.Pos);
                     TargetLambda(ce.Operand, ce.To); // (Func<int, int>)(x => x + 1)
                     var t = Bind(ce.Operand);
+                    // (Enemy)goblin of a class with a relay for Enemy: its relay (EmitConvert)
+                    if (t is ScriptClassType rsc && !(ce.To is ScriptClassType) && ce.To != typeof(object) && rsc.Class.RelayFor(ce.To) != null) return ce.Type = ce.To;
                     // a script object cast to a host interface its class lists (`class P : IDisposable`): stays the class, so
                     // the interface's methods are the class's own (`((IDisposable)p).Dispose()` of a using statement)
                     if (t is ScriptClassType sct && ce.To.IsInterface && _classBases.TryGetValue(sct, out var bases)
@@ -1719,6 +1721,7 @@ namespace SlimCs
                         else Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(typeof(ScriptObject)));
                         return;
                     }
+                    if (from is ScriptClassType rfc && !(ce.To is ScriptClassType) && ce.To != typeof(object) && rfc.Class.RelayFor(ce.To) != null) { IntoAs(ce.Operand, dst, ce.To); return; } // its relay
                     if (IsRef(from) && from != TNull && UserConversion(from, ce.To, true) == null)
                     {
                         if (!IsRef(ce.To)) { Emit(Op.Unbox, dst, Any(ce.Operand), PoolIndex(ScriptTypes.Erase(ce.To))); return; }

@@ -87,6 +87,8 @@ namespace SlimCs.Tests
         public virtual void Bump(ref int x) => x += 1;
         public virtual int Sum(in int a, int b) => a + b;
         public string Run(string s) { int n = 5; Bump(ref n); return TryParse(s, out var v) ? (v + n + Sum(1, 2)).ToString() : "no"; }
+        public void BumpVia(ref int x) => Bump(ref x); // (the script's Bump calling it: Bump runs again inside itself)
+        public int BumpMany(int n) { int x = 0; for (int i = 0; i < n; i++) Bump(ref x); return x; }
     }
 
     public class GeneratedRelayTests
@@ -132,6 +134,28 @@ namespace SlimCs.Tests
         [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = 0; return false; } } new P().Run(\"\")", "no")]
         [InlineData("class P : RefWorker { public override bool TryParse(string s, out int v) { v = s.Length; return true; } public override void Bump(ref int x) { base.Bump(ref x); x *= 2; } public override int Sum(in int a, int b) => a * b; } new P().Run(\"ab\")", "16")]
         public void RefOutIn(string code, string expected) => Assert.Equal(expected, Run(code));
+
+        [Fact]
+        public void RefCellsInANestedCall()
+        {
+            // the outer call's cell stays its own while the inner one runs (it takes a new one)
+            Assert.Equal(3, Run("class P : RefWorker { public override bool TryParse(string s, out int v) { v = 0; return false; } public override void Bump(ref int x) { x += 1; if (x < 3) BumpVia(ref x); } } new P().BumpMany(1)"));
+        }
+
+        [Fact]
+        public void RefCellsAreReused()
+        {
+            var e = new SlimScript();
+            e.Namespaces.Add("SlimCs.Tests");
+            SlimCs.Generated.SlimCsRelays.Register(e);
+            var w = (RefWorker)e.Parse("class P : RefWorker { public override bool TryParse(string s, out int v) { v = 0; return false; } public override void Bump(ref int x) { x += 2; } } (RefWorker)new P()").Run()!;
+            Assert.Equal(20, w.BumpMany(10)); // warm (the delegate found, the cell made)
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            int r = w.BumpMany(10000);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(20000, r);
+            Assert.True(bytes < 10000 * 8, $"{bytes} bytes for 10000 calls"); // a new cell per call would be 24 bytes each
+        }
 
         [Fact]
         public void TwoTypeParameters() => Assert.Equal("a=1", Run("class M : IMap2<string, int> { public int Get(string k) => k.Length; } Map2Host.Ask(new M())"));

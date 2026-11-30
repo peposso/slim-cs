@@ -162,17 +162,23 @@ namespace SlimCs.Generator
                 var find = $"if (!_k{k}) {{ _f{k} = global::SlimCs.ScriptRelays.Find<{dt}>(Script, \"{scriptName}\"); _k{k} = true; }}\n            ";
                 if (!m.Parameters.Any(Cell)) // (an `in` one goes by value: the script's parameter is a plain one)
                     return find + $"if (_f{k} != null) {(m.ReturnsVoid ? "{ " : "return ")}_f{k}(Script{(m.Parameters.Length > 0 ? ", " + string.Join(", ", m.Parameters.Select(p => "@" + p.Name)) : "")});{(m.ReturnsVoid ? " return; }" : "")}";
-                // ref / out: a cell each (a ref one starts with the argument), the values copied back after the call
-                var sb = new StringBuilder(find + $"if (_f{k} != null)\n            {{\n");
+                // ref / out: a cell each (a ref one starts with the argument), the values copied back after the call. The cells are
+                // the relay's own, made once (_c{k}_x) and used again while no call of this method is running (_b{k}); a call
+                // made inside one (the script calls it again) takes new ones. An exception leaves _b{k} set: new ones from then on.
+                fields.AppendLine($"        bool _b{k};");
+                var sb = new StringBuilder(find + $"if (_f{k} != null)\n            {{\n                bool own{k} = !_b{k};\n                _b{k} = true;\n");
                 var pass = new List<string>();
                 foreach (var p in m.Parameters)
                 {
                     if (!Cell(p)) { pass.Add("@" + p.Name); continue; }
-                    sb.Append($"                var c_{p.Name} = new global::SlimCs.Ref<{p.Type.ToDisplayString(Fq)}>();{(p.RefKind == RefKind.Ref ? $" c_{p.Name}.Value = @{p.Name};" : "")}\n");
+                    var rt = $"global::SlimCs.Ref<{p.Type.ToDisplayString(Fq)}>";
+                    fields.AppendLine($"        {rt} _c{k}_{p.Name};");
+                    sb.Append($"                var c_{p.Name} = own{k} ? (_c{k}_{p.Name} ??= new {rt}()) : new {rt}();{(p.RefKind == RefKind.Ref ? $" c_{p.Name}.Value = @{p.Name};" : "")}\n");
                     pass.Add("c_" + p.Name);
                 }
                 sb.Append($"                {(m.ReturnsVoid ? "" : "var r_ = ")}_f{k}(Script, {string.Join(", ", pass)});\n");
-                foreach (var p in m.Parameters) if (Cell(p)) sb.Append($"                @{p.Name} = c_{p.Name}.Value;\n");
+                foreach (var p in m.Parameters) if (Cell(p)) sb.Append($"                @{p.Name} = c_{p.Name}.Value; c_{p.Name}.Value = default; // (no reference kept)\n");
+                sb.Append($"                if (own{k}) _b{k} = false;\n");
                 sb.Append(m.ReturnsVoid ? "                return;\n" : "                return r_;\n");
                 sb.Append("            }");
                 return sb.ToString();
