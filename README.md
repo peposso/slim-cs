@@ -212,7 +212,15 @@ MIT（[LICENSE](LICENSE)）。同梱しているサードパーティのコー�
 
 テストと計測のために、次のライブラリを無改変（または記載のパッチ付き）で同梱しています。ライセンスは各ディレクトリの README / LICENSE を参照してください。
 - テスト: MiniJSON、QoiSharp、BigGustave、SafeStbImageSharp、NVorbis（`tests/SlimCs.Tests/Projects/`）
-- 計測: YukataScript（`unity/SlimCs.Unity/Assets/ThirdParty/YukataScript`、パッチは PATCHES.md）、MoonSharp 2.0（DLL、BSD 3-Clause）、WACS の変換結果の一部（`tools/wasm`）
+- 計測（`unity/SlimCs.Unity`。ライセンスの本文は各ディレクトリにあります）:
+  - YukataScript（`Assets/ThirdParty/YukataScript`、パッチは PATCHES.md）
+  - xLua（`Assets/ThirdParty/XLua`、MIT ほか。LICENSE.TXT）
+  - PuerTS（`Packages/com.tencent.puerts.*`、BSD 3-Clause ほか）
+  - Jint（BSD 2-Clause）と Acornima（BSD 3-Clause）（`Assets/ThirdParty/Jint`、DLL）
+  - Lua-CSharp（MIT、`Assets/ThirdParty/LuaCSharp`、DLL）
+  - MoonSharp 2.0（BSD 3-Clause、`Assets/ThirdParty/MoonSharp`、DLL）
+  - Microsoft.Bcl.TimeProvider / Microsoft.Bcl.AsyncInterfaces（MIT、Jint と Lua-CSharp の依存）
+  - WACS の変換結果の一部（`tools/wasm`）
 
 ## 開発の経緯
 
