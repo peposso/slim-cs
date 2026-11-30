@@ -65,6 +65,12 @@ engine.AddRelay<Enemy, EnemyRelay>((o, args) => new EnemyRelay(o, (int)args[0]!)
 - **MonoBehaviour など、ホストが作るもの:** factory は使わず、ホストが作った中継オブジェクトに後からスクリプトのオブジェクトを付けます。
   `var so = program.Attach("Spin", behaviour, 3);`（プログラムを一度実行してから。引数はコンストラクタへ）。戻り値はホストが持ち、中継の `Script` に入れます。
 - 中継クラスがない型は、`IComparer<T>` / `IReadOnlyList<T>` / `IEnumerable<T>` / `IDisposable` なら組み込みのアダプターで渡せます。
+- **ジェネリックな基底（`IEqualityComparer<T>` など）:** 中継クラスをジェネリックで書いて
+  `engine.AddRelay(typeof(IEqualityComparer<>), typeof(EqualityComparerRelay<>))` で登録します。スクリプトが
+  `class ByName : IEqualityComparer<Person>` と書いた時点でその構成型の中継クラスを 1 回だけ作り（`MakeGenericType`、
+  コードは作りません）、以降は使い回します。ジェネレーターも `[assembly: SlimCs.SlimCsRelay(typeof(IEqualityComparer<>))]`
+  から同じ登録を書きます。AOT では値型引数の構成型が本当に生成されるよう、`typeof(IEqualityComparer<int>)` を属性に
+  書いて（その構成型だけの平らな中継クラス）静的に登録する方が確実です。
 
 ### コマンドライン（REPL）
 

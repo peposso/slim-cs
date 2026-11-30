@@ -1415,7 +1415,12 @@ namespace SlimCs
         int Any(Expr e)
         {
             Bind(e);
-            if (e is NameExpr n) { NoteRead(n); return n.Local!.Slot; }
+            if (e is NameExpr n)
+            {
+                if (n.Via != null) return Any(n.Via); // a host member read by its bare name (a class with a host base)
+                NoteRead(n);
+                return n.Local!.Slot;
+            }
             if (e is HoleExpr hole) return hole.Slot;
             if (e is MemberExpr me) return AnyMember(me);
             if (e is LitExpr lit && lit.Value != null && !IsRef(e.Type!) && !IsStruct(e.Type!)) return ConstSlot(lit.Value);
@@ -2413,7 +2418,7 @@ namespace SlimCs
         /// <summary>A variable read as a value: a function's or a lambda variable's delegate may leave the run.</summary>
         void NoteRead(NameExpr n)
         {
-            var l = n.Local!;
+            if (!(n.Local is { } l)) return; // (a host member of a class with a host base: NameExpr.Via)
             if (l.Func != null) _fnValue = true;
             else if (l.LamOnly && !ReferenceEquals(n, _calleeRecv)) _anonLambda = true;
         }

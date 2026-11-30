@@ -33,8 +33,9 @@ namespace SlimCs
         internal List<Type>? HostInterfaces; // host interfaces it lists (erased): its objects pass as them wrapped (ScriptAdapters)
         // host types it lists that have a relay (SlimScript.AddRelay): each relay object in a hidden field (a base's too)
         internal List<(Type Host, string Field)>? OwnRelays;
-        internal Dictionary<string, Delegate?>? RelayMethods; // ScriptRelays.Find
+        internal Dictionary<(string, Type), Delegate?>? RelayMethods; // ScriptRelays.Find
         internal List<int> CtorIndexes = new List<int>(); // the constructors in Methods (ScriptProgram.Attach)
+        internal string[] DeclNames = Array.Empty<string>(); // per Methods index: the declared name (overloads share it)
 
         /// <summary>The hidden field of the relay that passes as host type t (this class's or a base's), or null.</summary>
         internal string? RelayFor(Type t)

@@ -940,11 +940,11 @@ namespace SlimCs
                 if (b == cd.BaseClass || _classes.ContainsKey(b)) continue;
                 Type? ht = null;
                 try { ht = ResolveType(b); } catch (SlimCsException) { }
-                if (ht != null && _engine != null && _engine.Relays.TryGetValue(ht, out var rel)) own.Add((rel.Relay, "`relay" + own.Count, rel.Id)); // (the field: the relay's type)
+                if (ht != null && _engine != null && _engine.RelayOf(ht) is { } rel) own.Add((rel.Relay, "`relay" + own.Count, rel.Id)); // (the field: the relay's type)
             }
             if (own.Count == 0)
             {
-                if (hostCall) throw new SlimCsException($"{cd.Bases[0]} の中継クラスが登録されていません (SlimScript.AddRelay<{cd.Bases[0]}>)", cd.Pos);
+                if (hostCall) throw new SlimCsException($"{cd.Bases[0]} の中継クラスが登録されていません (SlimScript.AddRelay<TBase, TRelay>、ジェネリックなら AddRelay(typeof(TBase<>), typeof(TRelay<>)))", cd.Pos);
                 return;
             }
             cd.RelaysDone = true;
@@ -1099,6 +1099,8 @@ namespace SlimCs
                     // each constructor's own expansion (overloads: the one the call picks, Compiler.IntoNew)
                     if (st.Base == null) foreach (var (mn, mf) in cd.Methods) if (mn == ".ctor") mf.InlineCtor = SimpleCtor(mf.Lambda, st);
                     st.Methods = new Delegate?[cd.Methods.Count];
+                    st.DeclNames = new string[cd.Methods.Count];
+                    for (int i = 0; i < cd.Methods.Count; i++) st.DeclNames[i] = cd.Methods[i].Name;
                     foreach (var (mn, mf) in cd.Methods) if (mf.IsVirtual) st.Virtuals.Add(mn);
                     for (int i = 0; i < cd.Methods.Count; i++)
                     {

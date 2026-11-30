@@ -152,6 +152,10 @@ YukataScript は変数ごとに `Variable<T>` ヒープオブジェクトを持�
 - ホストのクラス / インターフェースを基底にするスクリプトのクラス: 登録した中継クラス（`SlimScript.AddRelay<TBase, TRelay>`、C# で書く）のオブジェクトを
   隠しフィールドに持つ。ホストへはそれを渡し、ないメンバーと `base.M()`（中継の `BaseM()`）はそれを通す。中継のオーバーライドは
   `ScriptRelays.Find` でスクリプトのメソッドを呼ぶ。`is Enemy` のようなホストの型の判定は未対応
+- ジェネリックなホストの型を基底にする場合（`class ByName : IEqualityComparer<Person>`）: 中継クラスをオープンジェネリックで書き、
+  `SlimScript.AddRelay(typeof(IEqualityComparer<>), typeof(EqualityComparerRelay<>))` で登録する。スクリプトが構成型を初めて書いた時点で
+  `MakeGenericType` して 1 回だけ閉じる（コードは作らない。AOT では値型引数の構成型を `typeof(IEqualityComparer<int>)` を属性に書いて
+  静的に用意する）。`[assembly: SlimCs.SlimCsRelay(typeof(X<>))]` のジェネレーターもこの形の登録を書く
 - `ref` ローカル（`ref T x = ref a[i]`）と `Unsafe.Add(ref x, k)`: 配列と添字の組に置き換える（配列の要素だけ指せる。別の配列への `x = ref b[j]` も可）。
   `Unsafe.Add` で動かす `ref T` 引数は (配列, 添字) の 2 引数になる
 - 名前が重なる入れ子のクラスは `外側+名前` に改名（`Floor0.Data` と `Floor1.Data`）。基底クラスと同名のフィールドは隠す（別の場所）

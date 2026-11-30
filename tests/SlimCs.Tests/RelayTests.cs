@@ -65,6 +65,21 @@ namespace SlimCs.Tests
         public int Score(int x) => _score(Script, x);
     }
 
+    // a hand-written relay for an open generic base: registered with AddRelay(typeof(..<>), typeof(..<>))
+    public sealed class ModComparer<T> : IEqualityComparer<T>, IScriptRelay
+    {
+        public ScriptObject Script { get; }
+        readonly Func<ScriptObject, T?, T?, bool>? _equals;
+        public ModComparer(ScriptObject o) { Script = o; _equals = ScriptRelays.Find<Func<ScriptObject, T?, T?, bool>>(o, "Equals"); }
+        public bool Equals(T? x, T? y) => _equals != null && _equals(Script, x, y);
+        public int GetHashCode(T obj) => 0;
+    }
+
+    public static class ComparerHost
+    {
+        public static bool SameMod(IEqualityComparer<int> c, int a, int b) => c.Equals(a, b);
+    }
+
     // like a MonoBehaviour: the host makes it (AddComponent), then attaches a script object to it
     public abstract class Behaviour
     {
@@ -151,6 +166,27 @@ namespace SlimCs.Tests
             e.Namespaces.Add("SlimCs.Tests");
             var ex = Assert.Throws<SlimCsException>(() => e.Parse("class Gob : Enemy { public Gob() : base(10) { } } 0"));
             Assert.Contains("AddRelay", ex.Message);
+        }
+
+        [Fact]
+        public void AnOpenGenericRelay()
+        {
+            var e = new SlimScript();
+            e.Namespaces.Add("SlimCs.Tests");
+            e.AddRelay(typeof(IEqualityComparer<>), typeof(ModComparer<>));
+            var r = e.Parse("class Mod3 : IEqualityComparer<int> { public bool Equals(int a, int b) => a % 3 == b % 3; public int GetHashCode(int x) => x % 3; } ComparerHost.SameMod(new Mod3(), 1, 4)").Run();
+            Assert.Equal(true, r);
+        }
+
+        [Fact]
+        public void AddRelayChecksTheOpenGenericPair()
+        {
+            var e = new SlimScript();
+            Assert.Throws<ArgumentException>(() => e.AddRelay(typeof(Enemy), typeof(ModComparer<>)));              // not open
+            Assert.Throws<ArgumentException>(() => e.AddRelay(typeof(IEqualityComparer<>), typeof(EnemyRelay)));   // not open
+            Assert.Throws<ArgumentException>(() => e.AddRelay(typeof(IComparer<>), typeof(ModComparer<>)));        // not its base
+            Assert.Throws<ArgumentException>(() => e.AddRelay(typeof(IEqualityComparer<>), typeof(ShapeRelay)));   // not open
+            e.AddRelay(typeof(IEqualityComparer<>), typeof(ModComparer<>));                                        // (the good one)
         }
     }
 }

@@ -6,7 +6,8 @@ namespace SlimCs
     /// <summary>
     /// A relay: a host class written ahead (no code is generated at run time) that derives from a host base class
     /// (abstract or not) or implements a host interface, for script classes that list that type as their base
-    /// (`class Goblin : EnemyBase`). Register it with <see cref="SlimScript.AddRelay{TBase, TRelay}(Func{ScriptObject, object[], TRelay})"/>.
+    /// (`class Goblin : EnemyBase`). Register it with <see cref="SlimScript.AddRelay{TBase, TRelay}(Func{ScriptObject, object[], TRelay})"/>;
+    /// a generic base takes its open generic relay (<c>engine.AddRelay(typeof(IEqualityComparer&lt;&gt;), typeof(EqualityComparerRelay&lt;&gt;))</c>).
     /// <list type="bullet">
     /// <item>`new Goblin()` in a script makes the script object and one relay (the factory gets `: base(...)`'s arguments).</item>
     /// <item>The script object passes to the host as its relay (where an EnemyBase is expected); a cast back gives the script object.</item>
@@ -54,16 +55,18 @@ namespace SlimCs
         public static TDelegate? Find<TDelegate>(ScriptObject o, string name) where TDelegate : Delegate
         {
             var t = o.Type;
-            var cache = t.RelayMethods ??= new Dictionary<string, Delegate?>();
+            var cache = t.RelayMethods ??= new Dictionary<(string, Type), Delegate?>();
             Delegate? d;
             lock (cache)
-                if (!cache.TryGetValue(name, out d))
+                if (!cache.TryGetValue((name, typeof(TDelegate)), out d))
                 {
-                    var owner = t.MethodOwner(name);
-                    d = owner == null ? null : ScriptType.VirtualOf(o, name);
-                    cache[name] = d;
+                    // the nearest class declaring it with that delegate type (an overload of another signature is not it)
+                    for (var k = t; k != null && d == null; k = k.Base)
+                        for (int i = 0; i < k.DeclNames.Length; i++)
+                            if (k.DeclNames[i] == name && k.Methods[i] is TDelegate m) { d = m; break; }
+                    cache[(name, typeof(TDelegate))] = d;
                 }
-            return d as TDelegate ?? (d == null ? null : throw new SlimCsException($"{t.Name}.{name} は {typeof(TDelegate).Name} ではありません ({d.GetType().Name})", -1));
+            return (TDelegate?)d;
         }
     }
 }

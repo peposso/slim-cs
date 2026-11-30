@@ -54,6 +54,9 @@ namespace SlimCs
         // host type -> relay factory id (ScriptRelays) and the relay's type
         internal readonly Dictionary<Type, (int Id, Type Relay)> Relays = new Dictionary<Type, (int, Type)>();
 
+        // open generic host type (IEqualityComparer<>) -> its open generic relay (EqualityComparerRelay<>)
+        internal readonly Dictionary<Type, Type> OpenRelays = new Dictionary<Type, Type>();
+
         /// <summary>
         /// Registers the relay TRelay for script classes that list TBase as their base (a host class, abstract or not, or a
         /// host interface): make(scriptObject, baseConstructorArguments) returns it (<see cref="IScriptRelay"/>). The script sees
@@ -70,6 +73,95 @@ namespace SlimCs
         {
             if (make == null) throw new ArgumentNullException(nameof(make));
             Relays[typeof(TBase)] = (ScriptRelays.Add((o, a) => make(o)), typeof(TRelay));
+        }
+
+        /// <summary>
+        /// Registers the open generic relay for script classes that list a construction of openBase as their base
+        /// (`class ByName : IEqualityComparer&lt;Person&gt;`):
+        /// <c>engine.AddRelay(typeof(IEqualityComparer&lt;&gt;), typeof(EqualityComparerRelay&lt;&gt;))</c>.
+        /// The relay is closed the first time a script uses a construction of the base (the same relay written for that
+        /// construction: no code is made at run time, <see cref="RelayOf"/> says which type).
+        /// </summary>
+        public void AddRelay(Type openBase, Type openRelay)
+        {
+            if (openBase == null) throw new ArgumentNullException(nameof(openBase));
+            if (openRelay == null) throw new ArgumentNullException(nameof(openRelay));
+            if (!openBase.IsGenericTypeDefinition) throw new ArgumentException($"{openBase} はオープンジェネリック型ではありません (typeof(IEqualityComparer<>) の形で渡します)", nameof(openBase));
+            if (!openRelay.IsGenericTypeDefinition) throw new ArgumentException($"{openRelay} はオープンジェネリック型ではありません", nameof(openRelay));
+            if (openRelay.GetGenericArguments().Length != openBase.GetGenericArguments().Length)
+                throw new ArgumentException($"{openRelay} の型引数は {openBase} と同数でなければなりません", nameof(openRelay));
+            if (!typeof(IScriptRelay).IsAssignableFrom(openRelay))
+                throw new ArgumentException($"{openRelay} は IScriptRelay を実装していません", nameof(openRelay));
+            if (!Derives(openRelay, openBase))
+                throw new ArgumentException($"{openRelay} は {openBase} を継承 / 実装していません", nameof(openRelay));
+            OpenRelays[openBase] = openRelay;
+        }
+
+        static bool Derives(Type openRelay, Type openBase)
+        {
+            for (var t = openRelay; t != null; t = t.BaseType)
+            {
+                if (t == openBase) return true;
+                if (t.IsGenericType && t.GetGenericTypeDefinition() == openBase) return true;
+                foreach (var i in t.GetInterfaces()) if (i.IsGenericType && i.GetGenericTypeDefinition() == openBase) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The relay of host type t (a closed type): the registered one, or the registered open generic relay closed over
+        /// t's arguments (and kept for the next script), or null.
+        /// </summary>
+        internal (int Id, Type Relay)? RelayOf(Type t)
+        {
+            if (Relays.TryGetValue(t, out var r)) return r;
+            var real = t is ScriptGenericType sg ? sg.UnderlyingSystemType : t;
+            if (Relays.TryGetValue(real, out r)) return r; // (IPair<P> of a script class: closed over its runtime IPair<ScriptObject>, one per engine)
+            if (!real.IsGenericType || !OpenRelays.TryGetValue(real.GetGenericTypeDefinition(), out var open)) return null;
+            Type closed;
+            try { closed = open.MakeGenericType(real.GetGenericArguments()); }
+            catch (ArgumentException) { return null; } // (a constraint the base allows and the relay does not)
+            Relays[real] = r = (ScriptRelays.Add((o, a) => MakeRelay(closed, o, a)), closed);
+            return r;
+        }
+
+        static readonly Dictionary<Type, System.Reflection.ConstructorInfo[]> RelayCtors = new Dictionary<Type, System.Reflection.ConstructorInfo[]>();
+
+        /// <summary>
+        /// A closed generic relay for a script object: its constructor taking the script object first and the base's
+        /// arguments (the same choice the generated factory makes: a value type by its exact type, a reference type by
+        /// null or an instance).
+        /// </summary>
+        static object MakeRelay(Type relay, ScriptObject o, object?[] args)
+        {
+            System.Reflection.ConstructorInfo[] ctors;
+            lock (RelayCtors)
+            {
+                if (!RelayCtors.TryGetValue(relay, out var c0)) RelayCtors[relay] = c0 = relay.GetConstructors();
+                ctors = c0;
+            }
+            foreach (var c in ctors)
+            {
+                var ps = c.GetParameters();
+                if (ps.Length != args.Length + 1 || !ps[0].ParameterType.IsInstanceOfType(o)) continue;
+                bool ok = true;
+                for (int i = 0; ok && i < args.Length; i++)
+                {
+                    var pt = ps[i + 1].ParameterType;
+                    var v = args[i];
+                    var nu = Nullable.GetUnderlyingType(pt);
+                    ok = nu != null ? v == null || nu.IsInstanceOfType(v) // (a boxed T for T?)
+                        : pt.IsValueType ? v != null && v.GetType() == pt
+                        : v == null || pt.IsInstanceOfType(v);
+                }
+                if (!ok) continue;
+                var all = new object?[args.Length + 1];
+                all[0] = o;
+                Array.Copy(args, 0, all, 1, args.Length);
+                try { return c.Invoke(all); }
+                catch (System.Reflection.TargetInvocationException e) when (e.InnerException != null) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw(); throw; }
+            }
+            throw new ArgumentException($"{relay.Name} に引数 {args.Length} 個で合うコンストラクタがありません");
         }
 
         /// <summary>Compiles the code into a script that can run any number of times. Errors in the code throw SlimCsException here.</summary>

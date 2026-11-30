@@ -59,6 +59,11 @@ IL2CPP の高速化の知見をテーマ別にまとめたものは [IL2CPP_PERF
 - CoreCLR は `&((T*)null)->field` でも null チェックする → オフセット計算は `T v = default; &v.f - &v`。
 - `SlimBindings` 登録はスレッドセーフでない。コンパイルより前（起動時 / ModuleInitializer）に済ませる。並列テストで登録とコンパイルが競合するとクラッシュした。
 - 生成コードで `(Enum)*(int*)p` は乗算として構文解析される → `((Enum)(*(int*)p))`。
+- ジェネリックな中継クラス（`[SlimCsRelay(typeof(IEqualityComparer<>))]` / `AddRelay(typeof(X<>), typeof(Y<>))`）は、
+  スクリプトが構成型を初めて書いた時点で `MakeGenericType` して 1 回だけ閉じる（構成型ごとに id を登録し、以降は
+  辞書引き）。インスタンス化は生成コードの factory ではなくリフレクション（`ConstructorInfo.Invoke`、コンストラクタは
+  CreateDelegate できないため）。AOT では値型引数の構成型（`Relay_X<int>`）が実際に生成されるとは限らないので、
+  `[SlimCsRelay(typeof(X<int>))]` で平らな中継クラスを静的に作れる（こちらは普通の AddRelay<TBase, TRelay> 経路）。
 
 ## IL2CPP / Unity の落とし穴
 
