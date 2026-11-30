@@ -1,0 +1,108 @@
+# 使い方の詳細
+
+README の「使い方」の続きです。
+
+## エラー
+
+コンパイル時・実行時とも `SlimCsException` になります。`File`（ソース名）、`Line`、`Column` を持ち、メッセージは日本語です。
+  static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeException` など）をそのまま投げます（ホストが型で catch できるように）。
+
+## 上限
+
+事故でアプリを落とさないための上限です（[SAFETY.md](SAFETY.md)）。
+
+- `MaxSteps`: ループの繰り返し回数。既定は 0（無制限）で、static の `Run` だけ 1000 万回です。
+- `MaxDepth`: 再帰の深さ。既定は 1000。
+- `MaxNesting`: 括弧・ブロックの入れ子。既定は 64。
+- `MaxExpressionDepth`: 式の木の深さ（`1 + 1 + ... + 1` や `a.B().C()...`）。既定は 128。
+- これを超える深さでも、コンパイルがスタックを 512 KB 使った時点で `SlimCsException` になり、プロセスは落ちません（IL2CPP を含む）。
+  そのため、コンパイルはスタックが 1 MB 以上のスレッドで行います（メインスレッドや既定のスレッドは 1 MB 以上です）。
+
+## readonly
+
+ホストの型の readonly フィールドへの代入はコンパイルエラーです。
+
+## スレッド
+
+- static の `Run` / `Compile` は何も共有しないので、どのスレッドから呼んでもかまいません。
+- `SlimScript` のインスタンス（`Parse` / `Begin` / `SetGlobal`）はスレッドセーフではありません。
+- 同じデリゲートを複数のスレッドから同時に呼ぶことはできません（フレームをプログラムごとに 1 つ使い回すため）。
+  SlimCs を Debug でビルドすると、同時に呼んだ時点で `InvalidOperationException` になります。
+
+## ホストのクラスを継承する（中継クラス）
+
+スクリプトのクラスは、ホストのクラス（abstract でも普通のクラスでも）やインターフェースを基底にできます。実行時に型は作らないので、
+その型を継承した「中継クラス」を C# で書いて登録します。ホストから見えるのは中継クラスのオブジェクトで、そのオーバーライドがスクリプトのメソッドを呼びます。
+
+```csharp
+public sealed class EnemyRelay : Enemy, IScriptRelay
+{
+    public ScriptObject Script { get; }
+    readonly Func<ScriptObject, int, int>? _damage;   // スクリプトの Damage（なければ null）
+    public EnemyRelay(ScriptObject o, int hp) : base(hp) { Script = o; _damage = ScriptRelays.Find<Func<ScriptObject, int, int>>(o, "Damage"); }
+    public override int Damage(int x) => _damage != null ? _damage(Script, x) : base.Damage(x);
+    public int BaseDamage(int x) => base.Damage(x);   // スクリプトの base.Damage(x)
+}
+
+engine.AddRelay<Enemy, EnemyRelay>((o, args) => new EnemyRelay(o, (int)args[0]!));   // args: : base(...) の引数
+```
+
+スクリプト側:
+
+```csharp
+class Goblin : Enemy
+{
+    int _rage;                                   // スクリプト側のフィールド
+    public Goblin() : base(10) { }               // base(...) の引数は factory の args へ
+    public override int Damage(int x)
+    {
+        _rage++;
+        return base.Damage(x) * 3 + _rage;       // base.Damage → 中継の BaseDamage
+    }
+}
+
+var g = new Goblin();
+g.Hit(2);                // ホストの Enemy.Hit → 中継の Damage → Goblin.Damage（2 * 3 + 1 = 7）
+Enemy e = Host.Pass(g);  // ホストには中継オブジェクトが渡る（Host.Pass(Enemy e) => e）
+var back = (Goblin)e;    // キャストでスクリプトのオブジェクトに戻る
+back.Hp                  // Hp は中継（Enemy）のフィールド: 10 - 7 = 3
+```
+
+- `new Goblin()` はスクリプトのオブジェクトと中継オブジェクトを 1 つずつ作ります。`Enemy` が要る場所には中継オブジェクトが渡り、`(Goblin)e` で元に戻ります。
+- スクリプトのクラスにないメンバー（`Hp`、`Hit()`）は中継オブジェクトのものを使います。`base.M()` は中継クラスの `BaseM()` を呼びます。
+- **MonoBehaviour など、ホストが作るもの:** factory は使わず、ホストが作った中継オブジェクトに後からスクリプトのオブジェクトを付けます。
+  `var so = program.Attach("Spin", behaviour, 3);`（プログラムを一度実行してから。引数はコンストラクタへ）。戻り値はホストが持ち、中継の `Script` に入れます。
+- 中継クラスがない型は、`IComparer<T>` / `IReadOnlyList<T>` / `IEnumerable<T>` / `IDisposable` なら組み込みのアダプターで渡せます。
+- **ジェネリックな基底（`IEqualityComparer<T>` など）:** 中継クラスをジェネリックで書いて
+  `engine.AddRelay(typeof(IEqualityComparer<>), typeof(EqualityComparerRelay<>))` で登録します。スクリプトが
+  `class ByName : IEqualityComparer<Person>` と書いた時点でその構成型の中継クラスを 1 回だけ作り（`MakeGenericType`、
+  コードは作りません）、以降は使い回します。ジェネレーターも `[assembly: SlimCs.SlimCsRelay(typeof(IEqualityComparer<>))]`
+  から同じ登録を書きます。AOT では値型引数の構成型が本当に生成されるよう、`typeof(IEqualityComparer<int>)` を属性に
+  書いて（その構成型だけの平らな中継クラス）静的に登録する方が確実です。
+
+## よく呼ぶ型のラッパー（任意）
+
+Source Generator（`SlimCs.Generator.dll`、`package/Analyzers` に `RoslynAnalyzer` ラベル付きで入っています）が、宣言した型の呼び出しラッパーを生成します。
+呼び出しを速くしたい型を宣言し、起動時に 1 回登録します。
+
+```csharp
+[assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Vector3))]
+[assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Mathf))]
+
+SlimCs.Generated.SlimCsBindings.Register();   // スクリプトのコンパイルより前に
+```
+
+ラッパーなしでも、IL2CPP ではメソッドポインタを直接呼ぶ経路で動きます。ラッパーはそれより約 2 倍速くなります（Vector3 の演算で 0.84 ms 対 1.88 ms）。
+
+## IL2CPP で遅い経路に落ちた呼び出しを知る
+
+`SlimBindings.MissingAotHint = h => Debug.LogWarning(h);` を設定すると、事前のインスタンス化（`SlimCs.AotHint`）が足りない呼び出しを報告します。
+報告された 1 行をプレイヤーに含まれるコードに書けば、速い経路に乗ります。
+
+## コマンドライン（REPL）
+
+```sh
+dotnet run --project src/SlimCs.Repl                 # REPL（:q で終了）
+dotnet run --project src/SlimCs.Repl -- game.cs     # ファイルを実行して結果を表示
+dotnet run --project src/SlimCs.Repl -- --dis game.cs  # バイトコードを表示
+```

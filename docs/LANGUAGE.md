@@ -1,0 +1,21 @@
+# 言語
+
+C# の文法のサブセットです。スクリプトの先頭からトップレベルの文として実行し、クラスや関数はどこに書いても使えます。
+
+**主な対応範囲**
+- 変数（`var` / 型指定）、すべての演算子、`if` / `while` / `do` / `for` / `foreach` / `switch` 文 / `break` / `continue` / `return`
+- `switch` 式（定数・`< 0` などの関係演算子・`and` / `or` / `not`・`Circle c` などの型のパターン・`var x`・`when`）
+- 数値リテラル（16 進・2 進・`_` 区切り・サフィックス）、文字列（エスケープ、`@"..."`、`$"..."` の補間と書式）
+- クラス（フィールド、コンストラクタ、`: this(...)` / `: base(...)`、メソッド、プロパティ、static メンバー、継承、`virtual` / `override` / `abstract`、演算子のオーバーロード、ホストのインターフェースの実装）
+- struct（C# と同じ値の意味）、enum、スクリプトのジェネリック型（使われる型引数ごとに展開）
+- interface（実体のクラスで振り分け。明示的な実装も可）、`event`、ホストのインターフェース（`IComparer<T>` / `IReadOnlyList<T>` など）として渡す
+- 配列の要素を指す `ref` ローカルと `Unsafe.Add`
+- 関数（トップレベルとローカル、再帰、オーバーロード、既定値の引数、`ref` / `out` / `in`）、拡張メソッド（`this` 引数）
+- ラムダとクロージャ（変数は参照でキャプチャ）、C# のデリゲートとの相互変換、LINQ
+- `try` / `catch` / `finally` / `throw`、`using` 文、`is` / `as` / `is T x` / `is not`、`?.` / `??`
+- タプルと分解（`var (a, b) = (1, 2)`）、範囲と span（`a[1..4]`、`Span<T>` / `ReadOnlySpan<T>`）
+- `using` / `namespace`、`#if` / `#elif` / `#else` / `#endif` / `#region` など
+- C# の型・メソッド・プロパティ・インデクサ・ジェネリックメソッド（明示・推論）
+
+**対応していないもの:** 多次元配列、`catch ... when`、`async` / `await`、`yield`（イテレーター）、`goto`、`unsafe` / ポインタ、`record` など。
+細かい仕様（スクリプトの struct のメモリ上の持ち方など）は [PLAN.md](../PLAN.md)、動作の実例は [tests/SlimCs.Tests](../tests/SlimCs.Tests) にあります。

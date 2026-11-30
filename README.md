@@ -35,121 +35,24 @@ ScriptProgram game = engine.Begin()
     .Build();
 ```
 
-- **エラー:** コンパイル時・実行時とも `SlimCsException` になります。`File`（ソース名）、`Line`、`Column` を持ち、メッセージは日本語です。
-  static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeException` など）をそのまま投げます（ホストが型で catch できるように）。
-- **上限:** 事故でアプリを落とさないための上限です（docs/SAFETY.md）。
-  - `MaxSteps`: ループの繰り返し回数。既定は 0（無制限）で、static の `Run` だけ 1000 万回です。
-  - `MaxDepth`: 再帰の深さ。既定は 1000。
-  - `MaxNesting`: 括弧・ブロックの入れ子。既定は 64。
-  - `MaxExpressionDepth`: 式の木の深さ（`1 + 1 + ... + 1` や `a.B().C()...`）。既定は 128。
-  - これを超える深さでも、コンパイルがスタックを 512 KB 使った時点で `SlimCsException` になり、プロセスは落ちません（IL2CPP を含む）。
-    そのため、コンパイルはスタックが 1 MB 以上のスレッドで行います（メインスレッドや既定のスレッドは 1 MB 以上です）。
-- **readonly:** ホストの型の readonly フィールドへの代入はコンパイルエラーです。
-- **スレッド:**
-  - static の `Run` / `Compile` は何も共有しないので、どのスレッドから呼んでもかまいません。
-  - `SlimScript` のインスタンス（`Parse` / `Begin` / `SetGlobal`）はスレッドセーフではありません。
-  - 同じデリゲートを複数のスレッドから同時に呼ぶことはできません（フレームをプログラムごとに 1 つ使い回すため）。
-    SlimCs を Debug でビルドすると、同時に呼んだ時点で `InvalidOperationException` になります。
-
-### ホストのクラスを継承する（中継クラス）
-
-スクリプトのクラスは、ホストのクラス（abstract でも普通のクラスでも）やインターフェースを基底にできます。実行時に型は作らないので、
-その型を継承した「中継クラス」を C# で書いて登録します。ホストから見えるのは中継クラスのオブジェクトで、そのオーバーライドがスクリプトのメソッドを呼びます。
-
-```csharp
-public sealed class EnemyRelay : Enemy, IScriptRelay
-{
-    public ScriptObject Script { get; }
-    readonly Func<ScriptObject, int, int>? _damage;   // スクリプトの Damage（なければ null）
-    public EnemyRelay(ScriptObject o, int hp) : base(hp) { Script = o; _damage = ScriptRelays.Find<Func<ScriptObject, int, int>>(o, "Damage"); }
-    public override int Damage(int x) => _damage != null ? _damage(Script, x) : base.Damage(x);
-    public int BaseDamage(int x) => base.Damage(x);   // スクリプトの base.Damage(x)
-}
-
-engine.AddRelay<Enemy, EnemyRelay>((o, args) => new EnemyRelay(o, (int)args[0]!));   // args: : base(...) の引数
-```
-
-スクリプト側:
-
-```csharp
-class Goblin : Enemy
-{
-    int _rage;                                   // スクリプト側のフィールド
-    public Goblin() : base(10) { }               // base(...) の引数は factory の args へ
-    public override int Damage(int x)
-    {
-        _rage++;
-        return base.Damage(x) * 3 + _rage;       // base.Damage → 中継の BaseDamage
-    }
-}
-
-var g = new Goblin();
-g.Hit(2);                // ホストの Enemy.Hit → 中継の Damage → Goblin.Damage（2 * 3 + 1 = 7）
-Enemy e = Host.Pass(g);  // ホストには中継オブジェクトが渡る（Host.Pass(Enemy e) => e）
-var back = (Goblin)e;    // キャストでスクリプトのオブジェクトに戻る
-back.Hp                  // Hp は中継（Enemy）のフィールド: 10 - 7 = 3
-```
-
-- `new Goblin()` はスクリプトのオブジェクトと中継オブジェクトを 1 つずつ作ります。`Enemy` が要る場所には中継オブジェクトが渡り、`(Goblin)e` で元に戻ります。
-- スクリプトのクラスにないメンバー（`Hp`、`Hit()`）は中継オブジェクトのものを使います。`base.M()` は中継クラスの `BaseM()` を呼びます。
-- **MonoBehaviour など、ホストが作るもの:** factory は使わず、ホストが作った中継オブジェクトに後からスクリプトのオブジェクトを付けます。
-  `var so = program.Attach("Spin", behaviour, 3);`（プログラムを一度実行してから。引数はコンストラクタへ）。戻り値はホストが持ち、中継の `Script` に入れます。
-- 中継クラスがない型は、`IComparer<T>` / `IReadOnlyList<T>` / `IEnumerable<T>` / `IDisposable` なら組み込みのアダプターで渡せます。
-- **ジェネリックな基底（`IEqualityComparer<T>` など）:** 中継クラスをジェネリックで書いて
-  `engine.AddRelay(typeof(IEqualityComparer<>), typeof(EqualityComparerRelay<>))` で登録します。スクリプトが
-  `class ByName : IEqualityComparer<Person>` と書いた時点でその構成型の中継クラスを 1 回だけ作り（`MakeGenericType`、
-  コードは作りません）、以降は使い回します。ジェネレーターも `[assembly: SlimCs.SlimCsRelay(typeof(IEqualityComparer<>))]`
-  から同じ登録を書きます。AOT では値型引数の構成型が本当に生成されるよう、`typeof(IEqualityComparer<int>)` を属性に
-  書いて（その構成型だけの平らな中継クラス）静的に登録する方が確実です。
-
-### コマンドライン（REPL）
-
-```sh
-dotnet run --project src/SlimCs.Repl                 # REPL（:q で終了）
-dotnet run --project src/SlimCs.Repl -- game.cs     # ファイルを実行して結果を表示
-dotnet run --project src/SlimCs.Repl -- --dis game.cs  # バイトコードを表示
-```
+- 例外はすべて `SlimCsException`（ソース名・行・列付き）です。static の `Run` / `Compile` だけは実行時の例外をそのまま投げます。
+- 上限、スレッド、ホストのクラスの継承（中継クラス）、呼び出しラッパーなどは [docs/USAGE.md](docs/USAGE.md) にあります。
 
 ## Unity への組み込み
 
-1. `src/SlimCs` を Release でビルドします（netstandard2.1）。`SlimCs.dll` と `System.Runtime.CompilerServices.Unsafe.dll` を `Assets/Plugins/` に置きます。
-2. **よく呼ぶ型のラッパー（任意）:**
-   - `src/SlimCs.Generator`（Source Generator、netstandard2.0）の DLL を Assets に置き、ラベル `RoslynAnalyzer` を付けて全プラットフォームで無効にします。
-   - 呼び出しを速くしたい型を宣言し、起動時に 1 回登録します。
+`Packages/manifest.json` に `package/` を追加します（git URL なら `...git?path=/package`）。
 
-   ```csharp
-   [assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Vector3))]
-   [assembly: SlimCs.SlimCsExport(typeof(UnityEngine.Mathf))]
+```json
+"com.peposso.slimcs": "file:../../path/to/SlimCs/package"
+```
 
-   SlimCs.Generated.SlimCsBindings.Register();   // スクリプトのコンパイルより前に
-   ```
-
-   ラッパーなしでも、IL2CPP ではメソッドポインタを直接呼ぶ経路で動きます。ラッパーはそれより約 2 倍速くなります（Vector3 の演算で 0.84 ms 対 1.88 ms）。
-3. **IL2CPP で遅い経路に落ちた呼び出しを知る:** `SlimBindings.MissingAotHint = h => Debug.LogWarning(h);` を設定すると、事前のインスタンス化（`SlimCs.AotHint`）が足りない呼び出しを報告します。報告された 1 行をプレイヤーに含まれるコードに書けば、速い経路に乗ります。
-
-`unity/SlimCs.Unity` は計測用の Unity 6000.3 プロジェクトで、DLL の置き方の実例にもなっています。
+`System.Runtime.CompilerServices.Unsafe.dll` はパッケージに含めていません。プロジェクトになければ `Assets/Plugins/` に置いてください。
+`unity/SlimCs.Unity` は計測用の Unity 6000.3 プロジェクトで、組み込みの実例にもなっています。
 
 ## 言語
 
-C# の文法のサブセットです。スクリプトの先頭からトップレベルの文として実行し、クラスや関数はどこに書いても使えます。
-
-**主な対応範囲**
-- 変数（`var` / 型指定）、すべての演算子、`if` / `while` / `do` / `for` / `foreach` / `switch` 文 / `break` / `continue` / `return`
-- `switch` 式（定数・`< 0` などの関係演算子・`and` / `or` / `not`・`Circle c` などの型のパターン・`var x`・`when`）
-- 数値リテラル（16 進・2 進・`_` 区切り・サフィックス）、文字列（エスケープ、`@"..."`、`$"..."` の補間と書式）
-- クラス（フィールド、コンストラクタ、`: this(...)` / `: base(...)`、メソッド、プロパティ、static メンバー、継承、`virtual` / `override` / `abstract`、演算子のオーバーロード、ホストのインターフェースの実装）
-- struct（C# と同じ値の意味）、enum、スクリプトのジェネリック型（使われる型引数ごとに展開）
-- interface（実体のクラスで振り分け。明示的な実装も可）、`event`、ホストのインターフェース（`IComparer<T>` / `IReadOnlyList<T>` など）として渡す
-- 配列の要素を指す `ref` ローカルと `Unsafe.Add`
-- 関数（トップレベルとローカル、再帰、オーバーロード、既定値の引数、`ref` / `out` / `in`）、拡張メソッド（`this` 引数）
-- ラムダとクロージャ（変数は参照でキャプチャ）、C# のデリゲートとの相互変換、LINQ
-- `try` / `catch` / `finally` / `throw`、`using` 文、`is` / `as` / `is T x` / `is not`、`?.` / `??`
-- タプルと分解（`var (a, b) = (1, 2)`）、範囲と span（`a[1..4]`、`Span<T>` / `ReadOnlySpan<T>`）
-- `using` / `namespace`、`#if` / `#elif` / `#else` / `#endif` / `#region` など
-- C# の型・メソッド・プロパティ・インデクサ・ジェネリックメソッド（明示・推論）
-
-**対応していないもの:** 多次元配列、`catch ... when`、`async` / `await`、`yield`（イテレーター）、`goto`、`unsafe` / ポインタ、`record` など。
-細かい仕様（スクリプトの struct のメモリ上の持ち方など）は [PLAN.md](PLAN.md)、動作の実例は [tests/SlimCs.Tests](tests/SlimCs.Tests) にあります。
+C# の文法のサブセットです（クラス、struct、ジェネリック、ラムダ、LINQ、`try` / `catch`、`switch` 式など）。
+`async` / `await`、`yield`、`goto`、`unsafe` などは対応していません。詳細は [docs/LANGUAGE.md](docs/LANGUAGE.md)。
 
 ## 性能
 
