@@ -108,6 +108,7 @@ namespace SlimCs.PerfTests
             yield return new("CompileLong.LuaCSharp", () => { var st = LuaState.Create(); return CompileLong(() => st.Load(LongLua.AsSpan(), "long")); });
             yield return new("CompileLong.MoonSharp", () => { var sc = new MoonSharp.Interpreter.Script(); return CompileLong(() => sc.LoadString(LongLua)); });
             yield return new("CompileLong.Jint", () => CompileLong(() => Engine.PrepareScript(LongJs)));
+            yield return new("CompileLong.WACS", () => { Assert.AreEqual(LongCount * 55, (int)SlimCs.Workloads.SmallWasm.LoadLong()(10)); return CompileLong(() => SlimCs.Workloads.SmallWasm.LoadLong()); });
             yield return new("CompileLong.Expression", () => CompileLong(() => { for (int k = 0; k < LongCount; k++) _sinkO = ExprLoop(true); }));
 
             // System.Data: a computed column y = x * x + 1; each call writes x and reads y

@@ -1,7 +1,7 @@
 # Writes the base64 of a tiny hand-assembled wasm module for the engine comparison (Loop / Fib / Float / Call):
 #   loop(n: i32) -> i32: s += i & 7 for i < n;  fib(n: i32) -> i32: a, b = b, a + b n times;  g(x: f32) -> f32: x * x + 1
 #   flt(n: i32) -> f64: s += 1.0 / (x * x) for x = 1..n
-# No toolchain needed. Output goes into unity/SlimCs.Unity/Assets/Tests/SmallWasm.cs.
+# No toolchain needed. Prints two lines (this module, then the long one below) for unity/SlimCs.Unity/Assets/Tests/SmallWasm.cs.
 import base64, struct
 def uleb(n):
     out = bytearray()
@@ -40,3 +40,13 @@ def body(local_groups, code):
 code = vec([body([(2, I32)], loop), body([(4, I32)], fib), body([], g), body([(1, I32), (2, F64)], flt)])
 wasm = b'\x00asm\x01\x00\x00\x00' + section(1, types) + section(3, funcs) + section(7, exports) + section(10, code)
 print(base64.b64encode(wasm).decode())
+
+# The long module of the compile-time comparison: LONG functions like fib, f_k(n) = fib(n) + f_{k-1}(n) (Engines.cs LongCount).
+LONG = 25
+def fib_calling(k):
+    tail = get(1) + ((get(0) + b'\x10' + uleb(k - 1) + b'\x6a') if k > 0 else b'') + b'\x0b'
+    return fib[:-len(get(1) + b'\x0b')] + tail
+long_code = vec([body([(4, I32)], fib_calling(k)) for k in range(LONG)])
+long_wasm = (b'\x00asm\x01\x00\x00\x00' + section(1, vec([ftype(I32, I32)])) + section(3, vec([uleb(0)] * LONG))
+             + section(7, vec([name('f') + b'\x00' + uleb(LONG - 1)])) + section(10, long_code))
+print(base64.b64encode(long_wasm).decode())

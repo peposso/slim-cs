@@ -1480,3 +1480,5 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   With 50 functions: SlimCs 26 ms (CoreCLR Release 28 ms), the others 0.1-1.8 ms. SlimCs grows linearly (25 -> 50
   functions: 12 -> 26 ms), but at ~0.5 ms per function, 3x the single Fib (153 us): calls between functions and the
   function declarations cost more than a loop body. 15-250x slower than the other engines' compilers; not profiled yet.
+- WACS with the same 25 functions as wasm (tools/wasm/small_wasm.py's second module): 6.8 ms per parse + instantiate
+  (the 4-function module: 2.2 ms, so most of a load is the runtime's setup).
