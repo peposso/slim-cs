@@ -1,0 +1,7 @@
+{
+    "name": "HybridBuild",
+    "references": [ "HybridCLR.Editor", "HybridCLR.Runtime" ],
+    "includePlatforms": [ "Editor" ],
+    "excludePlatforms": [],
+    "autoReferenced": false
+}

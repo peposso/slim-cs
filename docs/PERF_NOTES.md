@@ -1448,3 +1448,18 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   than Lua-CSharp on loops; per call both pay hundreds of ns (DynValue / LuaValue argument arrays, async machinery).
 - `./unity/run-perf.ps1 -Workloads Loop,Fib,Call` passes a PowerShell array, which reaches the player as "Loop Fib Call"
   and matches only the first name: quote it (`-Workloads 'Loop,Fib,Call'`).
+
+## Engine comparison: Float, WACS and HybridCLR (2026-11-30, Win64 IL2CPP)
+
+- Float (`s += 1.0 / (x * x)`, 1M, double): C# 0.96 ms, SlimCs 3.8, xLua 9.7, YukataScript 31, PuerTS 71, Lua-CSharp 87,
+  WACS 274, Jint 313, MoonSharp 644.
+- WACS (wasm; module hand-assembled by tools/wasm/small_wasm.py, switch runtime + super-instructions): Loop 239 ms,
+  Fib 395 ms, Float 274 ms, Call 9.7 s (about 10 us per C# -> wasm call through CreateInvokerFunc).
+- HybridCLR 9.1.0 (il2cpp_plus v6000.3.x-9.1.0) in its own project, unity/HybridClr.Unity (it replaces the project's
+  libil2cpp). The hot-update assembly is loaded with Assembly.Load and called through delegates. Median of 5 runs:
+  Loop 19 ms, Fib 16 ms, Float 31 ms, Call 34 ms (that project's C#: 0.24 / 0.29 / 1.1 / 2.1 ms, the runs were noisy,
+  13-21 ms for Loop). SlimCs is 6-8x faster on the loops and ~5x on calls from C#.
+- Setting up HybridCLR in batch mode: the editor API is `HybridCLR.Installer` / `HybridCLR.Commands` /
+  `HybridCLR.Settings` (not `HybridCLR.Editor.*`), the settings singleton is `HybridCLRSettings.instance`, the default
+  repo URLs are gitee (set them to GitHub), GenerateAll needs a scene in Build Settings, and it leaves
+  `UserBuildSettings.createSolution` on (the player build then writes a VS solution instead of an exe).

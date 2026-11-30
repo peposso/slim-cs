@@ -58,6 +58,7 @@ namespace SlimCs.PerfTests
             // ---- WACS (WebAssembly, pure C# interpreter; SmallWasm.cs) ----
             yield return new("Loop.WACS", () => { var w = SmallWasm(); Assert.AreEqual(loopExpected, (int)w.Loop(n)); return () => _sinkI = w.Loop(n); });
             yield return new("Fib.WACS", () => { var w = SmallWasm(); return () => _sinkI = w.Fib(n); });
+            yield return new("Float.WACS", () => { var w = SmallWasm(); Assert.AreEqual(floatExpected, (double)w.Float(n), 1e-9); return () => _sinkD = w.Float(n); });
             yield return new("Call.WACS", () => { var g = SmallWasm().G; return CallFunc(x => g(x)); });
 
             // ---- expression-only engines (loop stays in C#) ----

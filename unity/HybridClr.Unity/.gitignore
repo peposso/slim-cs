@@ -1,0 +1,13 @@
+Library/
+Temp/
+Logs/
+UserSettings/
+HybridCLRData/
+bin/
+obj/
+Assets/StreamingAssets/
+*.csproj
+*.sln
+Assets/HybridCLR/
+Assets/HybridCLR.meta
+Assets/StreamingAssets.meta
