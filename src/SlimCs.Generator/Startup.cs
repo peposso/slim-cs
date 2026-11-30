@@ -10,9 +10,12 @@ namespace SlimCs.Generator
         {
             // Unity (players, IL2CPP, the editor's play mode): before the first scene loads; the attribute also keeps it from stripping
             if (c.GetTypeByMetadataName("UnityEngine.RuntimeInitializeOnLoadMethodAttribute") != null)
+            {
                 src.AppendLine("        [global::UnityEngine.RuntimeInitializeOnLoadMethod(global::UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]");
-            // .NET: when the assembly loads
-            if (c.GetTypeByMetadataName("System.Runtime.CompilerServices.ModuleInitializerAttribute") != null)
+                return;
+            }
+            // .NET: when the assembly loads (Unity's mscorlib has the attribute, internal)
+            if (c.GetTypeByMetadataName("System.Runtime.CompilerServices.ModuleInitializerAttribute") is INamedTypeSymbol mi && c.IsSymbolAccessibleWithin(mi, c.Assembly))
                 src.AppendLine("        [global::System.Runtime.CompilerServices.ModuleInitializer]");
         }
     }

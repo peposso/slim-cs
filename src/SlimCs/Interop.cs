@@ -53,7 +53,27 @@ namespace SlimCs
         /// (MethodInfo::methodPointer). Set it from Unity under <c>#if ENABLE_IL2CPP &amp;&amp; !UNITY_EDITOR</c>.
         /// Default: on when running on IL2CPP (<see cref="IsIl2Cpp"/>). Never enable on CoreCLR/Mono (the pointer is not a C function there).
         /// </summary>
-        public static bool UseIl2CppMethodPointers = DetectIl2Cpp(); // not IsIl2Cpp: declared below (textual init order)
+        public static bool UseIl2CppMethodPointers = DetectIl2Cpp() && MethodPointerAtHead(); // not IsIl2Cpp: declared below (textual init order)
+
+        /// <summary>
+        /// The fast path reads MethodInfo::methodPointer as the first word of the MethodInfo (an IL2CPP internal). Checked
+        /// without calling anything: a delegate to a static method holds the same code address in its method_ptr (set by
+        /// the generated constructor, read here by reflection). A later IL2CPP with another layout gives false: the slow
+        /// path, not a call to a wrong address.
+        /// </summary>
+        static bool MethodPointerAtHead()
+        {
+            try
+            {
+                var field = typeof(Delegate).GetField("method_ptr", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (field == null) return false;
+                Func<int, int> d = Il2CppProbe;
+                var viaDelegate = (IntPtr)field.GetValue(d)!;
+                var m = typeof(SlimBindings).GetMethod(nameof(Il2CppProbe), BindingFlags.NonPublic | BindingFlags.Static)!;
+                return viaDelegate != IntPtr.Zero && viaDelegate == *(IntPtr*)m.MethodHandle.Value;
+            }
+            catch (Exception) { return false; }
+        }
 
         /// <summary>
         /// Running on IL2CPP: there a managed function pointer (ldftn) is the method's MethodInfo*, the same value as its

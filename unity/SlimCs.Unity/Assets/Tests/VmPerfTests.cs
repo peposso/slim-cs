@@ -203,6 +203,7 @@ namespace SlimCs.PerfTests
         {
             SlimCs.Generated.SlimCsBindings.Register();
             SlimBindings.MissingAotHint = h => UnityEngine.Debug.LogWarning("[SlimCs] missing AotHint: " + h);
+            UnityEngine.Debug.Log("[SlimCs] IL2CPP method pointers: " + SlimBindings.UseIl2CppMethodPointers);
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
         }
 

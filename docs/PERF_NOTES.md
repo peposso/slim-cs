@@ -1548,3 +1548,10 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
     Nullable.GetUnderlyingType are runtime calls on IL2CPP); script types are not cached (made per compile).
   - BlockInlinable's walk of a function body is kept on the FuncDeclStmt (the same in both passes).
 - Admin rights are needed for ETW CPU sampling of the player (wpr / xperf), so the timers were the only profiler here.
+
+## IL2CPP のメソッドポインタ経路の安全確認（2026-12-01）
+
+- 高速経路は `*(IntPtr*)MethodHandle.Value`（`MethodInfo` の先頭 = `methodPointer`）に依存する。起動時に呼ばずに確かめる: static メソッドへのデリゲートの `method_ptr`（生成コンストラクタが `il2cpp_codegen_get_method_pointer` = `virtualMethodPointer` を入れる。static では `methodPointer` と同じ）をリフレクションで読み、先頭の 1 語と比べる。不一致・フィールドなしは遅い経路（`SlimBindings.MethodPointerAtHead`）。
+- `RuntimeMethodHandle.GetFunctionPointer` は IL2CPP では `MethodInfo*` をそのまま返すので比較には使えない（libil2cpp `RuntimeMethodHandle.cpp`）。
+- Unity 6000.3 の IL2CPP プレイヤーで true を確認（`player-cur.log` の `[SlimCs] IL2CPP method pointers: True`）。
+- Unity の mscorlib にも `ModuleInitializerAttribute` があるが internal。ジェネレーターはアクセスできる場合だけ付け、Unity では `RuntimeInitializeOnLoadMethod` だけを付ける。
