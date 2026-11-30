@@ -75,6 +75,17 @@ namespace SlimCs
         string?[] _s = new string?[256];
         int _n;
 
+        /// <summary>
+        /// k == e by chars. MemoryExtensions.SequenceEqual / StartsWith on char spans went through a slow generic path on IL2CPP
+        /// (lexing a 90-character script took 81 us there, 2.4 us on CoreCLR).
+        /// </summary>
+        internal static bool Same(ReadOnlySpan<char> k, string e)
+        {
+            if (k.Length != e.Length) return false;
+            for (int i = 0; i < k.Length; i++) if (k[i] != e[i]) return false;
+            return true;
+        }
+
         static int Hash(ReadOnlySpan<char> k)
         {
             uint h = 2166136261;
@@ -90,7 +101,7 @@ namespace SlimCs
             {
                 var e = _s[i];
                 if (e == null) return null;
-                if (k.SequenceEqual(e.AsSpan())) return e;
+                if (Same(k, e)) return e;
             }
         }
 
@@ -102,7 +113,7 @@ namespace SlimCs
             {
                 var e = _s[i];
                 if (e == null) { e = k.ToString(); _s[i] = e; if (++_n * 2 > _s.Length) Grow(); return e; }
-                if (k.SequenceEqual(e.AsSpan())) return e;
+                if (Same(k, e)) return e;
             }
         }
 
@@ -178,7 +189,7 @@ namespace SlimCs
         /// <summary>The directive's name as one of the constants above (no string made), or null.</summary>
         static string? DirectiveName(ReadOnlySpan<char> kw)
         {
-            foreach (var d in Directives) if (kw.SequenceEqual(d.AsSpan())) return d;
+            foreach (var d in Directives) if (NameTable.Same(kw, d)) return d;
             return null;
         }
 
@@ -307,7 +318,7 @@ namespace SlimCs
                 int b = P;
                 while (P < _s.Length && (char.IsLetterOrDigit(_s[P]) || _s[P] == '_')) P++;
                 if (P == b) throw new SlimCsException("#if の式が読めません", _at);
-                return _s.Slice(b, P - b).SequenceEqual("true".AsSpan());
+                return NameTable.Same(_s.Slice(b, P - b), "true");
             }
         }
 
@@ -385,12 +396,20 @@ namespace SlimCs
                     if (ch == '?' && i + 2 < n && src[i + 1] == '.' && !char.IsDigit(src[i + 2])) p = "?.";
                     else
                     foreach (var q in Puncts)
-                        if (src.Slice(i).StartsWith(q.AsSpan())) { p = q; break; }
+                        if (At(src, i, q)) { p = q; break; }
                     if (p == null) throw new SlimCsException($"使えない文字 '{ch}' です", i);
                     i += p.Length;
                     list.Add(new Token(Tk.Punct, p, null, start));
                 }
             }
+        }
+
+        /// <summary>src has q at i (by chars: see NameTable.Same).</summary>
+        static bool At(ReadOnlySpan<char> src, int i, string q)
+        {
+            if (i + q.Length > src.Length) return false;
+            for (int k = 0; k < q.Length; k++) if (src[i + k] != q[k]) return false;
+            return true;
         }
 
         static Token LexNumber(ReadOnlySpan<char> src, ref int i)

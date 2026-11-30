@@ -30,6 +30,7 @@ static class CompileAllocStacks
         string src = SlimCs.Workloads.StbBench.Script;
         Action work = () => SlimScript.Compile<int, long>("n", src);
         if (workload == "clong") work = () => SlimScript.Compile<int, int>("n", CompileLong.Src); // (the compile of the 25-function script)
+        else if (workload == "cshort") work = () => SlimScript.Compile<int, int>("n", CompileLong.Short);
         else if (workload != null)
         {
             var (name, wsrc, n) = Array.Find(Programs, p => p.Name == workload);

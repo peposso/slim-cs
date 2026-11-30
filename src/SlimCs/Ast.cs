@@ -110,7 +110,7 @@ namespace SlimCs
         internal Local?[]? ArmLocals; // the DeclName aliases (their slot is Hole's, set when the code is emitted)
     }
 
-    internal abstract class Stmt { public int Pos; }
+    internal abstract class Stmt { public int Pos; internal object? InPlace; /* Compiler.Info of this statement (a field: a ConditionalWeakTable entry costs a GC handle) */ }
     internal sealed class BlockStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     /// <summary>Statements that belong to the enclosing list (a namespace's body): the parser splices them in.</summary>
     /// <summary>`enum E { ... }`: E is int (the parser turned E.A into constants).</summary>

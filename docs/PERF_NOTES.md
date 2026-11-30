@@ -1512,3 +1512,10 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - Parser.Parse copies the token list only when it has a `>>` (CloseTypeArgs splits those in place); the lexer reserves a
   token per 3 characters (was 5: short tokens grew the list once).
 - The single Fib function (Compile.SlimCs) stays at ~140 us on IL2CPP: a fixed cost per compile, not per function.
+- IL2CPP-only: MemoryExtensions.SequenceEqual / StartsWith on char spans (the lexer matched every punctuation token against
+  the Puncts list with `src.Slice(i).StartsWith(q.AsSpan())`, names / keywords with SequenceEqual) take a slow generic
+  path there: lexing the 90-character Fib script was 81 us of a 132 us compile (CoreCLR: 2.4 us). Char loops instead
+  (NameTable.Same, Lexer.At). Found with Stopwatch phase timers in an IL2CPP player (the CoreCLR profile cannot show it).
+  IL2CPP: single Fib compile 140 -> 53 us, 25 functions 4.5 -> 1.7 ms, the Stb script 227 -> 136 ms.
+- Compiler.Info's cache: a field on Stmt instead of a ConditionalWeakTable entry (a GC handle per entry): CoreCLR single Fib
+  28 -> 21 us (no visible change on IL2CPP).

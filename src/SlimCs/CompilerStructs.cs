@@ -68,7 +68,9 @@ namespace SlimCs
 
         static InPlaceInfo Info(object body)
         {
-            if (InPlaceCache.TryGetValue(body, out var info)) return info;
+            InPlaceInfo? info;
+            if (body is Stmt bs) { if (bs.InPlace is InPlaceInfo si) return si; }
+            else if (InPlaceCache.TryGetValue(body, out info)) return info;
             info = new InPlaceInfo();
             var i = info;
             Walk(body, x =>
@@ -90,7 +92,8 @@ namespace SlimCs
                         break;
                 }
             });
-            InPlaceCache.AddOrUpdate(body, info);
+            if (body is Stmt st) st.InPlace = info;
+            else InPlaceCache.AddOrUpdate(body, info);
             return info;
         }
         static readonly HashSet<string> Empty = new HashSet<string>();
