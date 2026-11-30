@@ -209,3 +209,7 @@ dotnet run -c Release --project bench/SlimCs.Benchmarks -- cstacks 30 2 Png  # �
 テストと計測のために、次のライブラリを無改変（または記載のパッチ付き）で同梱しています。ライセンスは各ディレクトリの README / LICENSE を参照してください。
 - テスト: MiniJSON、QoiSharp、BigGustave、SafeStbImageSharp、NVorbis（`tests/SlimCs.Tests/Projects/`）
 - 計測: YukataScript（`unity/SlimCs.Unity/Assets/ThirdParty/YukataScript`、パッチは PATCHES.md）、MoonSharp 2.0（DLL、BSD 3-Clause）、WACS の変換結果の一部（`tools/wasm`）
+
+## 開発の経緯
+
+SlimCs のコード、テスト、ドキュメントは、ほぼすべて AI コーディング（Claude Code）で書かれています。
