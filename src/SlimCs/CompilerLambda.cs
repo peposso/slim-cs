@@ -679,7 +679,10 @@ namespace SlimCs
                 switch (x)
                 {
                     case LambdaExpr: case FuncDeclStmt: case TryStmt: case ForeachStmt: case SwitchStmt: case ClassDeclStmt: case UsingStmt: case SpanExpr: case RefArgExpr: bad ??= x.GetType().Name; break;
-                    case ForStmt: case WhileStmt: fd.Info!.HasLoop = true; break;
+                    // a loop: the call costs little next to it, and inlining it (with the calls in it) multiplied the compile time of
+                    // functions calling each other (25 chained loop functions: 6 bodies compiled per function). The benchmarks whose
+                    // code this changes (AStar, MiniJson, Png, Stb) run within +-3.5% on IL2CPP
+                    case ForStmt: case WhileStmt: bad ??= "a loop"; break;
                     case CallExpr c when c.Callee is NameExpr cn && (cn.Name == fd.Name || cn.Name == self): bad ??= "recursive"; break;
                     case CallExpr c when c.Callee is MemberExpr cm && cm.Name == self: bad ??= "recursive"; break;
                 }
@@ -693,10 +696,6 @@ namespace SlimCs
         {
             var lam = info.InlineBlock!;
             if (_inlineDepth >= InlineDepth) { info.NoInline = "at a call: inlined " + InlineDepth + " deep"; return false; }
-            // a body with a loop goes in place only at the first level: inside an inlined body, the call costs little next to the
-            // loop, and chains (F calls G calls H, each with a loop) compiled InlineDepth + 1 bodies per function (25 chained
-            // functions: 6x the compile time). Not inlining loop bodies at all was 5-11% slower to run (Virtual, Qoi, Png, Stb)
-            if (_inlineDepth > 0 && info.HasLoop) return false;
             if (call.Before != null) { info.NoInline = "at a call: out / ref arguments"; return false; }
             if (++info.InlinedAt > InlineSites) { info.NoInline = "inlined at " + InlineSites + " call sites"; return false; }
             Stmt body;

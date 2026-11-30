@@ -144,18 +144,29 @@ namespace SlimCs
         /// f on n and every expression / statement below it, pre-order in field order (nested lambdas / local functions too).
         /// A stack of its own (no recursion: a deep expression does not overflow the thread's stack).
         /// </summary>
+        // Walk's stacks, reused (a walk inside a walk's callback takes the next one): a compile walks the tree many times
+        [ThreadStatic] static List<List<object>>? _walkStacks;
+        [ThreadStatic] static int _walkDepth;
+
         static void Walk(object n, Action<object> f)
         {
-            var st = new List<object> { n };
-            while (st.Count > 0)
+            var pool = _walkStacks ??= new List<List<object>>();
+            if (_walkDepth == pool.Count) pool.Add(new List<object>(64));
+            var st = pool[_walkDepth++];
+            st.Add(n);
+            try
             {
-                var x = st[st.Count - 1];
-                st.RemoveAt(st.Count - 1);
-                f(x);
-                int m = st.Count;
-                Children(x, st);
-                if (st.Count - m > 1) st.Reverse(m, st.Count - m); // the first child on top
+                while (st.Count > 0)
+                {
+                    var x = st[st.Count - 1];
+                    st.RemoveAt(st.Count - 1);
+                    f(x);
+                    int m = st.Count;
+                    Children(x, st);
+                    if (st.Count - m > 1) st.Reverse(m, st.Count - m); // the first child on top
+                }
             }
+            finally { st.Clear(); _walkDepth--; }
         }
 
         /// <summary>

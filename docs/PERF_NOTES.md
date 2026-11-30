@@ -1497,3 +1497,12 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   on literals in the compiler are ordinal now (the bytecode of every workload is the same).
 - dotnet-trace shows `Monitor.Enter_Slowpath` under the caches' locks (Params: 16%), but removing the lock changed nothing:
   tracing sends monitor enters to the slow path (contention events). Do not trust lock time in a trace.
+- Then: a body with a loop is not inlined at all (the first-level rule above was kept for Virtual / Qoi / Png / Stb being
+  5-11% slower, but `chash` shows Virtual's and Qoi's bytecode is the same either way: that was noise, and the same day an
+  unchanged binary measured +26% / +44% on Virtual). The bytecode changes only for AStar, MiniJson, Png, Stb, which run
+  within +-3.5% (IL2CPP, 3 rounds). Lesson: check `chash` before believing an A/B difference.
+- Walk takes its stack from a per-thread pool (a new List per walk before; walks nest through their callbacks).
+- 25 chained functions: CoreCLR 1.07 -> 0.68 ms, IL2CPP 6.2 -> 4.7 ms (12.2 ms before the inlining changes). Where the rest
+  goes (CoreCLR, Stopwatch around the phases; the EventPipe sampler stops threads at GC polls and lock calls, so its
+  self times sit on PollGC / Monitor and cannot be used): parse 0.09 ms, pass 1 0.23, pass 2 0.17. Pass 2 cannot be skipped
+  (lambda / function frames are placed after the outer frame's size, known at the end of pass 1).

@@ -21,7 +21,6 @@ namespace SlimCs
         public bool[]? CopyParam;
         public bool HasLambdas;
         public string? Name, NoInline;
-        public bool HasLoop; // the inlinable block body has a for / while (CompilerLambda.InlineBlockCall: inlined at the first level only)
         public LambdaInfo? DeclIn; // the function its declaration is in (a local function: its outside names are that function's) // the declared function's name, and why calls do not compile its body in place (prof)
         public CallExpr? ChainOnly; public string[]? ChainParams; // a constructor that only calls another: `C(T[] d) : this(d, 0) { }` (new C(x) calls that one: BindNew) // a nested lambda / function uses its names (an argument's box could outlive the call)
         public System.Collections.Generic.List<(ScriptField Field, int Param, object? Lit)>? InlineCtor; // a constructor that is only field stores (Compiler.IntoNew expands it) // per parameter: changed in place by the function (a struct argument is then copied)
