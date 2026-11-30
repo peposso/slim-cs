@@ -1482,3 +1482,18 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   function declarations cost more than a loop body. 15-250x slower than the other engines' compilers; not profiled yet.
 - WACS with the same 25 functions as wasm (tools/wasm/small_wasm.py's second module): 6.8 ms per parse + instantiate
   (the 4-function module: 2.2 ms, so most of a load is the runtime's setup).
+
+## Compile time: inlining chains (2026-11-30)
+
+- Profile of compiling 25 chained loop functions (bench `clong`, dotnet-trace): 60% in InlineBlockCall. A small function is
+  compiled in place at each call, InlineDepth (5) deep, so F24 compiled the bodies of F23..F19 too: 6 bodies per function,
+  2.4 MB allocated per compile.
+- A body with a loop is now inlined at the first level only (LambdaInfo.HasLoop; not inside an inlined body). 25 functions:
+  CoreCLR 2.4 -> 1.1 ms, IL2CPP 12.2 -> 6.4 ms. Of the benchmark scripts only Stb's code changed (67050 -> 65949 words;
+  its run time +1.8%, noise); bench `chash` prints a hash of each workload's bytecode to check that.
+- Not inlining loop bodies at all: 25 functions 0.75 ms on CoreCLR, but Virtual / Qoi / Png / Stb ran 5-11% slower
+  (Virtual +10.9% and +18.6% in two runs): kept the first level.
+- `"x".EndsWith("..")` without StringComparison compares with the culture (ICU: 6.5% of the compile in Hoist). The 27 calls
+  on literals in the compiler are ordinal now (the bytecode of every workload is the same).
+- dotnet-trace shows `Monitor.Enter_Slowpath` under the caches' locks (Params: 16%), but removing the lock changed nothing:
+  tracing sends monitor enters to the slow path (contention events). Do not trust lock time in a trace.

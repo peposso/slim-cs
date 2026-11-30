@@ -39,7 +39,7 @@ namespace SlimCs
 
         static void TargetLambda(Expr e, Type target)
         {
-            if (e is TupleExpr te && te.Type == null && target.IsGenericType && target.FullName?.StartsWith("System.ValueTuple`") == true)
+            if (e is TupleExpr te && te.Type == null && target.IsGenericType && target.FullName?.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) == true)
             {
                 // (0, 0) where a (long, int) is expected: each element as the target's (the binder then sees a (long, int))
                 var ta = target.GetGenericArguments();
@@ -474,7 +474,7 @@ namespace SlimCs
         {
             bool[]? r = null;
             for (int i = 0; i + 2 < lam.Params.Count; i++)
-                if (lam.Params[i].Name.EndsWith("`a") && lam.Params[i + 1].Name.EndsWith("`o")) (r ??= new bool[lam.Params.Count])[i] = true;
+                if (lam.Params[i].Name.EndsWith("`a", System.StringComparison.Ordinal) && lam.Params[i + 1].Name.EndsWith("`o", System.StringComparison.Ordinal)) (r ??= new bool[lam.Params.Count])[i] = true;
             return r;
         }
 
@@ -550,10 +550,10 @@ namespace SlimCs
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor, DeclIn = _curFn };
             fd.Info.SpanAt = SpanParams(lam);
             for (int i = 0; i + 1 < lam.Params.Count; i++)
-                if (lam.Params[i].Name.EndsWith("`ra") && lam.Params[i + 1].Name.EndsWith("`ro")) (fd.Info.ElemAt ??= new bool[lam.Params.Count])[i] = true;
+                if (lam.Params[i].Name.EndsWith("`ra", System.StringComparison.Ordinal) && lam.Params[i + 1].Name.EndsWith("`ro", System.StringComparison.Ordinal)) (fd.Info.ElemAt ??= new bool[lam.Params.Count])[i] = true;
             fd.Info.HasLambdas = Info(((object?)lam.Block ?? lam.Body)!).Captured.Count > 0;
-            if (fd.Name.EndsWith("..ctor") || fd.Name.Contains("..ctor`"))
-                if (lam.Block is BlockStmt { Body: { Count: 1 } cb } && cb[0] is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr ccn } chainCall } && ccn.Name.EndsWith("..ctor")
+            if (fd.Name.EndsWith("..ctor", System.StringComparison.Ordinal) || fd.Name.Contains("..ctor`"))
+                if (lam.Block is BlockStmt { Body: { Count: 1 } cb } && cb[0] is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr ccn } chainCall } && ccn.Name.EndsWith("..ctor", System.StringComparison.Ordinal)
                     && chainCall.Args.TrueForAll(a => a is LitExpr || a is NameExpr na && lam.Params.Exists(p => p.Name == na.Name)))
                 { fd.Info.ChainOnly = chainCall; fd.Info.ChainParams = lam.Params.ConvertAll(p => p.Name).ToArray(); }
             {
@@ -568,7 +568,7 @@ namespace SlimCs
                 _scriptExt[bare.Substring(bare.LastIndexOf('.') + 1)] = bare;
             }
             for (int i = 0; i < n; i++)
-                if (lam.Params[i].Name.EndsWith("`r") && lam.Params[i].TypeName is string rtn && rtn.StartsWith("SlimCs.Ref<"))
+                if (lam.Params[i].Name.EndsWith("`r", System.StringComparison.Ordinal) && lam.Params[i].TypeName is string rtn && rtn.StartsWith("SlimCs.Ref<", System.StringComparison.Ordinal))
                     (fd.Info.RefAt ??= new Type?[n])[i] = ResolveTypeOrThrow(rtn.Substring(11, rtn.Length - 12), lam.Params[i].Pos);
             if (lam.Defaults != null)
             {
@@ -679,6 +679,7 @@ namespace SlimCs
                 switch (x)
                 {
                     case LambdaExpr: case FuncDeclStmt: case TryStmt: case ForeachStmt: case SwitchStmt: case ClassDeclStmt: case UsingStmt: case SpanExpr: case RefArgExpr: bad ??= x.GetType().Name; break;
+                    case ForStmt: case WhileStmt: fd.Info!.HasLoop = true; break;
                     case CallExpr c when c.Callee is NameExpr cn && (cn.Name == fd.Name || cn.Name == self): bad ??= "recursive"; break;
                     case CallExpr c when c.Callee is MemberExpr cm && cm.Name == self: bad ??= "recursive"; break;
                 }
@@ -692,6 +693,10 @@ namespace SlimCs
         {
             var lam = info.InlineBlock!;
             if (_inlineDepth >= InlineDepth) { info.NoInline = "at a call: inlined " + InlineDepth + " deep"; return false; }
+            // a body with a loop goes in place only at the first level: inside an inlined body, the call costs little next to the
+            // loop, and chains (F calls G calls H, each with a loop) compiled InlineDepth + 1 bodies per function (25 chained
+            // functions: 6x the compile time). Not inlining loop bodies at all was 5-11% slower to run (Virtual, Qoi, Png, Stb)
+            if (_inlineDepth > 0 && info.HasLoop) return false;
             if (call.Before != null) { info.NoInline = "at a call: out / ref arguments"; return false; }
             if (++info.InlinedAt > InlineSites) { info.NoInline = "inlined at " + InlineSites + " call sites"; return false; }
             Stmt body;
@@ -1041,7 +1046,7 @@ namespace SlimCs
                 if (x is ReturnStmt { Value: null } r) r.Value = new NameExpr { Pos = r.Pos, Name = "this" };
                 if (x is BlockStmt b)
                     for (int i = 0; i < b.Body.Count; i++)
-                        if (b.Body[i] is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr cn } cc } es && cn.Name.EndsWith("..ctor"))
+                        if (b.Body[i] is ExprStmt { E: CallExpr { HasThis: true, Callee: NameExpr cn } cc } es && cn.Name.EndsWith("..ctor", System.StringComparison.Ordinal))
                             es.E = new AssignExpr { Pos = es.Pos, Op = "=", Target = new NameExpr { Pos = es.Pos, Name = "this" }, Value = cc };
             });
         }

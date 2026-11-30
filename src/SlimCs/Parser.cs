@@ -494,16 +494,16 @@ namespace SlimCs
             var tn = _cells![name];
             return ScanOf.Classes.Contains(tn) ? new CastExpr { Pos = pos, ToName = tn, Operand = v } : v;
         }
-        static Expr Uncast(Expr e) => e is CastExpr { Operand: MemberExpr { Name: "Value", Target: NameExpr n } m } && n.Name.EndsWith("`r") ? m : e;
+        static Expr Uncast(Expr e) => e is CastExpr { Operand: MemberExpr { Name: "Value", Target: NameExpr n } m } && n.Name.EndsWith("`r", System.StringComparison.Ordinal) ? m : e;
         int _spanTemps;
 
         /// <summary>Span&lt;T&gt; / ReadOnlySpan&lt;T&gt;: the type of its s`a (ReadOnlySpan&lt;char&gt; is a string); else null.</summary>
         static string? SpanArr(string? tn)
         {
             if (tn == null) return null;
-            if (tn.StartsWith("System.")) tn = tn.Substring(7);
-            if (!tn.EndsWith(">")) return null;
-            string? inner = tn.StartsWith("ReadOnlySpan<") ? tn.Substring(13, tn.Length - 14) : tn.StartsWith("Span<") ? tn.Substring(5, tn.Length - 6) : null;
+            if (tn.StartsWith("System.", System.StringComparison.Ordinal)) tn = tn.Substring(7);
+            if (!tn.EndsWith(">", System.StringComparison.Ordinal)) return null;
+            string? inner = tn.StartsWith("ReadOnlySpan<", System.StringComparison.Ordinal) ? tn.Substring(13, tn.Length - 14) : tn.StartsWith("Span<", System.StringComparison.Ordinal) ? tn.Substring(5, tn.Length - 6) : null;
             if (inner == null) return null;
             return tn[0] == 'R' && inner == "char" ? "string" : inner + "[]";
         }
@@ -1012,7 +1012,7 @@ namespace SlimCs
                     var id = Next();
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                     if (SpanParam(lam, ptn, id, prologue)) continue;
-                    if (ptn != null && ptn.EndsWith("?") && ScanOf.Structs.Contains(ptn.Substring(0, ptn.Length - 1))) { _nullStructs.Add(id.Text); ptn = ptn.Substring(0, ptn.Length - 1); }
+                    if (ptn != null && ptn.EndsWith("?", System.StringComparison.Ordinal) && ScanOf.Structs.Contains(ptn.Substring(0, ptn.Length - 1))) { _nullStructs.Add(id.Text); ptn = ptn.Substring(0, ptn.Length - 1); }
                     lam.Params.Add((id.Text, ptn, pt, id.Pos));
                     Declared(id.Text);
                     ParamDefault(lam, id.Text);
@@ -1080,7 +1080,7 @@ namespace SlimCs
                     cd.Bases.Add(b);
                 } while (Accept(","));
             if (cd.Bases.Count > 0 && ScanOf.Classes.Contains(cd.Bases[0]) && !ScanOf.Interfaces.Contains(cd.Bases[0])) cd.BaseClass = cd.Bases[0];
-            if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception") && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd);
+            if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception", System.StringComparison.Ordinal) && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd);
             Expect("{");
             int start = _p;
             var outerStatics = _statics;
@@ -1730,7 +1730,7 @@ namespace SlimCs
         /// <summary>A variable's initial value: `T[] a = { ... }` is `new T[] { ... }`.</summary>
         Expr VarInit(Type? t, string? tn)
         {
-            if (!Is("{") || !(t != null ? t.IsArray : tn != null && tn.EndsWith("[]"))) return Expression();
+            if (!Is("{") || !(t != null ? t.IsArray : tn != null && tn.EndsWith("[]", System.StringComparison.Ordinal))) return Expression();
             var na = new NewArrayExpr { Pos = Next().Pos, Init = new List<Expr>() };
             if (t != null) na.Elem = t.GetElementType(); else na.ElemTypeName = tn!.Substring(0, tn.Length - 2);
             while (!Is("}"))
@@ -1806,7 +1806,7 @@ namespace SlimCs
                 int vpos = Cur.Pos;
                 left = Uncast(left);
                 if (!(left is NameExpr || left is MemberExpr || left is IndexExpr || left is SpanExpr { Len: NameExpr } && op.Text == "=")) throw new SlimCsException("代入できない式です", vpos);
-                if (op.Text == "=" && Cur.Kind == Tk.Keyword && Cur.Text == "ref" && left is IndexExpr { Target: NameExpr ra, Args: { Count: 1 } la } && ra.Name.EndsWith("`ra"))
+                if (op.Text == "=" && Cur.Kind == Tk.Keyword && Cur.Text == "ref" && left is IndexExpr { Target: NameExpr ra, Args: { Count: 1 } la } && ra.Name.EndsWith("`ra", System.StringComparison.Ordinal))
                 {
                     // x = ref element of the same array: x`ro = index
                     Next();
@@ -1900,8 +1900,8 @@ namespace SlimCs
             if (!ScanOf.Enums.ContainsKey(bare)) return null;
             Type t = typeof(int);
             string rest = cut < 0 ? "" : name.Substring(cut);
-            if (rest.StartsWith("?")) { t = typeof(int?); rest = rest.Substring(1); }
-            while (rest.StartsWith("[")) { int close = rest.IndexOf(']'); int rank = close; t = rank == 1 ? t.MakeArrayType() : t.MakeArrayType(rank); rest = rest.Substring(close + 1); }
+            if (rest.StartsWith("?", System.StringComparison.Ordinal)) { t = typeof(int?); rest = rest.Substring(1); }
+            while (rest.StartsWith("[", System.StringComparison.Ordinal)) { int close = rest.IndexOf(']'); int rank = close; t = rank == 1 ? t.MakeArrayType() : t.MakeArrayType(rank); rest = rest.Substring(close + 1); }
             return t;
         }
 

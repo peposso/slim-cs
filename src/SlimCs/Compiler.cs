@@ -1682,7 +1682,7 @@ namespace SlimCs
             var et = Bind(e);
             if (t == TLong && _widen != null && e is NameExpr { Local: { } wl } && _widen.TryGetValue(wl, out int ws)) { EmitMove(dst, ws, TLong); return; }
             if (et == t || NumConvIsMove(et, t)) { Into(e, dst); return; }
-            if (e is TupleExpr te && t.IsGenericType && t.FullName?.StartsWith("System.ValueTuple`") == true && et.IsGenericType && t.GetGenericArguments().Length == te.Elems.Count)
+            if (e is TupleExpr te && t.IsGenericType && t.FullName?.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) == true && et.IsGenericType && t.GetGenericArguments().Length == te.Elems.Count)
             {
                 // (5, 6) as a (long, int): a tuple of the elements converted (not the int pair's bytes)
                 var ta = t.GetGenericArguments();

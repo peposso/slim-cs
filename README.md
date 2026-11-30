@@ -88,7 +88,7 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 | Jint | `Engine.PrepareScript`（構文解析） | 0.73 ms |
 | MoonSharp | `Script.LoadString` | 0.78 ms |
 | WACS | wasm の読み込みとインスタンス化 | 6.8 ms |
-| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **12 ms** |
+| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **6.4 ms** |
 
 - PuerTS（`Eval`）はコンパイルと実行を分けられないので外しています。HybridCLR は C# のコンパイルを事前に行います。
 - YukataScript は関数がないので、ループを 25 個並べた版です（字句解析が 1000 トークンで止まるため、この規模にしています）。

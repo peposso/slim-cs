@@ -10,6 +10,9 @@ using SlimCs;
 if (args.Length > 0 && args[0] == "quick") { if (args.Length > 1) Quick.Only = args[1]; Quick.Run(); return; }
 if (args.Length > 0 && args[0] == "ctime") { for (int i = 0; i < 8; i++) { long a0 = GC.GetAllocatedBytesForCurrentThread(); var sw = System.Diagnostics.Stopwatch.StartNew(); SlimScript.Compile<int, long>("n", SlimCs.Workloads.StbBench.Script); Console.WriteLine($"Stb compile {sw.Elapsed.TotalMilliseconds:F0} ms, {(GC.GetAllocatedBytesForCurrentThread() - a0) / 1024} KB"); }
     return; }
+// clong [seconds]: compiles the 25-function script of the engine comparison (unity Engines.cs LongCs) in a loop, for dotnet-trace
+if (args.Length > 0 && args[0] == "clong") { CompileLong.Run(args.Length > 1 ? double.Parse(args[1]) : 3); return; }
+if (args.Length > 0 && args[0] == "chash") { CodeHash.Run(); return; }
 if (args.Length > 0 && args[0] == "ctypes") { CompileAllocs.Run(args.Length > 1 ? int.Parse(args[1]) : 30); return; }
 if (args.Length > 0 && args[0] == "cstacks") { CompileAllocStacks.Run(args.Length > 1 ? int.Parse(args[1]) : 30, args.Length > 2 ? int.Parse(args[2]) : 2, args.Length > 3 ? args[3] : null); return; }
 if (args.Length > 1 && args[0] == "dump") { Dump.Run(System.IO.File.ReadAllText(args[1])); return; }
@@ -346,3 +349,21 @@ static class ProfRun
     }
 }
 #endif
+
+static class CompileLong
+{
+    public static readonly string Src = string.Concat(System.Linq.Enumerable.Range(0, 25).Select(k =>
+        $"int F{k}(int n) {{ int a = 0, b = 1; for (int i = 0; i < n; i++) {{ int t = a + b; a = b; b = t; }} return a{(k > 0 ? " + F" + (k - 1) + "(n)" : "")}; }}\n")) + "F24(n)";
+
+    public static void Run(double seconds)
+    {
+        if (SlimScript.Compile<int, int>("n", Src)(10) != 25 * 55) throw new Exception("wrong result");
+        for (int round = 0; round < 3; round++)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew(); int k = 0;
+            long a0 = GC.GetAllocatedBytesForCurrentThread();
+            while (sw.Elapsed.TotalSeconds < seconds) { SlimScript.Compile<int, int>("n", Src); k++; }
+            Console.WriteLine($"clong: {sw.Elapsed.TotalMilliseconds / k:F3} ms per compile ({k} compiles), {(GC.GetAllocatedBytesForCurrentThread() - a0) / k / 1024} KB each");
+        }
+    }
+}

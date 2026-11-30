@@ -162,18 +162,18 @@ namespace SlimCs
             if (_enumNames.Contains(name)) return typeof(int);
             if (_classes.TryGetValue(name, out var gsc)) return gsc; // a generic script type's copy: "Name<byte>"
             if (_typeAliases.TryGetValue(name, out var alias)) return ResolveType(alias);
-            if (name.EndsWith("[]")) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
-            if (name.EndsWith("?"))
+            if (name.EndsWith("[]", System.StringComparison.Ordinal)) return ResolveType(name.Substring(0, name.Length - 2))?.MakeArrayType();
+            if (name.EndsWith("?", System.StringComparison.Ordinal))
             {
                 // T?: Nullable<T> of a value type (a reference type stays itself)
                 var inner = ResolveType(name.Substring(0, name.Length - 1));
                 return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? typeof(Nullable<>).MakeGenericType(ScriptTypes.Erase(inner)) : inner; // (a value struct: Nullable<BitsN>)
             }
             int lt = name.IndexOf('<');
-            if (lt > 0 && name.EndsWith(">"))
+            if (lt > 0 && name.EndsWith(">", System.StringComparison.Ordinal))
             {
                 var args = SplitTypeArgs(name.Substring(lt + 1, name.Length - lt - 2));
-                string gn = name.StartsWith("System.") ? name.Substring(7, lt - 7) : name.Substring(0, lt);
+                string gn = name.StartsWith("System.", System.StringComparison.Ordinal) ? name.Substring(7, lt - 7) : name.Substring(0, lt);
                 if (args.Count == 1 && (gn == "ReadOnlySpan" || gn == "Span"))
                 {
                     // spans in scripts: ReadOnlySpan<char> is string, other spans are arrays (`.AsSpan()` is dropped by the parser)
@@ -264,7 +264,7 @@ namespace SlimCs
         {
             var tt = Bind(m.Target);
             // t.x of a tuple (int x, int y): Item1
-            if (tt.IsGenericType && tt.FullName!.StartsWith("System.ValueTuple`") && _tupleNames.TryGetValue(m.Name, out int ti))
+            if (tt.IsGenericType && tt.FullName!.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) && _tupleNames.TryGetValue(m.Name, out int ti))
             {
                 if (ti < 0) throw new SlimCsException($"タプルの要素名 '{m.Name}' は位置が一つに決まりません", m.Pos);
                 var named = m.Name; Undo(() => m.Name = named);
