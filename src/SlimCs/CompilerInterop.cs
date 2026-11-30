@@ -245,12 +245,12 @@ namespace SlimCs
             if (RelayName(n) is MemberExpr via && ResolveType(n.Name) == null) { n.Via = via; return n.Type = Bind(via); }
             if (ResolveType(n.Name) is Type t)
             {
-                n.M = new Member { Kind = MemberKind.Type, StaticType = t };
+                n.M = Mem(MemberKind.Type, t);
                 return n.Type = TTypeRef;
             }
             if (IsNamespace(n.Name))
             {
-                n.M = new Member { Kind = MemberKind.Namespace, Namespace = n.Name };
+                n.M = Mem(MemberKind.Namespace, n.Name);
                 return n.Type = TNamespace;
             }
             throw new SlimCsException($"'{n.Name}' が見つかりません (変数でも型でもありません。ホストから渡す値は、Parse の前に SetGlobal で登録します)", n.Pos);
@@ -267,15 +267,15 @@ namespace SlimCs
             if (tt.IsGenericType && tt.FullName!.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) && _tupleNames.TryGetValue(m.Name, out int ti))
             {
                 if (ti < 0) throw new SlimCsException($"タプルの要素名 '{m.Name}' は位置が一つに決まりません", m.Pos);
-                var named = m.Name; Undo(() => m.Name = named);
+                Undo(UndoKind.MemberName, m, m.Name);
                 m.Name = "Item" + ti;
             }
             var tm = MemberOf(m.Target);
             if (tt == TNamespace)
             {
                 var full = tm!.Namespace + "." + m.Name;
-                if (FindType(full) is Type t) { m.M = new Member { Kind = MemberKind.Type, StaticType = t }; return m.Type = TTypeRef; }
-                if (IsNamespace(full)) { m.M = new Member { Kind = MemberKind.Namespace, Namespace = full }; return m.Type = TNamespace; }
+                if (FindType(full) is Type t) { m.M = Mem(MemberKind.Type, t); return m.Type = TTypeRef; }
+                if (IsNamespace(full)) { m.M = Mem(MemberKind.Namespace, full); return m.Type = TNamespace; }
                 throw new SlimCsException($"名前空間 '{tm.Namespace}' に '{m.Name}' がありません", m.Pos);
             }
             bool isStatic = tt == TTypeRef;
@@ -285,16 +285,16 @@ namespace SlimCs
                 if (sct.Class.Fields.TryGetValue(m.Name, out var sf))
                 {
                     // a value struct's field: a struct field at its byte offset ((T)cell.Value of a ref parameter: the cell's BitsN itself)
-                    if (sct.Class.Value != null && m.Target is CastExpr vc && ReferenceEquals(Bind(vc.Operand), sct.Class.Value)) { Undo(() => m.Target = vc); m.Target = vc.Operand; }
-                    m.M = sct.Class.Value != null ? new Member { Kind = MemberKind.StructField, Field = new ScriptValueField(sf, sct), Offset = sf.Offset } : new Member { Kind = MemberKind.ScriptField, SField = sf };
+                    if (sct.Class.Value != null && m.Target is CastExpr vc && ReferenceEquals(Bind(vc.Operand), sct.Class.Value)) { Undo(UndoKind.MemberTarget, m, vc); m.Target = vc.Operand; }
+                    m.M = sct.Class.Value != null ? new Member { Kind = MemberKind.StructField, Field = new ScriptValueField(sf, sct), Offset = sf.Offset } : Mem(MemberKind.ScriptField, sf);
                     return m.Type = sf.Type;
                 }
-                if (sct.Class.Props.TryGetValue(m.Name, out var sp)) { m.M = new Member { Kind = MemberKind.ScriptProperty, SProp = sp }; return m.Type = sp.Type; }
+                if (sct.Class.Props.TryGetValue(m.Name, out var sp)) { m.M = Mem(MemberKind.ScriptProperty, sp); return m.Type = sp.Type; }
                 if (sct.Class.MethodIndex.ContainsKey(m.Name)) throw new SlimCsException($"メソッド '{m.Name}' は呼び出してください", m.Pos);
                 if (RelayMember(sct, m.Name) is string rf)
                 {
                     // a member of the host base: on the relay
-                    var t0 = m.Target; Undo(() => m.Target = t0);
+                    var t0 = m.Target; Undo(UndoKind.MemberTarget, m, t0);
                     m.Target = new MemberExpr { Pos = m.Pos, Target = t0, Name = rf };
                     return BindMember(m);
                 }
@@ -306,13 +306,13 @@ namespace SlimCs
 
             if (!isStatic && owner.IsArray && m.Name == "Length")
             {
-                m.M = new Member { Kind = MemberKind.ArrayLength };
+                m.M = ArrayLengthMember;
                 return m.Type = TInt;
             }
             if (!isStatic && IsNullable(owner) && (m.Name == "HasValue" || m.Name == "Value"))
             {
                 bool has = m.Name == "HasValue";
-                m.M = new Member { Kind = has ? MemberKind.NullableHasValue : MemberKind.NullableValue };
+                m.M = (has ? NullableHasValueMember : NullableValueMember);
                 return m.Type = has ? TBool : Nullable.GetUnderlyingType(owner)!;
             }
             if (owner.IsInterface && !isStatic) owner = InterfaceDeclaring(owner, m.Name);
@@ -328,24 +328,24 @@ namespace SlimCs
                 if (!isStatic && IsStruct(owner))
                     m.M = new Member { Kind = MemberKind.StructField, Field = field, Offset = SlimBindings.OffsetOf(owner, field) };
                 else
-                    m.M = new Member { Kind = MemberKind.Field, Field = field, IsStatic = isStatic };
+                    m.M = Mem(MemberKind.Field, field, isStatic);
                 return m.Type = field.FieldType;
             }
             var prop = FindProperty(owner, m.Name, flags);
             if (prop != null && prop.GetIndexParameters().Length == 0)
             {
                 if (!IsSupported(prop.PropertyType)) throw new SlimCsException($"プロパティの型 '{prop.PropertyType}' は使えません", m.Pos);
-                m.M = new Member { Kind = MemberKind.Property, Property = prop, IsStatic = isStatic };
+                m.M = Mem(MemberKind.Property, prop, isStatic);
                 return m.Type = Unerase(prop.PropertyType, isStatic ? null : tt, prop.GetGetMethod(true));
             }
             if (MethodsNamed(owner, flags, m.Name).Length > 0)
             {
-                m.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = owner, IsStatic = isStatic };
+                m.M = Mem(MemberKind.MethodGroup, owner, isStatic);
                 return m.Type = TMethodGroup;
             }
             if (isStatic && owner.GetNestedType(m.Name, BindingFlags.Public | BindingFlags.NonPublic) is Type nested)
             {
-                m.M = new Member { Kind = MemberKind.Type, StaticType = nested };
+                m.M = Mem(MemberKind.Type, nested);
                 return m.Type = TTypeRef;
             }
             if (!isStatic && FindExtensions(m.Name) is { Count: > 0 } ext)
@@ -402,6 +402,32 @@ namespace SlimCs
                     if (p.Name == name && p.GetIndexParameters().Length == 0) return p;
             if (owner.IsInterface) return owner.GetProperty(name, flags);
             return null;
+        }
+
+        // Member descriptors are never changed once made: one per (kind, member) for a compile instead of one per use
+        static readonly Member ArrayLengthMember = new Member { Kind = MemberKind.ArrayLength };
+        static readonly Member NullableHasValueMember = new Member { Kind = MemberKind.NullableHasValue };
+        static readonly Member NullableValueMember = new Member { Kind = MemberKind.NullableValue };
+        Dictionary<(MemberKind, object, bool), Member>? _members;
+
+        Member Mem(MemberKind kind, object key, bool isStatic = false)
+        {
+            var map = _members ??= new Dictionary<(MemberKind, object, bool), Member>();
+            if (map.TryGetValue((kind, key, isStatic), out var m)) return m;
+            m = new Member { Kind = kind, IsStatic = isStatic };
+            switch (kind)
+            {
+                case MemberKind.Type: m.StaticType = (Type)key; break;
+                case MemberKind.Namespace: m.Namespace = (string)key; break;
+                case MemberKind.ScriptField: m.SField = (ScriptField)key; break;
+                case MemberKind.ScriptProperty: m.SProp = (ScriptProp)key; break;
+                case MemberKind.Property: m.Property = (PropertyInfo)key; break;
+                case MemberKind.Field: m.Field = (FieldInfo)key; break;
+                case MemberKind.MethodGroup: m.DeclaringType = (Type)key; break;
+                default: throw new InvalidOperationException(kind.ToString());
+            }
+            map[(kind, key, isStatic)] = m;
+            return m;
         }
 
         static readonly Dictionary<MethodBase, ParameterInfo[]> ParamCache = new Dictionary<MethodBase, ParameterInfo[]>();
@@ -589,7 +615,7 @@ namespace SlimCs
                 {
                     var cps = Params(cand);
                     if (i >= cps.Length || !typeof(Delegate).IsAssignableFrom(cps[i].ParameterType)) continue;
-                    if (ScriptMethodGroup(args[i], cps[i].ParameterType) is LambdaExpr mgl) { var mg0 = args[i]; int at = i; Undo(() => args[at] = mg0); args[i] = mgl; }
+                    if (ScriptMethodGroup(args[i], cps[i].ParameterType) is LambdaExpr mgl) { Undo(UndoKind.ListItem, args, args[i], i); args[i] = mgl; }
                     break;
                 }
             }
@@ -708,9 +734,10 @@ namespace SlimCs
         {
             T? best = null;
             int bestScore = -1;
-            List<T>? tied = null;
-            foreach (var c in candidates)
+            List<T>? tied = null; T? tie0 = null;
+            for (int ci = 0; ci < candidates.Count; ci++) // (an index, not foreach: an IList enumerator is a heap object)
             {
+                var c = candidates[ci];
                 if (c.IsGenericMethodDefinition) continue;
                 var ps = Params(c);
                 if (ps.Length != args.Count) continue;
@@ -724,8 +751,9 @@ namespace SlimCs
                     score += s;
                 }
                 if (score < 0) continue;
-                if (score > bestScore) tied?.Clear();
-                if (score >= bestScore) (tied ??= new List<T>()).Add(c);
+                // the candidates tied at the best score: a list only from the second one (most calls have one candidate)
+                if (score > bestScore) { tie0 = c; if (tied != null) { tied.Clear(); tied.Add(c); } }
+                else if (score == bestScore) { if (tied == null) { tied = new List<T> { tie0! }; } tied.Add(c); }
                 if (score > bestScore || (score == bestScore && Better(c, best!))) { best = c; bestScore = score; }
             }
             // candidates that differ only in what a lambda argument returns (Sum(x => ..) for int / long / float / double):
@@ -790,7 +818,7 @@ namespace SlimCs
             if (c.Callee is MemberExpr rsm && Bind(rsm.Target) is ScriptClassType rst && rst.Class.MethodOwner(rsm.Name) == null && !rst.Class.Fields.ContainsKey(rsm.Name)
                 && !rst.Class.Props.ContainsKey(rsm.Name) && RelayMember(rst, rsm.Name) is string rmf)
             {
-                var t0 = rsm.Target; Undo(() => rsm.Target = t0);
+                var t0 = rsm.Target; Undo(UndoKind.MemberTarget, rsm, t0);
                 rsm.Target = new MemberExpr { Pos = rsm.Pos, Target = t0, Name = rmf }; // obj.Fire(): the relay's
             }
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
@@ -815,7 +843,7 @@ namespace SlimCs
             if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup)
             {
                 // invoking a delegate value: d(args) == d.Invoke(args)
-                if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) { var plain = on.Name; Undo(() => on.Name = plain); on.Name = PickScriptOverload(ovs, c.Args, c.Pos); }
+                if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) { Undo(UndoKind.NameName, on, on.Name); on.Name = PickScriptOverload(ovs, c.Args, c.Pos); }
                 if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
                 if (c.Callee is NameExpr en && _locals.TryGetValue(en.Name, out var el) && el.Func?.ElemAt is bool[] elemAt) ExpandElemArgs(c, elemAt);
                 if (c.Before == null && c.Callee is NameExpr rn && _locals.TryGetValue(rn.Name, out var rl) && rl.Func?.RefAt is Type?[] refAt) ExpandRefArgs(c, refAt);
@@ -1144,11 +1172,28 @@ namespace SlimCs
         {
             if (!OpNames.TryGetValue(op, out var name)) return null;
             var lt = Bind(l); var rt = Bind(r);
-            var cands = new List<MethodInfo>();
-            foreach (var t in new[] { lt, rt }.Distinct())
-                if (!t.IsPrimitive && t != TString && t != TNull && !IsMarker(t))
-                    cands.AddRange(t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy).Where(m => m.Name == name));
-            return cands.Count == 0 ? null : PickOverload(cands, new List<Expr> { l, r });
+            List<MethodInfo>? cands = null;
+            AddOperators(lt, name, ref cands);
+            if (rt != lt) AddOperators(rt, name, ref cands);
+            return cands == null ? null : PickOverload(cands, new List<Expr> { l, r });
+        }
+
+        static readonly Dictionary<(Type, string), MethodInfo[]> OperatorsByName = new Dictionary<(Type, string), MethodInfo[]>();
+
+        /// <summary>t's public static methods named name (operators), cached: GetMethods made an array of all of them per binary operator.</summary>
+        void AddOperators(Type t, string name, ref List<MethodInfo>? into)
+        {
+            if (t.IsPrimitive || t == TString || t == TNull || IsMarker(t)) return;
+            MethodInfo[]? ms;
+            lock (OperatorsByName)
+                if (!OperatorsByName.TryGetValue((t, name), out ms))
+                {
+                    var found = new List<MethodInfo>();
+                    foreach (var m in t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)) if (m.Name == name) found.Add(m);
+                    OperatorsByName[(t, name)] = ms = found.ToArray();
+                }
+            if (ms.Length == 0) return;
+            (into ??= new List<MethodInfo>()).AddRange(ms);
         }
 
         // ---------------- places (addressable value-type storage in the frame) ----------------

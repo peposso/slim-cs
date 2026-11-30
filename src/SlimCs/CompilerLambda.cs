@@ -543,7 +543,7 @@ namespace SlimCs
                     if (System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SigParams ?? Array.ConvertAll(Params(_locals[o].Func!.DelegateType.GetMethod("Invoke")!), q => q.ParameterType), args.GetRange(0, n))
                         && System.Linq.Enumerable.SequenceEqual(_locals[o].Func!.SpanAt ?? new bool[n], spanAt ?? new bool[n])) // (M(Span<T>) beside M(T[], int, int))
                         throw new SlimCsException($"関数 '{fd.Name}' は既に宣言されています", fd.Pos);
-                var plain = fd.Name; Undo(() => fd.Name = plain);
+                Undo(UndoKind.FuncName, fd, fd.Name);
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
             var local = Declare(fd.Name, dt, fd.Pos);
@@ -692,6 +692,10 @@ namespace SlimCs
         }
 
         /// <summary>The body of a call in place (its parameters: the argument slots, or locals when the body writes them).</summary>
+        readonly HashSet<string> _inlOwn = new HashSet<string>(), _inlWritten = new HashSet<string>();
+        readonly List<NameExpr> _inlNames = new List<NameExpr>();
+        Action<object>? _inlScan;
+
         bool InlineBlockCall(CallExpr call, LambdaInfo info, System.Reflection.ParameterInfo[] ps, int[] srcs, Type ret, int dst)
         {
             var lam = info.InlineBlock!;
@@ -708,16 +712,17 @@ namespace SlimCs
                 body = bb;
             }
             // names the body reads that are none of its own: a caller's local of that name would capture them
-            var own = new HashSet<string>();
-            var written = new HashSet<string>();
+            // (reused: all three are read before the body is compiled, where a nested inline fills them again)
+            var own = _inlOwn; own.Clear();
+            var written = _inlWritten; written.Clear();
+            var names = _inlNames; names.Clear();
             foreach (var p in lam.Params) own.Add(p.Name);
-            var names = new List<NameExpr>();
-            Walk(body, x =>
+            Walk(body, _inlScan ??= x =>
             {
-                if (x is DeclStmt d) foreach (var v in d.Vars) own.Add(v.Name);
-                if (x is AssignExpr { Target: NameExpr an }) written.Add(an.Name);
-                if (x is UnaryExpr { Op: "++" or "--", Operand: NameExpr un }) written.Add(un.Name);
-                if (x is NameExpr nx) names.Add(nx);
+                if (x is DeclStmt d) foreach (var v in d.Vars) _inlOwn.Add(v.Name);
+                if (x is AssignExpr { Target: NameExpr an }) _inlWritten.Add(an.Name);
+                if (x is UnaryExpr { Op: "++" or "--", Operand: NameExpr un }) _inlWritten.Add(un.Name);
+                if (x is NameExpr nx) _inlNames.Add(nx);
             });
             var inPlace = InPlaceNames(body, _mutating); // p.X = v on a value struct parameter changes the parameter's own copy
             string? clash = null;

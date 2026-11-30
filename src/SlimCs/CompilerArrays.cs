@@ -39,18 +39,22 @@ namespace SlimCs
                 if (!ImplicitlyConvertible(it, TInt))
                 {
                     if (!IsIntegral(it)) throw new SlimCsException($"{Name(it)} は添字にできません (int が必要です)", ix.Args[0].Pos);
-                    var i0 = ix.Args[0]; Undo(() => ix.Args[0] = i0);
+                    Undo(UndoKind.ListItem, ix.Args, ix.Args[0]);
                     ix.Args[0] = new CastExpr { Pos = ix.Args[0].Pos, To = TInt, Operand = ix.Args[0], Type = TInt }; // uint / long / ulong
                 }
                 ix.Elem = e;
                 return ix.Type = e;
             }
             if (IsMarker(tt) || tt == TNull || !(IsRef(tt) || IsStruct(tt))) throw new SlimCsException($"{Name(tt)} に添字は使えません", ix.Pos);
-            var props = tt.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.GetIndexParameters().Length == ix.Args.Count).ToList();
-            var getter = PickOverload(props.Select(p => p.GetGetMethod(true)).Where(g => g != null).Select(g => g!), ix.Args)
+            // (loops, not LINQ: a lambda capturing ix made its closure on every BindIndex, arrays included)
+            var props = new List<PropertyInfo>();
+            var getters = new List<MethodInfo>();
+            foreach (var p in tt.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                if (p.GetIndexParameters().Length == ix.Args.Count && p.GetGetMethod(true) is MethodInfo g) { props.Add(p); getters.Add(g); }
+            var getter = PickOverload(getters, ix.Args)
                 ?? throw new SlimCsException($"'{tt.Name}' に、この引数に合う添字がありません", ix.Pos);
             if (!IsSupported(getter.ReturnType)) throw new SlimCsException($"添字の型 '{getter.ReturnType}' は使えません", ix.Pos);
-            ix.Indexer = props.First(p => p.GetGetMethod(true) == getter);
+            ix.Indexer = props[getters.IndexOf(getter)];
             return ix.Type = Unerase(getter.ReturnType, tt, getter);
         }
 

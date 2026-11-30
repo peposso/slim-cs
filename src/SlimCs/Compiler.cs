@@ -127,8 +127,33 @@ namespace SlimCs
 
         // rewrites of the parsed tree that pass 2 must not see (it binds the same tree again): run backwards before pass 2.
         // A rewrite that pass 2 leaves alone (it checks for its own result: DeclareValueStruct, LayOut) needs none.
-        List<Action>? _undo;
-        void Undo(Action a) => (_undo ??= new List<Action>()).Add(a);
+        // pass 1's rewrites of the tree, undone before pass 2 (newest first). Records, not closures: a lambda capturing a
+        // parameter made its closure object on every call of the method, rewrite or not (Bind* run for every node)
+        enum UndoKind : byte { AssignTarget, AssignValue, CastOperand, BinaryLeft, BinaryRight, MemberTarget, MemberName, NameName, FuncName, ListItem }
+        struct UndoRec { public object Node; public object? Old; public int Index; public UndoKind Kind; }
+        List<UndoRec>? _undo;
+        void Undo(UndoKind kind, object node, object? old, int index = 0) => (_undo ??= TakeSpareUndo()).Add(new UndoRec { Kind = kind, Node = node, Old = old, Index = index });
+
+        // the undo list of the last compile on this thread, kept for the next (it grew to the size of a big script's rewrites)
+        [ThreadStatic] static List<UndoRec>? _spareUndo;
+        static List<UndoRec> TakeSpareUndo() { var l = _spareUndo ?? new List<UndoRec>(); _spareUndo = null; return l; }
+
+        static void Apply(UndoRec r)
+        {
+            switch (r.Kind)
+            {
+                case UndoKind.AssignTarget: ((AssignExpr)r.Node).Target = (Expr)r.Old!; break;
+                case UndoKind.AssignValue: ((AssignExpr)r.Node).Value = (Expr)r.Old!; break;
+                case UndoKind.CastOperand: ((CastExpr)r.Node).Operand = (Expr)r.Old!; break;
+                case UndoKind.BinaryLeft: ((BinaryExpr)r.Node).Left = (Expr)r.Old!; break;
+                case UndoKind.BinaryRight: ((BinaryExpr)r.Node).Right = (Expr)r.Old!; break;
+                case UndoKind.MemberTarget: ((MemberExpr)r.Node).Target = (Expr)r.Old!; break;
+                case UndoKind.MemberName: ((MemberExpr)r.Node).Name = (string)r.Old!; break;
+                case UndoKind.NameName: ((NameExpr)r.Node).Name = (string)r.Old!; break;
+                case UndoKind.FuncName: ((FuncDeclStmt)r.Node).Name = (string)r.Old!; break;
+                case UndoKind.ListItem: ((List<Expr>)r.Node)[r.Index] = (Expr)r.Old!; break;
+            }
+        }
 
         static readonly bool VerifyReuse = Environment.GetEnvironmentVariable("SLIMCS_VERIFY_REUSE") == "1";
 
@@ -272,7 +297,7 @@ namespace SlimCs
             var decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
             var consts = c1._consts;
             // pass 2 binds the same tree again: pass 1's rewrites undone, its annotations cleared (one parse instead of two)
-            if (c1._undo != null) for (int u = c1._undo.Count - 1; u >= 0; u--) c1._undo[u]();
+            if (c1._undo != null) { for (int u = c1._undo.Count - 1; u >= 0; u--) Apply(c1._undo[u]); c1._undo.Clear(); _spareUndo = c1._undo; }
             foreach (var st in stmts) Walk(st, ResetBinding);
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
             var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided, c1._code.Count + 64, c1._posMap.Count + 64);
@@ -1257,7 +1282,7 @@ namespace SlimCs
         {
             if (a.Target is NameExpr rn && !_locals.ContainsKey(rn.Name) && !_globals.ContainsKey(rn.Name) && RelayName(rn) is MemberExpr rvia)
             {
-                var t0 = a.Target; Undo(() => a.Target = t0);
+                Undo(UndoKind.AssignTarget, a, a.Target);
                 a.Target = rvia; // Hp = 3 in a class with a host base: the relay's
             }
             if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
@@ -1280,9 +1305,9 @@ namespace SlimCs
             if ((a.Op == "+=" || a.Op == "-=") && typeof(Delegate).IsAssignableFrom(tt)) TargetLambda(a.Value, tt); // e += x => ..
             if (a.Op == "=")
             {
-                if (a.Value is MemberExpr && ScriptMethodGroup(a.Value, tt) is LambdaExpr mgl) { var mg0 = a.Value; Undo(() => a.Value = mg0); a.Value = mgl; }
+                if (a.Value is MemberExpr && ScriptMethodGroup(a.Value, tt) is LambdaExpr mgl) { Undo(UndoKind.AssignValue, a, a.Value); a.Value = mgl; }
                 TargetLambda(a.Value, tt);
-                var av0 = a.Value; Undo(() => a.Value = av0);
+                Undo(UndoKind.AssignValue, a, a.Value);
                 a.Value = StructValue(a.Value, tt, a.Target is NameExpr { Local: { } } atn ? atn.Name : null);
                 var vt = Bind(a.Value);
                 if (!ImplicitlyConvertible(vt, tt) && !ConstFits(a.Value, tt)) throw new SlimCsException((a.Target is MemberExpr am ? $"{Name(vt)} を {Name(tt)} 型の '{am.Name}' に代入できません" : a.Target is NameExpr ? $"{Name(vt)} を {Name(tt)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)" : $"{Name(vt)} を配列の要素に代入できません ({Name(tt)})"), a.Target is MemberExpr ? a.Target.Pos : a.Pos);
@@ -1346,7 +1371,7 @@ namespace SlimCs
             if (ce.To is ScriptClassType rct && rct.Class.AllRelays().GetEnumerator().MoveNext() && !(t is ScriptClassType) && IsRef(t) && t != TNull)
             {
                 // (Goblin)enemy of a host value: the relay's script object
-                var op0 = ce.Operand; Undo(() => ce.Operand = op0);
+                var op0 = ce.Operand; Undo(UndoKind.CastOperand, ce, op0);
                 ce.Operand = new CallExpr { Pos = ce.Pos, Callee = new MemberExpr { Pos = ce.Pos, Target = new NameExpr { Pos = ce.Pos, Name = "SlimCs.ScriptRelays" }, Name = "Unwrap" }, Args = { op0 } };
                 t = Bind(ce.Operand);
             }
@@ -1489,8 +1514,8 @@ namespace SlimCs
                     var nt = IsNullable(l) ? l : r;
                     if ((l != nt && !ImplicitlyConvertible(l, nt)) || (r != nt && !ImplicitlyConvertible(r, nt)))
                         throw new SlimCsException($"{Name(l)} {b.Op} {Name(r)} は計算できません", b.Pos);
-                    if (l != nt) { var bl = b.Left; Undo(() => b.Left = bl); b.Left = new CastExpr { Pos = b.Left.Pos, To = nt, Operand = b.Left, Type = nt }; }
-                    if (r != nt) { var br = b.Right; Undo(() => b.Right = br); b.Right = new CastExpr { Pos = b.Right.Pos, To = nt, Operand = b.Right, Type = nt }; }
+                    if (l != nt) { Undo(UndoKind.BinaryLeft, b, b.Left); b.Left = new CastExpr { Pos = b.Left.Pos, To = nt, Operand = b.Left, Type = nt }; }
+                    if (r != nt) { Undo(UndoKind.BinaryRight, b, b.Right); b.Right = new CastExpr { Pos = b.Right.Pos, To = nt, Operand = b.Right, Type = nt }; }
                     b.OpMethod = typeof(VmHelpers).GetMethod(b.Op == "==" ? nameof(VmHelpers.BoxEquals) : nameof(VmHelpers.BoxNotEquals))!;
                     return b.Type = TBool;
                 }
@@ -1653,8 +1678,8 @@ namespace SlimCs
                     Bind(ne);
                     return ne;
                 }
-                if (H(b.Left) is { } nl) { var ol = b.Left; Undo(() => b.Left = ol); b.Left = nl; }
-                if (H(b.Right) is { } nr) { var or = b.Right; Undo(() => b.Right = or); b.Right = nr; }
+                if (H(b.Left) is { } nl) { Undo(UndoKind.BinaryLeft, b, b.Left); b.Left = nl; }
+                if (H(b.Right) is { } nr) { Undo(UndoKind.BinaryRight, b, b.Right); b.Right = nr; }
             });
             if (hoisted) EndStatement();
             var found = new List<Local>();

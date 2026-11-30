@@ -1519,3 +1519,17 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   IL2CPP: single Fib compile 140 -> 53 us, 25 functions 4.5 -> 1.7 ms, the Stb script 227 -> 136 ms.
 - Compiler.Info's cache: a field on Stmt instead of a ConditionalWeakTable entry (a GC handle per entry): CoreCLR single Fib
   28 -> 21 us (no visible change on IL2CPP).
+
+## Compile-time allocations (2026-12-01)
+
+- Stb compile on CoreCLR 22.1 -> 17.6 MB, IL2CPP 25.6 -> 18.7 MB and 133 -> 119 ms (bytecode of every workload unchanged):
+  - Compiler.Undo took closures. A lambda that captures a parameter makes its closure object at the method's entry,
+    so BindOfAssignExpr / BindBinary / BindCall / BindMember allocated one on every call, rewrite or not. Now UndoRec
+    records (kind, node, old value) applied by a switch; the list is kept per thread for the next compile.
+  - BindIndex: a LINQ lambda capturing ix (arrays too); loops now.
+  - Member descriptors are shared per compiler instance (Mem(kind, key, static); never changed once made).
+  - Parser.Parse never copies the token list: splitting `>>` in place is idempotent for a later parse (800 KB on Stb).
+  - PickExact: an index loop (foreach over an IList boxed its enumerator) and a tie list only from the second tie.
+  - FindOperator: the public static methods named op_X per type, cached (GetMethods per binary operator before).
+  - InlineBlockCall: its name sets / list are reused (read before the body compiles) and its walk callback is one delegate.
+- What is left is mostly the tree and tokens (in proportion to the script) and the code arrays.
