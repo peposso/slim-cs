@@ -63,7 +63,6 @@ namespace SlimCs.PerfTests
             yield return new("Call.WACS", () => { var g = SmallWasm().G; return CallFunc(x => g(x)); });
 
             // ---- expression-only engines (loop stays in C#) ----
-            yield return new("Call.DynamicExpresso", () => CallFunc(new DynamicExpresso.Interpreter().ParseAsDelegate<Func<float, float>>("x * x + 1", "x")));
             yield return new("Call.Expression", () =>
             {
                 var x = System.Linq.Expressions.Expression.Parameter(typeof(float), "x");

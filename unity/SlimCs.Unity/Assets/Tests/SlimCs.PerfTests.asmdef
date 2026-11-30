@@ -22,7 +22,6 @@
         "MoonSharp.Interpreter.dll",
         "Jint.dll",
         "Acornima.dll",
-        "DynamicExpresso.Core.dll",
         "Wacs.Core.dll",
         "MiniRayLinked.dll"
     ],
