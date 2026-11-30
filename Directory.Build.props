@@ -1,0 +1,6 @@
+<Project>
+  <!-- Release DLLs (package/) carry no local paths: the pdb path and source paths become /_/ -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+  </PropertyGroup>
+</Project>

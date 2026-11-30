@@ -204,6 +204,10 @@ dotnet run -c Release --project bench/SlimCs.Benchmarks -- cstacks 30 2 Png  # �
 - AST の巡回（`AstWalk.g.cs`）はテストが生成します（`UPDATE_AST_WALK=1 dotnet test --filter AstWalk`）。
 - 改行は LF です（`.gitattributes`）。
 
+## ライセンス
+
+MIT（[LICENSE](LICENSE)）。同梱しているサードパーティのコードは、それぞれのライセンスに従います。
+
 ## 同梱しているサードパーティのコード
 
 テストと計測のために、次のライブラリを無改変（または記載のパッチ付き）で同梱しています。ライセンスは各ディレクトリの README / LICENSE を参照してください。

@@ -4,5 +4,6 @@
   "displayName": "SlimCs",
   "description": "A C# subset script VM for IL2CPP (Release build of SlimCs.dll, and the SlimCs.Generator source generator).",
   "unity": "6000.0",
-  "author": { "name": "peposso" }
+  "author": { "name": "peposso" },
+  "license": "MIT"
 }
