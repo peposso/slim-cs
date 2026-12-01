@@ -415,19 +415,25 @@ namespace SlimCs
     internal sealed class ScriptGenericType : TypeDelegator
     {
         public readonly Type[] Args; // the script's arguments (host types as they are)
-        static readonly Dictionary<string, ScriptGenericType> Cache = new Dictionary<string, ScriptGenericType>();
+        // per script type among the arguments (the first): a program's types and their constructions go with the program
+        static readonly ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>> Cache = new ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>>();
+        static readonly ConditionalWeakTable<Type, object> Ids = new ConditionalWeakTable<Type, object>();
+        static long _nextId;
+        static string Id(Type t) => ((StrongBox<long>)Ids.GetValue(t, _ => new StrongBox<long>(System.Threading.Interlocked.Increment(ref _nextId)))).Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         ScriptGenericType(Type real, Type[] args) : base(real) { Args = args; }
 
         /// <summary>One instance per (runtime type, arguments) (types compare by reference).</summary>
         public static Type Of(Type real, Type[] args)
         {
-            bool any = false;
-            foreach (var a in args) if (a is ScriptClassType || a is ScriptArrayType || a is ScriptGenericType) any = true;
-            if (!any) return real;
-            var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => a is ScriptClassType sc ? "S" + RuntimeHelpers.GetHashCode(sc) : a is ScriptGenericType || a is ScriptArrayType ? "G" + RuntimeHelpers.GetHashCode(a) : a.FullName));
+            Type? owner = null;
+            foreach (var a in args) if (a is ScriptClassType || a is ScriptArrayType || a is ScriptGenericType) { owner = a; break; }
+            if (owner == null) return real;
             lock (Cache)
             {
-                if (!Cache.TryGetValue(key, out var t)) Cache[key] = t = new ScriptGenericType(real, args);
+                // (ids, not hash codes: two script types may share a hash code)
+                var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => a is ScriptClassType || a is ScriptGenericType || a is ScriptArrayType ? "S" + Id(a) : a.AssemblyQualifiedName));
+                var map = Cache.GetValue(owner, _ => new Dictionary<string, ScriptGenericType>());
+                if (!map.TryGetValue(key, out var t)) map[key] = t = new ScriptGenericType(real, args);
                 return t;
             }
         }

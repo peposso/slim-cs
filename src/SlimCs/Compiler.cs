@@ -74,7 +74,6 @@ namespace SlimCs
         /// <summary>The tokens of the sources (ending with Eof) and where their lines start (the sources are not kept).</summary>
         public static ScriptProgram Compile(SlimScript? engine, List<Token> tokens, SourceMap map, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
         {
-            if (engine == null) return Compile2(engine, tokens, map, paramNames, paramTypes, result, isVoid);
             try { return Compile2(engine, tokens, map, paramNames, paramTypes, result, isVoid); }
             catch (SlimCsException e) when (e.Line == 0) { throw map.At(e.Position, e.Text); }
         }
@@ -412,6 +411,7 @@ namespace SlimCs
                 c._recycleParams = new HashSet<Local>();
                 c._recycleSlots = c.RecycleSlots(Info(top), captured, paramNames);
                 c._capturedNames = captured;
+                c._topEscaping = EscapingNames(top); // (the names the script's own lambdas use: a function's names are its own)
             }
             // the script's value is its last statement; function declarations may follow it
             int lastIndex = stmts.Count - 1;
@@ -799,6 +799,7 @@ namespace SlimCs
             int v = _val; _val += SlotBytes(t); if (_val > _maxVal) _maxVal = _val; if (_val > _outerMaxVal) _outerMaxVal = _val; return v;
         }
 
+        HashSet<string>? _topEscaping; // the top level's names that escaping lambdas use (Declare pins them)
         readonly List<Local> _shadowed = new List<Local>(); // variables hidden by a later declaration of the same name
 
         Local Declare(string name, Type t, int pos)
@@ -813,7 +814,7 @@ namespace SlimCs
             _outerMaxVal = Math.Max(_outerMaxVal, _localVal); _outerMaxRef = Math.Max(_outerMaxRef, _localRef);
             if (l.Fixed) { }
             else if (_envs.Count > 0) EnvDeclared(l, IsRef(t));
-            else if (_inlineDepth == 0 && _capturedNames != null && _capturedNames.Contains(name)) Pin(); // top level: one instance per run, its captured slots stay theirs (blocks, if, try, switch, for headers)
+            else if (_inlineDepth == 0 && _topEscaping != null && _topEscaping.Contains(name)) Pin(); // top level: one instance per run, its captured slots stay theirs (blocks, if, try, switch, for headers)
             _locals.Add(name, l);
             _scopeNames.Add(name);
             return l;

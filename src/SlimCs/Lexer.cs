@@ -500,6 +500,7 @@ namespace SlimCs
             {
                 real = true; i++;
                 if (i < n && (src[i] == '+' || src[i] == '-')) i++;
+                if (i >= n || !Digit(src[i])) throw new SlimCsException("指数の数字がありません", start); // 1e, 1.5e+
                 while (i < n && Digit(src[i])) i++;
             }
             digitsEnd = i;
@@ -520,7 +521,12 @@ namespace SlimCs
             char suf = i < n ? char.ToLowerInvariant(src[i]) : '\0';
             if (suf == 'f') { i++; return new Token(Tk.Literal, "float", float.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture), start); }
             if (suf == 'd') { i++; return new Token(Tk.Literal, "double", double.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture), start); }
-            if (suf == 'm') { i++; return new Token(Tk.Literal, "decimal", decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture), start); }
+            if (suf == 'm')
+            {
+                i++;
+                if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var m)) throw new SlimCsException("decimal の範囲を超えています", start);
+                return new Token(Tk.Literal, "decimal", m, start);
+            }
             if (real) return new Token(Tk.Literal, "double", double.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture), start);
             if (!ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var v))
                 throw new SlimCsException("整数が大きすぎます", start);

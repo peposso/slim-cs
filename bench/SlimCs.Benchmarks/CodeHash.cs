@@ -21,11 +21,20 @@ static class CodeHash
             string r;
             try
             {
-                var code = (int[])codeOf.GetValue(compile.Invoke(null, new object[] { src, "n", typeof(int), typeof(long) }))!;
+                // the workloads' signatures (n -> long, n -> double: NBody, step -> long: MiniRay)
+                object? prog = null; TargetInvocationException? first = null;
+                foreach (var (arg, res) in new[] { ("n", typeof(long)), ("n", typeof(double)), ("step", typeof(long)) })
+                {
+                    try { prog = compile.Invoke(null, new object[] { src, arg, typeof(int), res }); break; }
+                    catch (TargetInvocationException e) { first ??= e; }
+                }
+                if (prog == null) throw first!;
+                var code = (int[])codeOf.GetValue(prog)!;
                 long h = 17; foreach (var c in code) h = h * 31 + c;
                 r = $"{code.Length} {h:x16}";
+                if (Environment.GetEnvironmentVariable("CHASH_DUMP") is string dir) System.IO.File.WriteAllText(System.IO.Path.Combine(dir, t.Name + ".txt"), string.Join(" ", code));
             }
-            catch (TargetInvocationException e) { r = "error " + e.InnerException!.GetType().Name; }
+            catch (TargetInvocationException e) { r = "error " + e.InnerException!.GetType().Name + " " + e.InnerException.Message; }
             Console.WriteLine($"{t.Name,-24} {r}");
         }
     }

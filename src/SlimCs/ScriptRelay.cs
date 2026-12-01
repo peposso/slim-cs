@@ -25,9 +25,19 @@ namespace SlimCs
     {
         static readonly List<Func<ScriptObject, object?[], object>> Factories = new List<Func<ScriptObject, object?[], object>>();
 
-        internal static int Add(Func<ScriptObject, object?[], object> make)
+        // the id of each factory key (the host's make delegate, a closed generic relay type): an engine made again registers
+        // the same factories again, and the ids are in compiled code (kept for good), so the same key gets the same id
+        static readonly Dictionary<object, int> Ids = new Dictionary<object, int>();
+
+        internal static int Add(object key, Func<ScriptObject, object?[], object> make)
         {
-            lock (Factories) { Factories.Add(make); return Factories.Count - 1; }
+            lock (Factories)
+            {
+                if (Ids.TryGetValue(key, out int id)) return id;
+                Factories.Add(make);
+                Ids[key] = id = Factories.Count - 1;
+                return id;
+            }
         }
 
         /// <summary>The relay of a new script object (the code a script class's constructor starts with).</summary>

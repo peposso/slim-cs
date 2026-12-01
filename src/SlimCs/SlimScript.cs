@@ -94,14 +94,14 @@ namespace SlimCs
         public void AddRelay<TBase, TRelay>(Func<ScriptObject, object?[], TRelay> make) where TBase : class where TRelay : class, TBase, IScriptRelay
         {
             if (make == null) throw new ArgumentNullException(nameof(make));
-            Relays[typeof(TBase)] = (ScriptRelays.Add((o, a) => make(o, a)), typeof(TRelay));
+            Relays[typeof(TBase)] = (ScriptRelays.Add((make, typeof(TBase)), (o, a) => make(o, a)), typeof(TRelay));
         }
 
         /// <summary>A relay whose base takes no constructor arguments.</summary>
         public void AddRelay<TBase, TRelay>(Func<ScriptObject, TRelay> make) where TBase : class where TRelay : class, TBase, IScriptRelay
         {
             if (make == null) throw new ArgumentNullException(nameof(make));
-            Relays[typeof(TBase)] = (ScriptRelays.Add((o, a) => make(o)), typeof(TRelay));
+            Relays[typeof(TBase)] = (ScriptRelays.Add((make, typeof(TBase)), (o, a) => make(o)), typeof(TRelay));
         }
 
         /// <summary>
@@ -150,7 +150,7 @@ namespace SlimCs
             Type closed;
             try { closed = open.MakeGenericType(real.GetGenericArguments()); }
             catch (ArgumentException) { return null; } // (a constraint the base allows and the relay does not)
-            Relays[real] = r = (ScriptRelays.Add((o, a) => MakeRelay(closed, o, a)), closed);
+            Relays[real] = r = (ScriptRelays.Add(closed, (o, a) => MakeRelay(closed, o, a)), closed);
             return r;
         }
 

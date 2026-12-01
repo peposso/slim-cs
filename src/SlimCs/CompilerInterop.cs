@@ -470,6 +470,9 @@ namespace SlimCs
         /// <summary>AllMethods named name, cached (Type.GetMethods makes a new array of all of them on every call).</summary>
         static MethodInfo[] MethodsNamed(Type owner, BindingFlags flags, string name)
         {
+            // a script type is not kept here (it keeps its program): a construction's methods are its runtime type's
+            if (owner is ScriptGenericType) owner = owner.UnderlyingSystemType;
+            else if (owner is ScriptClassType || owner is ScriptArrayType) { var l0 = new List<MethodInfo>(); foreach (var m in AllMethods(owner, flags)) if (m.Name == name) l0.Add(m); return l0.ToArray(); }
             lock (MethodsByName)
             {
                 if (MethodsByName.TryGetValue((owner, flags, name), out var r)) return r;
