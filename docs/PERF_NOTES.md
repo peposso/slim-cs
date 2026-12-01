@@ -1571,3 +1571,8 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - スロットの中身が記録した型のときだけ Dispose（スロットは一時値に再利用されうる）。IDisposable な列挙子は通常の Dispose 後にスロットを null に戻す（命令 1 つ、ループ 1 回につき 1 度）。
 - 例外を記録しない命令（`ToStrRef` など）で投げた場合は位置が古く、取りこぼしうる（エラー位置の表示と同じ制約）。
 - 追記: ホストのコードを呼ぶ命令（`HOST`: Enum* / Box / Unbox / ToStrRef / LdElemBox / StElemBox）も `s - 24` に位置を書くようにした（tools/gen_vm.py の POS）。エラー位置と上の取りこぼしが直る。インターフェース経由の呼び出しの横に int の書き込みが 1 つ増えるだけ。
+
+## 割り当て計測の落とし穴: 補間文字列の中でカウンタを読む (2026-12-01)
+
+- 「.NET で `Vector3.Distance(p, d)` が割り当てる」報告は計測の誤り。`Console.WriteLine($"{r} {GC.GetAllocatedBytesForCurrentThread() - b} B")` は `{r}`（float の整形）と文字列ハンドラを先に評価してからカウンタを読むので、その分（3776 B）が数えられる。カウンタは別の変数に先に読む。
+- UnityEngine.Vector3（Export なしの delegate 経路 ISF2）も System.Numerics.Vector3 も、初回実行 144 B、2 回目以降 0 B。
