@@ -35,6 +35,14 @@ static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeEx
 - 同じデリゲートを複数のスレッドから同時に呼ぶことはできません（フレームをプログラムごとに 1 つ使い回すため）。
   SlimCs を Debug でビルドすると、同時に呼んだ時点で `InvalidOperationException` になります。
 
+## 解放（Dispose）
+
+`ScriptProgram` のコードとフレームはネイティブメモリにあり、ふだんは GC が回収するときにファイナライザで解放されます。すぐに解放したいときは `Dispose()` を呼びます。
+
+- Dispose した後の `Run` / `Evaluate` / `Attach` / `Type` / `Disassemble` と、そのプログラムが作ったデリゲート（ラムダ、クロージャ、`Evaluate<Func<..>>` で取った関数、スクリプトのメソッド）の呼び出しは `ObjectDisposedException` になります。
+- 実行中（スクリプトから呼ばれたホストのコードの中）の Dispose は `InvalidOperationException` です。
+- 静的な `SlimScript.Compile` が返すデリゲートには Dispose がありません（ファイナライザで解放されます）。
+
 ## ホストのクラスを継承する（中継クラス）
 
 スクリプトのクラスは、ホストのクラス（abstract でも普通のクラスでも）やインターフェースを基底にできます。実行時に型は作らないので、

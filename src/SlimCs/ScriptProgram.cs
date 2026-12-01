@@ -14,10 +14,10 @@ namespace SlimCs
     /// finalizer, and Unity collects often (a small heap, allocations every frame). It is CoreCLR (and Mono in the editor)
     /// where a frame promoted to gen 2 could wait long for a full collection: the pressure is for them.
     ///
-    /// Native memory is freed by the finalizers only, on purpose: there is no Dispose. Delegates of a script (lambdas,
-    /// closures, the static Compile's) point into the frame (S) and the code; they keep the frame alive through Refs (its
-    /// last element is the frame), so a finalizer runs only when none of them is left. A Dispose called while one lives
-    /// would free memory it still reads; checking for live delegates would cost every call.
+    /// Native memory is freed by the finalizers, or at once by ScriptProgram.Dispose. Delegates of a script (lambdas, closures,
+    /// script methods) point into the frame (S) and the code and keep the frame alive through Refs (its last element is the
+    /// frame), so a finalizer runs only when none of them is left. After Dispose they may still be called: each one checks
+    /// its LambdaInfo.Disposed first and throws (one load and a branch per call from the host), so nothing reads the freed memory.
     /// </summary>
     internal static class NativeSize
     {
@@ -60,9 +60,18 @@ namespace SlimCs
 
         readonly long _pressure;
 
-        // the only place the frame's native memory is freed (see NativeSize: why no Dispose)
-        ~Frame()
+        // the frame's native memory: freed here, or by ScriptProgram.Dispose (see NativeSize)
+        ~Frame() => FreeNative();
+
+        bool _freed;
+
+        /// <summary>ScriptProgram.Dispose: the native blocks now (the program refuses runs and delegate calls after it).</summary>
+        internal void Free() { FreeNative(); GC.SuppressFinalize(this); }
+
+        void FreeNative()
         {
+            if (_freed) return;
+            _freed = true;
             NativeSize.Remove(_pressure);
             Marshal.FreeHGlobal((IntPtr)(S - Header));
             Marshal.FreeHGlobal((IntPtr)_stack);
@@ -237,7 +246,7 @@ namespace SlimCs
     /// <summary>Compiled script: bytecode + constants + frame layout.</summary>
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
-    public sealed unsafe class ScriptProgram
+    public sealed unsafe class ScriptProgram : IDisposable
     {
         readonly int _codeLen;
         internal readonly int* _codePtr; // the bytecode in unmanaged memory (no pinning per call; no managed copy is kept)
@@ -262,6 +271,7 @@ namespace SlimCs
         /// </summary>
         public ScriptObject Attach(string className, object relay, params object?[] args)
         {
+            ThrowIfDisposed();
             ScriptType? st = null;
             foreach (var t in Types) if (t.Name == className) st = t;
             if (st == null) throw new SlimCsException($"クラス '{className}' はありません", -1);
@@ -287,6 +297,7 @@ namespace SlimCs
         /// <summary>A class the script declares (`class Enemy { ... }`). Its methods are registered when the program runs.</summary>
         public ScriptType Type(string name)
         {
+            ThrowIfDisposed();
             foreach (var t in Types) if (t.Name == name) return t;
             throw new SlimCsException($"クラス '{name}' はありません", -1);
         }
@@ -347,6 +358,7 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.NoInlining)]
         Frame RentSlow()
         {
+            ThrowIfDisposed();
 #if DEBUG
             // a run of another thread holds the frame: concurrent runs of one program share its frame state (not supported)
             if (_busy && _owner != Environment.CurrentManagedThreadId)
@@ -386,8 +398,37 @@ namespace SlimCs
         }
 
         readonly long _pressure;
-        // (the code is freed here only: see NativeSize)
+        // the code: freed here, or by Dispose (see NativeSize)
         ~ScriptProgram() { NativeSize.Remove(_pressure); Marshal.FreeHGlobal((IntPtr)_codePtr); }
+
+        bool _disposed;
+
+        /// <summary>
+        /// Frees the program's native memory now (its code, its frames) instead of when the GC finalizes it. After it, a run,
+        /// Evaluate, Attach, Type, Disassemble and a call of any delegate the program made (a lambda, a closure, a script
+        /// method) throw ObjectDisposedException. Not during a run of the program (InvalidOperationException).
+        /// Frames of earlier runs that delegates still hold (a script with closures gets a frame per run) are left to their
+        /// finalizers: the delegates refuse to run, so nothing reads them.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_disposed) return;
+            if (_busy) throw new InvalidOperationException("実行中のスクリプトは Dispose できません");
+            _disposed = true;
+            foreach (var o in _pool) if (o is LambdaInfo li) li.Disposed = true;
+            foreach (var t in Types) foreach (var d in t.Methods) if (d?.Target is Lam l) l.Info.Disposed = true;
+            _frame?.Free(); _frame = null;
+            _lastFresh?.Free(); _lastFresh = null;
+            if (_spare != null) for (int i = 0; i < _nSpare; i++) { _spare[i]!.Free(); _spare[i] = null; }
+            _nSpare = 0;
+            NativeSize.Remove(_pressure);
+            Marshal.FreeHGlobal((IntPtr)_codePtr);
+            GC.SuppressFinalize(this);
+        }
+
+        void ThrowIfDisposed() { if (_disposed) ThrowDisposed(); }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void ThrowDisposed() => throw new ObjectDisposedException(nameof(ScriptProgram), "Dispose したスクリプトです");
 
         void LoadGlobals(Frame f)
         {
@@ -524,6 +565,7 @@ namespace SlimCs
         /// </summary>
         public T? Evaluate<T>(string name)
         {
+            ThrowIfDisposed();
             if (!Names.TryGetValue(name, out var n)) throw new SlimCsException($"トップレベルの変数・関数 '{name}' はありません", -1);
             var f = FreshFrames ? _lastFresh : _frame;
             if (f == null) { Evaluate(); f = FreshFrames ? _lastFresh! : _frame!; }
@@ -558,6 +600,7 @@ namespace SlimCs
         /// <summary>Human-readable bytecode listing (for debugging).</summary>
         public string Disassemble()
         {
+            ThrowIfDisposed();
             var sb = new System.Text.StringBuilder();
             var _code = Code;
             for (int i = 0; i < _code.Length;)

@@ -67,4 +67,35 @@ public class ReviewFixTests
         p.Run();
         return new WeakReference<ScriptProgram>(p);
     }
+    [Fact]
+    public void DisposedProgramRefusesRunsAndDelegates()
+    {
+        var p = new SlimScript().Parse("class Enemy { public int Hp = 3; public int Hit() => Hp; } Func<int> Make(int k) { int c = k; return () => c++; } int Twice(int x) => x * 2; var counter = Make(5); Twice(2)");
+        Assert.Equal(4, p.Run());
+        var twice = p.Evaluate<Func<int, int>>("Twice")!;
+        var counter = p.Evaluate<Func<int>>("counter")!;
+        Assert.Equal(6, twice(3));
+        Assert.Equal(5, counter());
+        p.Dispose();
+        p.Dispose(); // twice: nothing
+        Assert.Throws<ObjectDisposedException>(() => p.Run());
+        Assert.Throws<ObjectDisposedException>(() => p.Evaluate());
+        Assert.Throws<ObjectDisposedException>(() => twice(3));
+        Assert.Throws<ObjectDisposedException>(() => counter());
+        Assert.Throws<ObjectDisposedException>(() => p.Evaluate<Func<int, int>>("Twice"));
+        Assert.Throws<ObjectDisposedException>(() => p.Type("Enemy"));
+        Assert.Throws<ObjectDisposedException>(() => p.Disassemble());
+    }
+
+    [Fact]
+    public void DisposeDuringItsRunIsRefused()
+    {
+        var p = new SlimScript();
+        ScriptProgram? prog = null;
+        p.SetGlobal("dispose", (Action)(() => prog!.Dispose()));
+        prog = p.Parse("dispose(); 1");
+        var e = Assert.Throws<SlimCsException>(() => prog.Run()); // (host exceptions come wrapped, with the script's position)
+        Assert.IsType<InvalidOperationException>(e.InnerException);
+        prog.Dispose(); // after the run: fine
+    }
 }

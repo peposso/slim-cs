@@ -14,6 +14,7 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed class LambdaInfo
     {
+        public bool Disposed; // its program was disposed: delegates of it refuse to run (Lam)
         public Type DelegateType = null!;
         // the static signature when it has script classes (the delegate type has them erased to ScriptObject)
         public Type[]? SigParams; public Type? SigRet;
@@ -315,6 +316,7 @@ namespace SlimCs
         /// <summary>Runs the lambda's code in a VM loop of its own (a call from C#).</summary>
         internal void Run()
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (Info.MaxSteps > 0) *(int*)(S - 16) = Info.MaxSteps; // the loop limit counts again for each call from the host
             if (Envs == null || EnvsReady()) VmHelpers.RunNested(Info, Code, S, Refs, Pool);
             else RunSwapped();
@@ -397,6 +399,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action(Invoke);
         public void Invoke()
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -412,6 +415,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1>(Invoke);
         public void Invoke(T1 a1)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -427,6 +431,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2>(Invoke);
         public void Invoke(T1 a1, T2 a2)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -442,6 +447,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -457,6 +463,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -472,6 +479,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<TR>(Invoke);
         public TR Invoke()
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -487,6 +495,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, TR>(Invoke);
         public TR Invoke(T1 a1)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -502,6 +511,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -517,6 +527,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -532,6 +543,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -547,6 +559,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -561,6 +574,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -575,6 +589,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -589,6 +604,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -603,6 +619,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -617,6 +634,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -631,6 +649,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -645,6 +664,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -659,6 +679,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -673,6 +694,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -687,6 +709,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -701,6 +724,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -715,6 +739,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -729,6 +754,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
@@ -743,6 +769,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11, T12 a12)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
@@ -757,6 +784,7 @@ namespace SlimCs
         internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11, T12 a12)
         {
+            if (Info.Disposed) ScriptProgram.ThrowDisposed();
             if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
             if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
