@@ -253,7 +253,7 @@ namespace SlimCs
                 // one instance per call: captured parameters are copied into fixed slots (the caller writes the parameter
                 // slots before EnvClose could save the last call's values)
                 EndInstance();
-                var env = BeginInstance((object?)lam.Block ?? lam.Body);
+                var env = BeginInstance((object?)lam.Block ?? lam.Body, fnBody: true);
                 if (env != null)
                     for (int i = 0; i < pts.Length; i++)
                         if (env.Names.Contains(lam.Params[i].Name))

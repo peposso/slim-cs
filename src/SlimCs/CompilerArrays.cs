@@ -392,7 +392,7 @@ namespace SlimCs
             EmitJump(Op.JGeI32, brk, i.Slot, len.Slot);
             Mark(top);
             Step(fe.Pos);
-            BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
+            var feenv = BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (castRef) Emit(Op.CastRef, v.Slot, Any(elem), PoolIndex(vt));
@@ -408,6 +408,7 @@ namespace SlimCs
             EmitJump(Op.JLtI32, top, i.Slot, len.Slot); // fused into IncJLtI32
             EndStatement();
             Mark(brk);
+            CloseAfterLoop(feenv);
             PopScope(mark);
         }
 
@@ -492,7 +493,7 @@ namespace SlimCs
             EndStatement();
             Mark(top);
             Step(fe.Pos);
-            BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
+            var feenv = BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (IsRef(ct2) && IsRef(vt) && !vt.IsAssignableFrom(ct2)) Emit(Op.CastRef, v.Slot, Any(current), PoolIndex(vt)); // object Current -> typed variable (checked, like C#)
@@ -509,6 +510,7 @@ namespace SlimCs
             Jump(MoveNext(), true, top);
             EndStatement();
             Mark(brk);
+            CloseAfterLoop(feenv);
             if (Disposable(et!)) _enumLoops.Add(new EnumLoop { Owner = _owner, Start = loopStart, End = _code.Count, Slot = e.Slot, Adapter = -1, Guard = et! });
             DisposeEnumerator(e);
             EndStatement();
@@ -573,7 +575,7 @@ namespace SlimCs
             EmitJump(Op.EnumMove, brk, e.Slot, reader); // rotated loop
             Mark(top);
             Step(fe.Pos);
-            BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
+            var feenv = BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (same) Emit(Op.EnumCur, v.Slot, e.Slot, reader);
@@ -596,6 +598,7 @@ namespace SlimCs
             EmitJump(Op.EnumMoveJ, top, e.Slot, reader);
             EndStatement();
             Mark(brk);
+            CloseAfterLoop(feenv);
             _enumLoops.Add(new EnumLoop { Owner = _owner, Start = loopStart, End = _code.Count, Slot = e.Slot, Adapter = reader, Guard = guard });
             DisposeEnumerator(e);
             EndStatement();

@@ -2547,7 +2547,7 @@ namespace SlimCs
                     if (!w.DoWhile) { Jump(w.Cond, false, brk); EndStatement(); } // rotated loop: test once at entry
                     Mark(top);
                     Step(w.Pos);
-                    BeginInstance(w.Body); // one scope instance per iteration (CompilerClosures)
+                    var wenv = BeginInstance(w.Body); // one scope instance per iteration (CompilerClosures)
                     _loops.Add((brk, cont, _fins.Count));
                     Scoped(w.Body);
                     _loops.RemoveAt(_loops.Count - 1);
@@ -2556,6 +2556,7 @@ namespace SlimCs
                     Jump(w.Cond, true, top);
                     EndStatement();
                     Mark(brk);
+                    CloseAfterLoop(wenv);
                     return;
                 }
                 case ForStmt f:
@@ -2570,7 +2571,7 @@ namespace SlimCs
                     if (f.Cond != null) { Jump(f.Cond, false, brk); EndStatement(); } // rotated loop
                     Mark(top);
                     Step(f.Pos);
-                    BeginInstance(f.Body); // (the loop's own variables are one per loop, as in C#)
+                    var fenv = BeginInstance(f.Body); // (the loop's own variables are one per loop, as in C#)
                     _loops.Add((brk, cont, _fins.Count));
                     Scoped(f.Body);
                     _loops.RemoveAt(_loops.Count - 1);
@@ -2584,6 +2585,7 @@ namespace SlimCs
                     else EmitJump(Op.Jmp, top);
                     EndStatement();
                     Mark(brk);
+                    CloseAfterLoop(fenv);
                     _widen = savedWiden;
                     PopScope(mark);
                     return;

@@ -150,6 +150,13 @@ namespace SlimCs
             if (refs[slot] is Env e) { if (!e.Closed) e.Close(s, refs); refs[slot] = null; }
         }
 
+        /// <summary>A function / lambda body starts: closes the Envs of its scopes (EnvSlots of the LambdaInfo at pool[info]).</summary>
+        public static unsafe void EnvCloseFn(byte* s, object?[] refs, object?[] pool, int info)
+        {
+            var slots = ((LambdaInfo)pool[info]!).EnvSlots;
+            if (slots != null) foreach (int slot in slots) EnvClose(s, refs, slot);
+        }
+
         /// <summary>A delegate bound to the running instances of the scopes it captures (made again when one of them changed).</summary>
         public static unsafe void MkClosure(byte* s, object?[] refs, object?[] pool, int dst, int info, int cache)
         {

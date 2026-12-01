@@ -180,6 +180,10 @@ namespace SlimCs
         public System.Collections.Generic.List<(int Slot, int Size)> Vals = new System.Collections.Generic.List<(int, int)>();
         public System.Collections.Generic.List<int> Refs = new System.Collections.Generic.List<int>();
         public int ValBytes;
+        // Lam.RunSwapped: what the slots held before an older instance's values went in (temps of the code running, or
+        // nothing), put back after (one per layout, reused: a call of an older closure allocates nothing)
+        public Env? Spare;
+        public Env TakeSpare() { var e = Spare ?? new Env(this); Spare = null; return e; }
         public void Add(int slot, int size, bool isRef)
         {
             if (isRef) { if (!Refs.Contains(slot)) Refs.Add(slot); }
@@ -349,6 +353,7 @@ namespace SlimCs
             if (Envs is Env one) { RunSwapped1(one); return; }
             var envs = (Env[])Envs!;
             var prev = new object?[envs.Length];
+            Env?[]? keeps = null;
             for (int i = 0; i < envs.Length; i++)
             {
                 var e = envs[i];
@@ -356,6 +361,7 @@ namespace SlimCs
                 var cur = Refs[slot] as Env;
                 if (ReferenceEquals(cur, e)) { if (e.Closed) e.Open(S, Refs); prev[i] = e; continue; }
                 if (cur != null && !cur.Closed) cur.Close(S, Refs);
+                else { var keep = e.L.TakeSpare(); keep.Close(S, Refs); keeps ??= new Env?[envs.Length]; keeps[i] = keep; } // (see RunSwapped1)
                 prev[i] = cur;
                 e.Open(S, Refs); Refs[slot] = e;
             }
@@ -370,7 +376,8 @@ namespace SlimCs
                     if (ReferenceEquals(Refs[slot], e) && !e.Closed) e.Close(S, Refs);
                     var p = prev[i] as Env;
                     Refs[slot] = p;
-                    p?.Open(S, Refs);
+                    if (keeps?[i] is Env k) { k.Open(S, Refs); e.L.Spare = k; }
+                    else p!.Open(S, Refs);
                 }
             }
         }
@@ -380,14 +387,17 @@ namespace SlimCs
         {
             int slot = e.L.EnvSlot;
             var cur = Refs[slot] as Env;
+            Env? keep = null;
             if (cur != null && !cur.Closed) cur.Close(S, Refs);
+            else { keep = e.L.TakeSpare(); keep.Close(S, Refs); } // the slots are not an instance's: keep what they hold
             e.Open(S, Refs); Refs[slot] = e;
             try { VmHelpers.RunNested(Info, Code, S, Refs, Pool); }
             finally
             {
                 if (ReferenceEquals(Refs[slot], e) && !e.Closed) e.Close(S, Refs);
                 Refs[slot] = cur;
-                cur?.Open(S, Refs);
+                if (keep != null) { keep.Open(S, Refs); e.L.Spare = keep; }
+                else cur!.Open(S, Refs);
             }
         }
     }

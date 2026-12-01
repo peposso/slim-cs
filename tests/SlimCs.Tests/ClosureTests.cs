@@ -35,6 +35,23 @@ public class ClosureTests
     }
 
     [Theory]
+    // fuzz finds (ClosureFuzzTests): a call-only local called inside an escaping lambda; an inner loop's last Env left open
+    // while the outer loop's next pass used its slots for temps
+    [InlineData("var fs = new List<Func<int>>(); int w = 0; while (w < 2) { int v = w * 10; w++; for (int i = 0; i < 2; i++) { Func<int> g = () => i + v; fs.Add(() => g()); } } fs[0]() * 1000 + fs[1]() * 100 + fs[2]() * 10 + fs[3]() - 2200", 132)]
+    [InlineData("var fs = new List<Func<int>>(); int d = 0; do { int v2 = d + 63; d++; int v3 = 48 - v2 * 2 - v2; foreach (var e in new[] { v2 + v2, v3 * 2 - v3 - 2 }) { Func<int> g = () => e; fs.Add(() => g()); } foreach (var x in new[] { 1 }) { } } while (d < 3); fs[1]() * 10000 + fs[3]()", -1430146)]
+    [InlineData("int F(List<Func<int>> fs, int k) { int t = k * 3 + 1; for (int i = 0; i < 3; i++) { int j = i + k; fs.Add(() => j); if (i == 1) return t; } return -1; } var l = new List<Func<int>>(); F(l, 1); F(l, 10); l[0]() * 1000 + l[1]() * 100 + l[2]() * 10 + l[3]()", 1311)]
+    // scopes: constructor, property getter; captures: this, a script struct, Nullable, long / double / bool / char
+    [InlineData("class C { public Func<int> F; public C(int k) { int m = k * 2; F = () => m + k; } } var a = new C(1); var b = new C(2); a.F() * 10 + b.F()", 36)]
+    [InlineData("class C { int _v; public C(int v) { _v = v; } public Func<int> G { get { int w = _v; return () => w; } } } var g1 = new C(3).G; var g2 = new C(4).G; g1() * 10 + g2()", 34)]
+    [InlineData("class C { public int V; public Func<int> Get() => () => V; } var c = new C { V = 1 }; var f = c.Get(); c.V = 7; f()", 7)]
+    [InlineData("struct P { public int X; } Func<int> Make(int x) { var p = new P { X = x }; return () => p.X; } Make(3)() * 10 + Make(4)()", 34)]
+    [InlineData("struct P { public int X; } Func<int> M() { var p = new P { X = 1 }; Action inc = () => p.X++; var keep = new List<Action> { inc }; keep[0](); keep[0](); return () => p.X; } M()()", 3)]
+    [InlineData("Func<int> Make(int? n) { int? v = n; return () => v ?? -1; } Make(null)() * 10 + Make(5)()", -5)]
+    [InlineData("Func<string> Make(long l, double d, bool b, char c) => () => l + \",\" + d + \",\" + b + \",\" + c; Make(1L << 40, 2.5, true, 'x')() == \"1099511627776,2.5,True,x\" ? 1 : 0", 1)]
+    // a closure that calls another; closures kept in script objects' fields and in an event
+    [InlineData("Func<int> A(int k) { int c = k; return () => ++c; } Func<int> B(Func<int> a) { int m = 10; return () => a() * m; } var a1 = A(1); var b1 = B(a1); var a2 = A(5); b1() + b1() + a2()", 56)]
+    [InlineData("class Holder { public Func<int> F; } var hs = new List<Holder>(); for (int i = 0; i < 3; i++) { int j = i * i; hs.Add(new Holder { F = () => j }); } hs[0].F() * 100 + hs[1].F() * 10 + hs[2].F()", 14)]
+    [InlineData("class Btn { public event Action Click; public void Fire() { Click?.Invoke(); } } var b = new Btn(); int total = 0; foreach (var k in new[] { 1, 2, 3 }) { int sq = k * k; b.Click += () => total += sq; } b.Fire(); total", 14)]
     [InlineData("var fs = new List<Func<int>>(); int k = 0; while (k < 2) { int j = k * 2 + 2; fs.Add(() => j); k++; } fs[0]() * 10 + fs[1]()", 24)]
     [InlineData("var fs = new List<Func<int>>(); int k = 0; do { int j = k + 1; fs.Add(() => j); k++; } while (k < 2); fs[0]() * 10 + fs[1]()", 12)]
     [InlineData("var fs = new List<Func<int>>(); for (int i = 0; i < 3; i++) fs.Add(() => i); fs[0]() * 100 + fs[1]() * 10 + fs[2]()", 333)]
@@ -130,5 +147,29 @@ public class ClosureTests
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(12 + 100 + 3, f(xs, 2));
         Assert.Equal(0, bytes);
+    }
+    [Fact]
+    public void ClosuresWithGlobals()
+    {
+        var e = new SlimScript();
+        e.SetGlobal("bonus", 100);
+        var p = e.Parse("Func<int> Make(int k) { int c = k; return () => c++ + bonus; } var a = Make(1); var b = Make(5); a(); a() * 1000 + b()");
+        Assert.Equal(102 * 1000 + 105, p.Run());
+    }
+
+    [Theory]
+    [InlineData(12)]
+    [InlineData(20)]
+    public void DeepNesting(int depth)
+    {
+        // () => { int a1 = 1; return (() => { int a2 = 2; ... return () => a1 + a2 + ... ; })(); } as nested closures returned out
+        var sb = new System.Text.StringBuilder("Func<int> Make() { int a0 = 0; ");
+        for (int i = 1; i <= depth; i++) sb.Append($"Func<Func<int>> m{i} = () => {{ int a{i} = {i}; ");
+        sb.Append("return () => a0");
+        for (int i = 1; i <= depth; i++) sb.Append($" + a{i}");
+        sb.Append(';');
+        for (int i = depth; i >= 1; i--) sb.Append(i == depth ? " };" : $" return m{i + 1}(); }};");
+        sb.Append(" return m1(); } var f = Make(); var g = Make(); f() + g()");
+        Assert.Equal(depth * (depth + 1), SlimScript.Run(sb.ToString()));
     }
 }

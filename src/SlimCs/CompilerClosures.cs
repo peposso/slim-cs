@@ -65,6 +65,15 @@ namespace SlimCs
                 foreach (var kv in funcs) if (!values.Contains(kv.Key)) notEscaping.Add(kv.Value);
                 foreach (var kv in lamLocals)
                     if (!values.Contains(kv.Key) && !assigned.Contains(kv.Key) && !funcs.ContainsKey(kv.Key)) { notEscaping.Add(kv.Value); r.CallOnly.Add(kv.Key); funcs[kv.Key] = kv.Value; }
+                // a call-only local called inside an escaping lambda runs when that one does (later, another instance): a closure
+                for (bool more = r.CallOnly.Count > 0; more;)
+                {
+                    more = false;
+                    var used = new HashSet<string>();
+                    foreach (var le in lambdas) if (!notEscaping.Contains(le)) LambdaNames(le, used);
+                    foreach (var name in new List<string>(r.CallOnly))
+                        if (used.Contains(name)) { r.CallOnly.Remove(name); notEscaping.Remove(lamLocals[name]); funcs.Remove(name); more = true; }
+                }
                 foreach (var le in lambdas) if (!notEscaping.Contains(le)) LambdaNames(le, r.Escaping);
                 Expand(r.Escaping, funcs);
             }
@@ -97,7 +106,7 @@ namespace SlimCs
         }
 
         /// <summary>A scope instance starts (body: its code, for the names): its Env slot, EnvClose. Null: no captured variables.</summary>
-        EnvScope? BeginInstance(object? body)
+        EnvScope? BeginInstance(object? body, bool fnBody = false)
         {
             EnvScope? sc = null;
             if (body != null && _inlineDepth == 0 && EscapingNames(body) is var names && names.Count > 0)
@@ -115,7 +124,10 @@ namespace SlimCs
                     es[es.Length - 1] = sc.Layout.EnvSlot;
                     _curFn.EnvSlots = es;
                 }
-                Emit(Op.EnvClose, sc.Layout.EnvSlot);
+                // a function body closes its loops' Envs too (EnvSlots grows as they are compiled): a return from inside a loop
+                // leaves its Env open, and the code before the loop may use those slots for temps
+                if (fnBody && _curFn != null) Emit(Op.EnvCloseFn, PoolIndex(_curFn));
+                else Emit(Op.EnvClose, sc.Layout.EnvSlot);
                 _lastInc = _lastMov = -1;
             }
             _envs.Add(sc);
@@ -123,6 +135,17 @@ namespace SlimCs
         }
 
         void EndInstance() => _envs.RemoveAt(_envs.Count - 1);
+
+        /// <summary>
+        /// After a loop (break too): its body's last Env is closed. Open, its slots would be the frame's still, and the code of an
+        /// enclosing loop before the declarations (compiled before they were pinned) may use them for temps on its next pass.
+        /// </summary>
+        void CloseAfterLoop(EnvScope? sc)
+        {
+            if (sc == null) return;
+            Emit(Op.EnvClose, sc.Layout.EnvSlot);
+            _lastInc = _lastMov = -1;
+        }
 
         void Pin() { _pinVal = System.Math.Max(_pinVal, _localVal); _pinRef = System.Math.Max(_pinRef, _localRef); }
 
