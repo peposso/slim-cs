@@ -31,6 +31,8 @@ namespace SlimCs
             public CallExpr GetAwaiter = null!, OnCompleted = null!, GetResult = null!;
             public MemberExpr IsCompleted = null!;
             public Type AwaiterType = null!;
+            // a Task (no builder): IsCompleted / Result of the Task itself, ScriptAwait.OnCompleted / Check (no struct awaiter)
+            public bool OfTask; public CallExpr? Check; public MemberExpr? Result;
         }
         readonly Dictionary<CallExpr, AwaitPlan> _awaits = new Dictionary<CallExpr, AwaitPlan>();
 
@@ -71,8 +73,11 @@ namespace SlimCs
         void AsyncBody(LambdaExpr lam, LambdaInfo info, Type ret)
         {
             var eret = ScriptTypes.Erase(ret);
-            var built = AsyncResult(eret, out bool isVoid) == null ? BuilderOf(eret) : null;
-            var res = built?.Result ?? AsyncResult(eret, out isVoid) ?? throw new SlimCsException($"async 関数は Task / Task<T> / void か、AsyncMethodBuilder を持つ型を返します ({Name(ret)})", lam.Pos);
+            // ValueTask / ValueTask<T>: the Task path, wrapped at the end (no builder: a value when it completed at once)
+            bool valueTask = eret == typeof(ValueTask) || eret.IsGenericType && eret.GetGenericTypeDefinition() == typeof(ValueTask<>);
+            var built = !valueTask && AsyncResult(eret, out bool isVoid) == null ? BuilderOf(eret) : null;
+            isVoid = false;
+            var res = valueTask ? (eret == typeof(ValueTask) ? TVoid : eret.GetGenericArguments()[0]) : built?.Result ?? AsyncResult(eret, out isVoid) ?? throw new SlimCsException($"async 関数は Task / Task<T> / void か、AsyncMethodBuilder を持つ型を返します ({Name(ret)})", lam.Pos);
             if (IsScriptStruct(res)) throw new SlimCsException("スクリプトの struct を返す async 関数は未対応です", lam.Pos);
             var it = Declare("$it" + _hidden++, typeof(object), lam.Pos);
             var cont = Declare("$cont" + _hidden++, typeof(Action), lam.Pos);
@@ -84,6 +89,8 @@ namespace SlimCs
             info.IterType = typeof(ScriptAsync<>).MakeGenericType(res == TVoid ? typeof(object) : ScriptTypes.Erase(res));
             info.IterRef = res == TVoid || IsRef(res);
             info.AsyncVoid = isVoid;
+            info.AsyncNoResult = res == TVoid;
+            info.AsyncValueTask = valueTask;
             if (built is { } b)
             {
                 var sm = info.IterType;
@@ -160,6 +167,30 @@ namespace SlimCs
             if (vt == TVoid || vt == TNull) throw new SlimCsException("await には値が必要です", aw.Pos);
             int pos = aw.Pos;
             var p = new AwaitPlan { Value = new HoleExpr { Pos = pos, Type = vt } };
+            if (vt == typeof(Task) || vt.IsGenericType && vt.GetGenericTypeDefinition() == typeof(Task<>))
+            {
+                p.OfTask = true;
+                if (_asyncBuilderType != null)
+                {
+                    // (a builder takes the awaiter when it stops: made only then)
+                    p.GetAwaiter = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = p.Value, Name = "GetAwaiter" } };
+                    p.AwaiterType = Bind(p.GetAwaiter);
+                    p.Awaiter = new HoleExpr { Pos = pos, Type = p.AwaiterType };
+                }
+                p.IsCompleted = new MemberExpr { Pos = pos, Target = p.Value, Name = "IsCompleted" };
+                Bind(p.IsCompleted);
+                p.Cont = new HoleExpr { Pos = pos, Type = typeof(Action) };
+                p.OnCompleted = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = new NameExpr { Pos = pos, Name = "SlimCs.ScriptAwait" }, Name = "OnCompleted" } };
+                p.OnCompleted.Args.Add(p.Value); p.OnCompleted.Args.Add(p.Cont);
+                Bind(p.OnCompleted);
+                p.Check = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = new NameExpr { Pos = pos, Name = "SlimCs.ScriptAwait" }, Name = "Check" } };
+                p.Check.Args.Add(p.Value);
+                Bind(p.Check);
+                Type tr = TVoid;
+                if (vt != typeof(Task)) { p.Result = new MemberExpr { Pos = pos, Target = p.Value, Name = "Result" }; tr = Bind(p.Result); }
+                _awaits[aw] = p;
+                return aw.Type = tr;
+            }
             p.GetAwaiter = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = p.Value, Name = "GetAwaiter" } };
             p.AwaiterType = Bind(p.GetAwaiter);
             p.Awaiter = new HoleExpr { Pos = pos, Type = p.AwaiterType };
@@ -175,6 +206,16 @@ namespace SlimCs
             return aw.Type = rt;
         }
 
+        /// <summary>The builder's AwaitUnsafeOnCompleted (AwaitOnCompleted) for the await's awaiter.</summary>
+        AwaitSite AwaitSiteOf(AwaitPlan p)
+        {
+            var at = ScriptTypes.Erase(p.AwaiterType);
+            bool critical = typeof(System.Runtime.CompilerServices.ICriticalNotifyCompletion).IsAssignableFrom(at);
+            var site = new AwaitSite { Type = at, IsRef = IsRef(p.AwaiterType), Size = IsRef(p.AwaiterType) ? 0 : SlotBytes(p.AwaiterType) };
+            site.OnCompleted = BuilderMethod(_asyncBuilderType!, critical ? "AwaitUnsafeOnCompleted" : "AwaitOnCompleted").MakeGenericMethod(at, _asyncSm!);
+            return site;
+        }
+
         /// <summary>`await e` into dst (see the class summary).</summary>
         void IntoAwait(CallExpr aw, int dst)
         {
@@ -182,18 +223,39 @@ namespace SlimCs
             var p = _awaits[aw];
             p.Value.Slot = Temp(p.Value.Type!);
             IntoAs(aw.Args[0], p.Value.Slot, p.Value.Type!);
+            if (p.OfTask)
+            {
+                var ready = new Label();
+                Jump(p.IsCompleted, true, ready);
+                if (_asyncBuilderType != null)
+                {
+                    p.Awaiter.Slot = Temp(p.AwaiterType);
+                    Into(p.GetAwaiter, p.Awaiter.Slot);
+                    Emit(Op.AsyncAwaitB, _asyncIt, p.Awaiter.Slot, PoolIndex(AwaitSiteOf(p)), 0);
+                }
+                else
+                {
+                    p.Cont.Slot = _asyncCont;
+                    Into(p.OnCompleted, -1);
+                    Emit(Op.AsyncAwait, _asyncIt, 0);
+                }
+                int at = _code.Count - 1;
+                Emit(Op.RetF);
+                _code[at] = _code.Count;
+                Barrier();
+                Mark(ready);
+                Into(p.Check!, -1);
+                if (p.Result != null) Into(p.Result, dst);
+                return;
+            }
             p.Awaiter.Slot = Temp(p.AwaiterType);
             Into(p.GetAwaiter, p.Awaiter.Slot);
             var done = new Label();
             Jump(p.IsCompleted, true, done);
-            if (_asyncBuilderType is Type bt)
+            if (_asyncBuilderType != null)
             {
                 // the builder arranges the continuation (UniTask makes its promise there): after the step, from the copied region
-                var at = ScriptTypes.Erase(p.AwaiterType);
-                bool critical = typeof(System.Runtime.CompilerServices.ICriticalNotifyCompletion).IsAssignableFrom(at);
-                var site = new AwaitSite { Type = at, IsRef = IsRef(p.AwaiterType), Size = IsRef(p.AwaiterType) ? 0 : SlotBytes(p.AwaiterType) };
-                site.OnCompleted = BuilderMethod(bt, critical ? "AwaitUnsafeOnCompleted" : "AwaitOnCompleted").MakeGenericMethod(at, _asyncSm!);
-                Emit(Op.AsyncAwaitB, _asyncIt, p.Awaiter.Slot, PoolIndex(site), 0);
+                Emit(Op.AsyncAwaitB, _asyncIt, p.Awaiter.Slot, PoolIndex(AwaitSiteOf(p)), 0);
             }
             else
             {

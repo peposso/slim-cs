@@ -1634,3 +1634,8 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - UniTask のように、最初に止まったときの AwaitOnCompleted で Task の中身（promise）を作るビルダーがあるので、止まったときの続きの登録はビルダーに任せる（awaiter.OnCompleted を自分で呼ばない）。呼ぶのは領域を写し出した後（Step の外）。ビルダーがその場で MoveNext を呼んでも、実行中なら「止まった後にもう一度回す」仕組みで安全。
   - Task / Task<T> / void は今までの速い経路（TaskCompletionSource、awaiter.OnCompleted をスクリプトのコードで呼ぶ）。
   - IL2CPP（1 ラウンド）: ValueTask<int> と Unity の Awaitable<int> を返す、すぐ完了する async 関数を 1000 回ずつ呼んで 13.8 ms（Native 0.98 ms、14 倍）。MakeGenericMethod で閉じたビルダーのメソッドも IL2CPP で動いた。
+- async の呼び出しを軽く（2026-12-02、IL2CPP 3 ラウンド）: Async（Task<int> を返す、すぐ完了する）34.6 -> 5.5 ms（-83%、1 回約 0.55 µs、Native の 2.6 倍）、AsyncB（ValueTask<int> と Awaitable<int>）12.0 -> 5.5 ms（-54%）。
+  - 一番効いたのは、Task / Task<T> の await を Task そのものへの呼び出しにしたこと（`t.IsCompleted`、`ScriptAwait.OnCompleted(t, go)`、`ScriptAwait.Check(t)`、`t.Result`）。TaskAwaiter は参照を含む struct なので、IsCompleted / GetResult がリフレクション（MethodInfo.Invoke）で呼ばれていた。ビルダーのある関数でも、止まるときだけ GetAwaiter を呼んでビルダーに渡す。
+  - 状態はひな型の MemberwiseClone（Activator をやめた）。最初の実行は呼び出しの領域でそのまま走らせ、止まったときだけ写し出す（すぐ完了すれば写しは 0 回）。
+  - Task はすぐ完了したら Task.FromResult / Task.CompletedTask（TaskCompletionSource は止まったときに初めて作る）。
+  - ValueTask / ValueTask<T> はビルダーを使わず Task の経路で動かし、最後に包む（すぐ完了したら new ValueTask<T>(結果)）。

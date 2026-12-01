@@ -27,7 +27,8 @@ namespace SlimCs
         /// <summary>A new one of info's function, the region as the call left it (made by MkIter / MkAsync).</summary>
         protected static ScriptCo New(LambdaInfo info, int* code, byte* s, object?[] refs, object?[] pool, int itSlot)
         {
-            var it = (ScriptCo)Activator.CreateInstance(info.IterType!)!;
+            var proto = (ScriptCo)(info.IterProto ??= Activator.CreateInstance(info.IterType!)!);
+            var it = (ScriptCo)proto.MemberwiseClone();
             it.Info = info; it._code = code; it._s = s; it._refs = refs; it._pool = pool; it.ItSlot = itSlot;
             it.State = info.IterEntry;
             if (info.Envs is { } ls)
@@ -51,8 +52,11 @@ namespace SlimCs
         public void End() => State = -1;
 
         /// <summary>Runs the body from State until it stops (State: where to go on) or ends (State -1). Exceptions pass on.</summary>
+        protected bool First; // the first step of an async function: in place (the call's region is the frame's now)
+
         protected void Step()
         {
+            if (First) { First = false; StepInPlace(); return; }
             if (_envs == null) { Step2(); return; }
             // as Lam.RunSwapped: the captured instances' values into the slots (what the slots held is put back after)
             byte* s = _s; var refs = _refs; var envs = _envs;
@@ -83,6 +87,25 @@ namespace SlimCs
                     else prev[i]!.Open(s, refs);
                 }
             }
+        }
+
+        /// <summary>
+        /// The first step, run by the call itself (MkAsync): the region holds the call's parameters already and is the call's own
+        /// (it returns after), so no copies in, none back; only when it stops is the region copied out.
+        /// </summary>
+        void StepInPlace()
+        {
+            var info = Info;
+            byte* s = _s; var refs = _refs;
+            refs[ItSlot] = this;
+            var f = Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            int height = f.StackOffset;
+            int at = State;
+            State = -1;
+            f.PushHost();
+            try { if (info.Eh == null) Vm.Exec(_code, s, refs, _pool, at); else Vm.ExecEh(_code, s, refs, _pool, at, info.Eh, info.Entry); }
+            catch { f.DisposeLoops(*(int*)(s - 24), height + 2, info.Entry, _pool); f.Unwind(height); throw; }
+            if (State >= 0) { refs[ItSlot] = null; Snapshot(); }
         }
 
         void Step2()
@@ -227,8 +250,11 @@ namespace SlimCs
                 if (ab.RetRef) refs[dst] = task;
                 else Unsafe.CopyBlockUnaligned(ref *(s + dst), ref Boxes.Payload(task!), (uint)ab.RetSize);
             }
-            else refs[dst] = Task;
+            else refs[dst] = Info.AsyncValueTask ? ValueTaskBox() : Task;
         }
+
+        /// <summary>The ValueTask (ValueTask&lt;T&gt;) of the call: the value when the body ended at once, else over the Task.</summary>
+        protected abstract object ValueTaskBox();
 
         /// <summary>MkAsync: the state, $cont (the slot the awaits pass to OnCompleted) holding Go; runs the body to its first stop.</summary>
         public static ScriptAsync Start(LambdaInfo info, int* code, byte* s, object?[] refs, object?[] pool, int itSlot, int contSlot)
@@ -237,7 +263,7 @@ namespace SlimCs
             a.Init(info.AsyncVoid || info.AsyncBuilder != null);
             a.Go = a.Run;
             refs[contSlot] = a.Go;
-            a.Snapshot();
+            a.First = true;
             if (info.AsyncBuilder is AsyncBuilder ab)
             {
                 // as C#: Create, then Start (it calls MoveNext: the body to its first stop)
@@ -286,13 +312,38 @@ namespace SlimCs
 
     internal sealed unsafe class ScriptAsync<T> : ScriptAsync
     {
-        // null: async void (an exception goes to the caller of the step it happened in)
+        // made when the Task is asked for before the body ended (it completed at once: a completed Task, no source)
         TaskCompletionSource<T>? _tcs;
         T _result = default!;
+        bool _isVoid, _completed; // async void (an exception goes to the caller of the step it happened in); the body ended
 
-        public override object? Task => _tcs?.Task;
+        public override object? Task
+        {
+            get
+            {
+                lock (this)
+                {
+                    if (_completed)
+                    {
+                        if (Failed is OperationCanceledException oce) return System.Threading.Tasks.Task.FromCanceled<T>(oce.CancellationToken);
+                        if (Failed != null) return System.Threading.Tasks.Task.FromException<T>(Failed);
+                        return Info.AsyncNoResult ? System.Threading.Tasks.Task.CompletedTask : System.Threading.Tasks.Task.FromResult(_result);
+                    }
+                    return (_tcs ??= new TaskCompletionSource<T>()).Task;
+                }
+            }
+        }
 
-        protected override void Init(bool isVoid) { if (!isVoid) _tcs = new TaskCompletionSource<T>(); }
+        protected override void Init(bool isVoid) => _isVoid = isVoid;
+
+        protected override object ValueTaskBox()
+        {
+            lock (this)
+                if (_completed && Failed == null)
+                    return Info.AsyncNoResult ? (object)default(ValueTask) : new ValueTask<T>(_result);
+            var t = Task!;
+            return Info.AsyncNoResult ? (object)new ValueTask((Task)t) : new ValueTask<T>((Task<T>)t);
+        }
 
         public override void SetResult(byte* s, object?[] refs, int slot)
         {
@@ -309,7 +360,8 @@ namespace SlimCs
                 else ab.SetResult.Invoke(Builder, ab.SetResult.GetParameters().Length == 0 ? null : new object?[] { _result });
                 return;
             }
-            if (_tcs == null) { if (e != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e).Throw(); return; }
+            if (_isVoid) { if (e != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e).Throw(); return; }
+            lock (this) { _completed = true; if (_tcs == null) return; } // (asked for later: a completed Task)
             if (e is OperationCanceledException oce) _tcs.TrySetCanceled(oce.CancellationToken);
             else if (e != null) _tcs.TrySetException(e);
             else _tcs.TrySetResult(_result);

@@ -17,7 +17,7 @@ namespace SlimCs
         public bool Disposed; // its program was disposed: delegates of it refuse to run (Lam)
         // an iterator function (yield): where its body starts (MoveNext's first run), the iterator class, whether its element
         // is a reference slot (Compiler.Iterators)
-        public int IterEntry = -1; public Type? IterType; public bool IterRef, IterEnumerable, AsyncVoid; public AsyncBuilder? AsyncBuilder;
+        public int IterEntry = -1; public Type? IterType; public bool IterRef, IterEnumerable, AsyncVoid, AsyncNoResult, AsyncValueTask; public AsyncBuilder? AsyncBuilder; public object? IterProto; // (a made one, copied for each call: no Activator)
         public Type DelegateType = null!;
         // the static signature when it has script classes (the delegate type has them erased to ScriptObject)
         public Type[]? SigParams; public Type? SigRet;
