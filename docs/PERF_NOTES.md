@@ -1561,3 +1561,12 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - 試験アプリ（16 項目）で動作を確認。Fib 1M 2.5 ms、Loop 1M 2.3 ms（IL2CPP の 2.9 / 2.4 ms と同程度）。メソッドポインタ経路は IL2CPP 判定が false なので使わない。
 - ライブラリ側の修正: `MemberInfo.MetadataToken` が NativeAOT では例外になる（MemberComparer は起動時に判定して `Equals` / 名前のハッシュに切り替え）。`SizeOfT<T>` の `MakeGenericMethod` はネイティブコードがない（プリミティブ・enum・BitsN は計算で出す）。
 - 残る制約はアプリ側の設定で解決する: 使う型の rd.xml、値型のジェネリックメソッド（`Enumerable.Where<int>` など）のインスタンス化。
+
+## foreach の列挙子を例外時にも Dispose (2026-12-01)
+
+- 以前は例外がループを抜けると Dispose しなかった（try / finally を入れるとスクリプト全体が遅い ExecEh ループになるため）。
+- 正常経路は変えない。コンパイラが foreach ごとに (所有者, コード範囲, 列挙子スロット, アダプタ, 型) を `ScriptProgram.Loops` に、ラムダ本体（とホスト用コピー）の範囲を `LamRanges` に記録し、例外の経路でだけ `LoopCleanup` が後始末する:
+  - `Failed`（スクリプト外へ）、`RunNested` / 軽い経路の catch（ホストから呼ばれたラムダ）、`HandleEh`（スクリプトの catch。ハンドラを囲むループは残す）。
+  - 位置は Vm が例外を投げうる命令で書く `s - 24` と、呼び出し記録の戻り先。ホスト経由で呼ばれたラムダ内の位置は、そのラムダが書かれた位置として扱う。
+  - スロットの中身が記録した型のときだけ Dispose（スロットは一時値に再利用されうる）。IDisposable な列挙子は通常の Dispose 後にスロットを null に戻す（命令 1 つ、ループ 1 回につき 1 度）。
+- 例外を記録しない命令（`ToStrRef` など）で投げた場合は位置が古く、取りこぼしうる（エラー位置の表示と同じ制約）。

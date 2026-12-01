@@ -175,7 +175,7 @@ namespace SlimCs
         {
             Busy = true;
             try { Vm.Exec(Code, S, Refs, Pool, HostEntry); }
-            catch { Busy = false; throw; }
+            catch { Busy = false; VmHelpers.LightFailed(Info, S, Refs, Pool); throw; }
             Busy = false;
         }
 

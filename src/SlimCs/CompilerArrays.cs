@@ -473,6 +473,7 @@ namespace SlimCs
             var e = Declare("$e" + n, et!, fe.Pos);
             EmitCall(getEnum, new NameExpr { Pos = fe.Pos, Name = coll.Name }, Array.Empty<Expr>(), e.Slot);
             EndStatement();
+            int loopStart = _code.Count;
 
             Expr EnumName() => new NameExpr { Pos = fe.Pos, Name = e.Name };
             Expr MoveNext() => new CallExpr { Pos = fe.Pos, Callee = new MemberExpr { Pos = fe.Pos, Target = EnumName(), Name = "MoveNext" } };
@@ -504,6 +505,7 @@ namespace SlimCs
             Jump(MoveNext(), true, top);
             EndStatement();
             Mark(brk);
+            if (Disposable(et!)) _enumLoops.Add(new EnumLoop { Owner = _owner, Start = loopStart, End = _code.Count, Slot = e.Slot, Adapter = -1, Guard = et! });
             DisposeEnumerator(e);
             EndStatement();
             PopScope(mark);
@@ -553,6 +555,9 @@ namespace SlimCs
             e.EnumAdapter = reader;
             Emit(Op.EnumBegin, e.Slot, coll.Slot, reader);
             EndStatement();
+            int loopStart = _code.Count;
+            // what the slot holds while the loop runs: the boxed struct enumerator, else the IEnumerator<T>
+            var guard = ge != null && ge.ReturnType.IsValueType && !(adapter.GetType().IsGenericType && adapter.GetType().GetGenericTypeDefinition() == typeof(IfaceEnum<>)) ? ge.ReturnType : typeof(IEnumerator<>).MakeGenericType(t);
             Type vt = fe.DeclType ?? (fe.DeclTypeName != null ? ResolveTypeOrThrow(fe.DeclTypeName, fe.Pos) : st);
             bool same = ReferenceEquals(vt, st) || vt == t;
             bool castRef = !same && IsRef(t) && IsRef(vt) && !vt.IsAssignableFrom(t);
@@ -585,22 +590,35 @@ namespace SlimCs
             EmitJump(Op.EnumMoveJ, top, e.Slot, reader);
             EndStatement();
             Mark(brk);
+            _enumLoops.Add(new EnumLoop { Owner = _owner, Start = loopStart, End = _code.Count, Slot = e.Slot, Adapter = reader, Guard = guard });
             DisposeEnumerator(e);
             EndStatement();
             PopScope(mark);
         }
 
         // enumerators of the foreach loops being compiled: disposed at the loop's end, at a break and at a return.
-        // (Not when an exception leaves the loop: a try / finally would put every such script on the slower VM loop.)
+        // When an exception leaves the loop: LoopCleanup, from the loops recorded here (a try / finally would put every
+        // such script on the slower VM loop).
         readonly List<(Local E, int Depth)> _enums = new List<(Local, int)>();
+        readonly List<EnumLoop> _enumLoops = new List<EnumLoop>();
+        readonly List<LamRange> _lamRanges = new List<LamRange>();
+
+        /// <summary>An enumerator in a ref slot that is, or may be, IDisposable.</summary>
+        static bool Disposable(Type et) => !et.IsValueType && (typeof(IDisposable).IsAssignableFrom(et) || !et.IsSealed);
 
         void DisposeEnumerator(Local e)
         {
-            if (e.EnumAdapter >= 0) { Emit(Op.EnumEnd, e.Slot, e.EnumAdapter); return; }
+            if (e.EnumAdapter >= 0) { Emit(Op.EnumEnd, e.Slot, e.EnumAdapter); return; } // (EnumEnd clears the slot)
             var et = e.Type;
+            DisposeCall(e, et);
+            // cleared: an exception later in the same code finds no enumerator there to dispose again (LoopCleanup)
+            if (Disposable(et)) Emit(Op.ConstRef, e.Slot, PoolIndex(null));
+        }
+
+        void DisposeCall(Local e, Type et)
+        {
             Expr name = new NameExpr { Pos = 0, Name = e.Name, Local = e, Type = et };
             if (typeof(IDisposable).IsAssignableFrom(et)) { EmitCall(typeof(IDisposable).GetMethod("Dispose")!, name, Array.Empty<Expr>(), -1); return; }
-            if (et.IsValueType || et.IsSealed) return;
             // an IEnumerator whose class may be disposable: (e as IDisposable)?.Dispose()
             var hole = new HoleExpr { Pos = 0 };
             Into(new NullCondExpr

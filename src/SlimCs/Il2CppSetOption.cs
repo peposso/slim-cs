@@ -82,6 +82,7 @@ namespace SlimCs
                 bool inCall = f.StackOffset > baseH;
                 int owner = inCall ? f.TopEntry(pool) : entry;
                 int h = FindHandler(eh, owner, ip, ex);
+                if (f.Program.Loops != null) LoopCleanup.Run(f.Program, refs, pool, owner, ip, h >= 0 ? eh[h].Handler : -1);
                 if (h >= 0) { refs[eh[h].ExRef] = ex; return eh[h].Handler; }
                 if (!inCall) return -1;
                 ip = f.PopOne() - 1; // inside the call instruction of the caller
@@ -140,7 +141,14 @@ namespace SlimCs
             int height = f.StackOffset;
             f.PushHost();
             try { if (info.Eh == null) Vm.Exec(code, s, refs, pool, info.Entry); else Vm.ExecEh(code, s, refs, pool, info.Entry, info.Eh); }
-            catch { f.Unwind(height); throw; }
+            catch { f.DisposeLoops(*(int*)(s - 24), height + 2, info.Entry, pool); f.Unwind(height); throw; }
+        }
+
+        /// <summary>An exception left a lambda's light copy (tier 2: no call records): its foreach loops' enumerators.</summary>
+        public static unsafe void LightFailed(LambdaInfo info, byte* s, object?[] refs, object?[] pool)
+        {
+            var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            f.DisposeLoops(*(int*)(s - 24), f.StackOffset, info.Entry, pool);
         }
 
         /// <summary>
@@ -174,7 +182,7 @@ namespace SlimCs
                 int* busy = (int*)(s + info.BusySlot);
                 *busy = 1;
                 try { Vm.Exec(code, s, refs, pool, info.HostEntry); }
-                catch { *busy = 0; throw; }
+                catch { *busy = 0; LightFailed(info, s, refs, pool); throw; }
                 *busy = 0;
             }
             if (kind != 0) CopyKind(kind, s, refs, dst, info.ResultSlot);

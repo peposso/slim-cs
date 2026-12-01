@@ -50,6 +50,7 @@ namespace SlimCs
 
         /// <summary>Height of the call stack (for <see cref="Unwind"/>).</summary>
         public int StackOffset => (int)(Top - _stack);
+        public ScriptProgram Program => _owner;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void PushRaw(int ret, int tag)
@@ -106,6 +107,28 @@ namespace SlimCs
             return ret;
         }
 
+        /// <summary>
+        /// An exception leaves the calls above `height` and then the code of finalOwner: disposes the enumerators of the foreach
+        /// loops it leaves (ip: where it was thrown, in the newest call). Before Unwind (the call records are read).
+        /// </summary>
+        public void DisposeLoops(int ip, int height, int finalOwner, object?[] pool)
+        {
+            var p = _owner;
+            if (p.Loops == null || ip < 0) return;
+            int* t = Top, to = _stack + height;
+            while (t > to)
+            {
+                t -= 2;
+                int tag = t[1], owner = -1;
+                if (tag > 0) owner = Calls[tag - 1].Info.Entry;
+                else if (tag < 0) { foreach (var o in pool) if (o is LambdaInfo li && li.BusySlot == -tag) { owner = li.Entry; break; } }
+                else return; // a host call's record: its own catch (RunNested) has done the code above it
+                if (owner > 0) LoopCleanup.Run(p, Refs, pool, owner, ip, -1);
+                ip = t[0] - 1; // inside the caller's call instruction
+            }
+            LoopCleanup.Run(p, Refs, pool, finalOwner, ip, -1);
+        }
+
         public void Unwind(int offset)
         {
             int* t = Top, to = _stack + offset;
@@ -128,6 +151,54 @@ namespace SlimCs
 
     /// <summary>Where a script keeps a value of the host. Kind: 0 ref slot, -1 up to 8 bytes (Bits), else the bytes of a boxed struct.</summary>
     internal struct GlobalSlot { public Global G; public int Slot, Kind; }
+
+    /// <summary>
+    /// A foreach loop whose enumerator is disposed when an exception leaves it (the loop itself has no try: see LoopCleanup).
+    /// Owner: entry of the code body it is in (0: the top level); [Start, End): its code; Slot: the enumerator's ref slot;
+    /// Adapter: pool index of its EnumAdapter (-1: IDisposable); Guard: the type the slot holds while the loop runs.
+    /// </summary>
+    internal struct EnumLoop { public int Owner, Start, End, Slot, Adapter; public Type Guard; }
+
+    /// <summary>Code [Start, End) of the lambda (or function) whose entry is Entry: its body and its host copy.</summary>
+    internal struct LamRange { public int Entry, Start, End; }
+
+    /// <summary>Enumerators of the foreach loops an exception leaves (only on the exception paths: no cost on the normal ones).</summary>
+    internal static class LoopCleanup
+    {
+        static int OwnerOf(LamRange[] r, int ip)
+        {
+            int owner = 0, start = -1;
+            foreach (var x in r) if (ip >= x.Start && ip < x.End && x.Start > start) { owner = x.Entry; start = x.Start; }
+            return owner;
+        }
+
+        /// <summary>
+        /// Disposes the enumerators of owner's loops around ip (not those around keep: a handler inside them catches).
+        /// An ip inside a lambda written in owner's code (one invoked through the host, which leaves no call record) counts
+        /// as where the lambda is written.
+        /// </summary>
+        public static void Run(ScriptProgram p, object?[] refs, object?[] pool, int owner, int ip, int keep)
+        {
+            var loops = p.Loops!;
+            if (p.LamRanges != null)
+                for (int k = 0; ; k++)
+                {
+                    int o = OwnerOf(p.LamRanges, ip);
+                    if (o == owner) break;
+                    if (o == 0 || k > 64) return; // not in owner's code
+                    ip = o - 1; // the Jmp over the lambda
+                }
+            foreach (var l in loops)
+            {
+                if (l.Owner != owner || ip < l.Start || ip >= l.End || keep >= l.Start && keep < l.End) continue;
+                var e = refs[l.Slot];
+                if (e == null || !l.Guard.IsInstanceOfType(e)) continue;
+                refs[l.Slot] = null;
+                try { if (l.Adapter >= 0) ((EnumAdapter)pool[l.Adapter]!).End(e); else (e as IDisposable)?.Dispose(); }
+                catch (Exception) { } // the exception that left the loop is the one reported
+            }
+        }
+    }
 
     /// <summary>What a call has to do on return besides continuing (see Frame.PushSlow).</summary>
     internal struct CallRec
@@ -209,6 +280,8 @@ namespace SlimCs
         internal bool Raw; // exceptions of the host leave as they are (the static entry points: hosts catch them by type)
         internal int Nul; // Nullable<T> (kept in a ref slot) by position: bit i = parameter i, bit 31 = result (see SlotOf.Hot)
         internal EhEntry[]? Eh; // exception table; null when the script has no try (plain, faster VM loop)
+        internal EnumLoop[]? Loops; // foreach loops with an enumerator to dispose when an exception leaves them (null: none)
+        internal LamRange[]? LamRanges;
         internal int[] Code => new Span<int>(_codePtr, _codeLen).ToArray(); // a copy (Disassemble, tools)
         internal int ValCount => _valCount;
         internal long[] ConstInit => _constInit;
@@ -352,6 +425,7 @@ namespace SlimCs
         {
             int at = *(int*)(f.S - 24);
             *(int*)(f.S - 24) = -1;
+            if (Loops != null) f.DisposeLoops(at, 0, 0, _pool);
             f.Unwind(0); Return(f);
             if (e is SlimCsException ce) return ce.Line != 0 ? null : Map.At(ce.Position, ce.Text, ce.InnerException);
             if (Raw) return null;

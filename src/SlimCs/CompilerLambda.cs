@@ -128,6 +128,8 @@ namespace SlimCs
                 _fixInfos.RemoveRange(fixes, _fixInfos.Count - fixes);
                 foreach (var info in _fixInfos) info.Fixups!.RemoveAll(f => f.Pos >= code);
                 _sitePatches.RemoveAll(f => f.Pos >= code);
+                _enumLoops.RemoveAll(l => l.Start >= code);
+                _lamRanges.RemoveAll(r => r.Start >= code);
                 _hidden = hidden;
                 (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps) = saved;
             }
@@ -283,6 +285,7 @@ namespace SlimCs
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 
             Mark(over);
+            if (!infer) _lamRanges.Add(new LamRange { Entry = entry, Start = entry, End = _code.Count });
             info.Entry = entry;
             info.ParamSlots = slots;
             info.ResultSlot = resSlot;
@@ -343,6 +346,9 @@ namespace SlimCs
                 for (int i = 0, cnt = fl.Count; i < cnt; i++)
                     if (fl[i].Pos >= entry && fl[i].Pos < end) fl.Add((fl[i].Pos + delta, fl[i].What, fl[i].Index));
             }
+            // foreach loops in the body: the copy's too (LoopCleanup)
+            for (int i = 0, cnt = _enumLoops.Count; i < cnt; i++)
+                if (_enumLoops[i].Start >= entry && _enumLoops[i].End <= end) { var l = _enumLoops[i]; l.Start += delta; l.End += delta; _enumLoops.Add(l); }
             // error positions: the copy reports where the original does (pairs (end offset, position), in code order)
             int n = _posMap.Count;
             for (int i = 0; i < n; i += 2)
