@@ -657,6 +657,7 @@ namespace SlimCs
                 case 42: VmHelpers.MkAsync(s, refs, pool, ip[1], ip[2], ip[3], ip[4]); return ip + 5;
                 case 43: VmHelpers.AsyncAwait(refs, ip[1], ip[2]); return ip + 3;
                 case 44: VmHelpers.AsyncDone(s, refs, ip[1], ip[2]); return ip + 3;
+                case 45: VmHelpers.AsyncAwaitB(refs, pool, ip[1], ip[2], ip[3], ip[4]); return ip + 5;
                 default: VmHelpers.BadOpcode(1000 + *ip); return ip;
             }
         }

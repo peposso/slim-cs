@@ -75,7 +75,12 @@ namespace SlimCs
                 // void / Task / Task<T> only; a block that returns a value: Task<T>, one that does not: Task / void (an `=> e` body: either)
                 var r = inv.ReturnType;
                 bool generic = r.IsGenericType && r.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.Task<>);
-                if (r != TVoid && r != typeof(System.Threading.Tasks.Task) && !generic) return false;
+                if (r != TVoid && r != typeof(System.Threading.Tasks.Task) && !generic)
+                {
+                    // a type with an AsyncMethodBuilder (ValueTask<T>, UniTask, ...): a value when its SetResult takes one
+                    if (!(BuilderOf(r) is { } b)) return false;
+                    generic = b.Result != TVoid;
+                }
                 if (lam.Block != null && AsyncReturnsValue(lam.Block) != generic) return false;
             }
             return true;

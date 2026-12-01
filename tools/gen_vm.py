@@ -7,7 +7,7 @@ ops = []  # (name, operand count, body)
 # Moving an instruction between the hot switch and Ext is editing this set (the compiler emits by name either way).
 # Not for jumps (VmExt has no code base) or the arithmetic blocks (their numbering has fixed strides).
 EXT = {
-    'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd', 'MkAsync', 'AsyncAwait', 'AsyncDone',
+    'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd', 'MkAsync', 'AsyncAwait', 'AsyncDone', 'AsyncAwaitB',
     'Box', 'Unbox', 'IsInst', 'AsRef', 'ToStrRef',
     'ToI8', 'ToI16',
     'DivU64', 'RemU64', 'ShrU64', 'LtU64', 'LeU64',
@@ -315,6 +315,8 @@ add('IterEnd', 1, 'VmHelpers.IterEnd(refs, ip[1]);')
 add('MkAsync', 4, 'VmHelpers.MkAsync(s, refs, pool, ip[1], ip[2], ip[3], ip[4]);')
 add('AsyncAwait', 2, 'VmHelpers.AsyncAwait(refs, ip[1], ip[2]);')
 add('AsyncDone', 2, 'VmHelpers.AsyncDone(s, refs, ip[1], ip[2]);')
+# an await in a function whose return type has an AsyncMethodBuilder: `AsyncAwaitB it awaiter site resume` (then RetF)
+add('AsyncAwaitB', 4, 'VmHelpers.AsyncAwaitB(refs, pool, ip[1], ip[2], ip[3], ip[4]);')
 ext = [o for o in ops if o[0] in EXT]
 ops = [o for o in ops if o[0] not in EXT]
 assert len(ext) == len(EXT), EXT - {o[0] for o in ext}
@@ -336,7 +338,7 @@ PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX'
         'ToStrI32', 'ToStrI64', 'ToStrF32', 'ToStrF64', 'ToStrBool', 'ToStrChar', 'ToStrU32', 'ToStrU64',
         'IsInst', 'AsRef', 'IsNotNull', 'CloneBox'}
 HOST = {'EnumBegin', 'EnumMove', 'EnumMoveJ', 'EnumCur', 'EnumEnd', 'CallW', 'CallD', 'CallR', 'Box', 'Unbox', 'ToStrRef', 'LdElemBox', 'StElemBox'}
-NEVER = {'Ret', 'RetJ', 'MkLambda', 'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd', 'MkAsync', 'AsyncAwait', 'AsyncDone', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
+NEVER = {'Ret', 'RetJ', 'MkLambda', 'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd', 'MkAsync', 'AsyncAwait', 'AsyncDone', 'AsyncAwaitB', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
 
 def tier(n):
     if n in NEVER: return 0

@@ -22,7 +22,8 @@ namespace SlimCs
     {
         int _asyncIt = -1, _asyncCont = -1; // the async function being compiled: its state's slot, the continuation's
         Type? _asyncRet; // its result type (null: Task / void)
-        bool _asyncInferring; Type? _asyncInferred; // an async lambda's type from its body (InferAsync): the type of its returns
+        bool _asyncInferring; Type? _asyncInferred;
+        Type? _asyncBuilderType, _asyncSm; // a return type with an AsyncMethodBuilder: its builder, the state's type (AwaitSite) // an async lambda's type from its body (InferAsync): the type of its returns
 
         sealed class AwaitPlan
         {
@@ -45,29 +46,67 @@ namespace SlimCs
         }
 
         /// <summary>CompileLambda: the body of an async function (see the class summary).</summary>
+        /// <summary>
+        /// The AsyncMethodBuilder of t ([AsyncMethodBuilder(typeof(B))] on it: ValueTask, UniTask, Unity's Awaitable, ...) and the
+        /// result type (SetResult's parameter; TVoid: none), or null.
+        /// </summary>
+        static (Type Builder, Type Result)? BuilderOf(Type t)
+        {
+            System.Runtime.CompilerServices.AsyncMethodBuilderAttribute? a = null;
+            foreach (var o in t.GetCustomAttributes(typeof(System.Runtime.CompilerServices.AsyncMethodBuilderAttribute), false)) a = (System.Runtime.CompilerServices.AsyncMethodBuilderAttribute)o;
+            if (a?.BuilderType is not Type bt) return null;
+            if (bt.IsGenericTypeDefinition) { if (!t.IsGenericType) return null; bt = bt.MakeGenericType(t.GetGenericArguments()); }
+            var sr = bt.GetMethod("SetResult");
+            if (sr == null) return null;
+            var ps = sr.GetParameters();
+            return (bt, ps.Length == 0 ? TVoid : ps[0].ParameterType);
+        }
+
+        static System.Reflection.MethodInfo BuilderMethod(Type bt, string name, Type[]? args = null)
+        {
+            var m = (args == null ? bt.GetMethod(name, Type.EmptyTypes) ?? bt.GetMethod(name) : bt.GetMethod(name, args)) ?? throw new SlimCsException($"{bt.Name} に {name} がありません", 0);
+            return m;
+        }
+
         void AsyncBody(LambdaExpr lam, LambdaInfo info, Type ret)
         {
-            var res = AsyncResult(ScriptTypes.Erase(ret), out bool isVoid) ?? throw new SlimCsException("async 関数は Task / Task<T> / void を返します", lam.Pos);
+            var eret = ScriptTypes.Erase(ret);
+            var built = AsyncResult(eret, out bool isVoid) == null ? BuilderOf(eret) : null;
+            var res = built?.Result ?? AsyncResult(eret, out isVoid) ?? throw new SlimCsException($"async 関数は Task / Task<T> / void か、AsyncMethodBuilder を持つ型を返します ({Name(ret)})", lam.Pos);
             if (IsScriptStruct(res)) throw new SlimCsException("スクリプトの struct を返す async 関数は未対応です", lam.Pos);
             var it = Declare("$it" + _hidden++, typeof(object), lam.Pos);
             var cont = Declare("$cont" + _hidden++, typeof(Action), lam.Pos);
             EndStatement();
-            Emit(Op.MkAsync, isVoid ? -1 : _resRef, PoolIndex(info), it.Slot, cont.Slot);
+            Emit(Op.MkAsync, isVoid ? -1 : IsRef(eret) ? _resRef : _resVal, PoolIndex(info), it.Slot, cont.Slot);
             EmitJump(Op.Jmp, _end);
             Barrier();
             info.IterEntry = _code.Count;
             info.IterType = typeof(ScriptAsync<>).MakeGenericType(res == TVoid ? typeof(object) : ScriptTypes.Erase(res));
             info.IterRef = res == TVoid || IsRef(res);
             info.AsyncVoid = isVoid;
-            var saved = (_asyncIt, _asyncCont, _asyncRet, _itSlot);
+            if (built is { } b)
+            {
+                var sm = info.IterType;
+                info.AsyncBuilder = new AsyncBuilder
+                {
+                    Create = b.Builder.GetMethod("Create", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static) ?? throw new SlimCsException($"{b.Builder.Name} に Create がありません", lam.Pos),
+                    Start = BuilderMethod(b.Builder, "Start").MakeGenericMethod(sm),
+                    TaskGet = b.Builder.GetProperty("Task")?.GetGetMethod() ?? throw new SlimCsException($"{b.Builder.Name} に Task がありません", lam.Pos),
+                    SetResult = b.Builder.GetMethod("SetResult")!,
+                    SetException = BuilderMethod(b.Builder, "SetException", new[] { typeof(Exception) }),
+                    RetRef = IsRef(eret), RetSize = IsRef(eret) ? 0 : SlotBytes(eret),
+                };
+            }
+            var saved = (_asyncIt, _asyncCont, _asyncRet, _itSlot, _asyncBuilderType, _asyncSm);
             _asyncIt = it.Slot; _asyncCont = cont.Slot; _asyncRet = res == TVoid ? null : res; _itSlot = -1;
+            _asyncBuilderType = built?.Builder; _asyncSm = info.IterType;
             try
             {
                 if (lam.Block != null) Statement(lam.Block);
                 else if (_asyncRet != null) AsyncReturn(lam.Body!, lam.Body!.Pos);
                 else { Bind(lam.Body!); Into(lam.Body!, -1); EndStatement(); }
             }
-            finally { (_asyncIt, _asyncCont, _asyncRet, _itSlot) = saved; }
+            finally { (_asyncIt, _asyncCont, _asyncRet, _itSlot, _asyncBuilderType, _asyncSm) = saved; }
             Emit(Op.AsyncDone, it.Slot, -1);
             Emit(Op.RetF);
             Barrier();
@@ -147,9 +186,21 @@ namespace SlimCs
             Into(p.GetAwaiter, p.Awaiter.Slot);
             var done = new Label();
             Jump(p.IsCompleted, true, done);
-            p.Cont.Slot = _asyncCont;
-            Into(p.OnCompleted, -1);
-            Emit(Op.AsyncAwait, _asyncIt, 0);
+            if (_asyncBuilderType is Type bt)
+            {
+                // the builder arranges the continuation (UniTask makes its promise there): after the step, from the copied region
+                var at = ScriptTypes.Erase(p.AwaiterType);
+                bool critical = typeof(System.Runtime.CompilerServices.ICriticalNotifyCompletion).IsAssignableFrom(at);
+                var site = new AwaitSite { Type = at, IsRef = IsRef(p.AwaiterType), Size = IsRef(p.AwaiterType) ? 0 : SlotBytes(p.AwaiterType) };
+                site.OnCompleted = BuilderMethod(bt, critical ? "AwaitUnsafeOnCompleted" : "AwaitOnCompleted").MakeGenericMethod(at, _asyncSm!);
+                Emit(Op.AsyncAwaitB, _asyncIt, p.Awaiter.Slot, PoolIndex(site), 0);
+            }
+            else
+            {
+                p.Cont.Slot = _asyncCont;
+                Into(p.OnCompleted, -1);
+                Emit(Op.AsyncAwait, _asyncIt, 0);
+            }
             int patch = _code.Count - 1;
             Emit(Op.RetF);
             _code[patch] = _code.Count; // go on after the RetF

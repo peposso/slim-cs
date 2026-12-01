@@ -1630,3 +1630,7 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - async ラムダは呼び出しが返った後も続きが動くので、「呼ぶだけのローカル」や `ForEach` の引数でも、常にクロージャにする。状態は呼ばれた時点の Env を覚え、続きを実行するたびに RunSwapped と同じ入れ替えをする（ループの周ごとの変数を、ループが終わった後の続きが正しく読む）。
   - オーバーロード: async ラムダは void / Task / Task<T> を返すデリゲートだけに合う。ブロックが `return 値;` を持てば Task<T>、持たなければ Task / void。Task と void の両方に合えば Task を選ぶ。ジェネリックメソッドの型引数は、async ラムダのコピーから推論する。
   - 型引数を入れた後の引数の型が同じ候補（`Task.Run<T>(Func<T>)` と `Task.Run<T>(Func<Task<T>>)` が、どちらも `Func<Task<int>>`）は、C# と同じくより具体的なジェネリック定義を選ぶ（Better / MoreSpecific）。以前は先に見つかった方で、`Task<Task<int>>` が返っていた。
+- 任意の型を返す async 関数（2026-12-02）: 戻り値の型の `[AsyncMethodBuilder]` からビルダーを探し、C# と同じ順に呼ぶ（Create、Start(ref 状態) が MoveNext を呼ぶ、Task、SetResult / SetException、止まるたびに AwaitUnsafeOnCompleted / AwaitOnCompleted(ref awaiter, ref 状態)）。状態（ScriptAsync）は IAsyncStateMachine。ビルダーは箱に入れてリフレクションで呼ぶ（箱のまま呼ぶと、メソッドが変えた中身が箱に残る）。ジェネリックメソッドはコンパイル時に型引数（awaiter の型、状態の型）まで決めて、プールに置く（AwaitSite）。
+  - UniTask のように、最初に止まったときの AwaitOnCompleted で Task の中身（promise）を作るビルダーがあるので、止まったときの続きの登録はビルダーに任せる（awaiter.OnCompleted を自分で呼ばない）。呼ぶのは領域を写し出した後（Step の外）。ビルダーがその場で MoveNext を呼んでも、実行中なら「止まった後にもう一度回す」仕組みで安全。
+  - Task / Task<T> / void は今までの速い経路（TaskCompletionSource、awaiter.OnCompleted をスクリプトのコードで呼ぶ）。
+  - IL2CPP（1 ラウンド）: ValueTask<int> と Unity の Awaitable<int> を返す、すぐ完了する async 関数を 1000 回ずつ呼んで 13.8 ms（Native 0.98 ms、14 倍）。MakeGenericMethod で閉じたビルダーのメソッドも IL2CPP で動いた。

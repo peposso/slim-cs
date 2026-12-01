@@ -171,8 +171,11 @@ namespace SlimCs
             var li = (LambdaInfo)pool[info]!;
             var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
             var a = ScriptAsync.Start(li, f.Program._codePtr, s, refs, pool, itSlot, contSlot);
-            if (dst >= 0) refs[dst] = a.Task;
+            a.WriteTask(s, refs, dst);
         }
+
+        public static void AsyncAwaitB(object?[] refs, object?[] pool, int itSlot, int awaiter, int site, int resume) =>
+            System.Runtime.CompilerServices.Unsafe.As<ScriptAsync>(refs[itSlot]!).AwaitB(awaiter, (AwaitSite)pool[site]!, resume);
 
         public static void AsyncAwait(object?[] refs, int itSlot, int resume) => System.Runtime.CompilerServices.Unsafe.As<ScriptAsync>(refs[itSlot]!).Await(resume);
 

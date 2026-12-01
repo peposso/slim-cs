@@ -343,6 +343,20 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeLoop(10_000), g(10_000));
                 return () => _sinkI = g(10_000);
             },
+            // async functions returning types with an AsyncMethodBuilder (completed at once): ValueTask<T>, Unity's Awaitable<T>
+            ["AsyncB.Native"] = () => () =>
+            {
+                async ValueTask<int> V(int i) => await Task.FromResult(i & 3);
+                async UnityEngine.Awaitable<int> A(int i) { await Task.CompletedTask; return i & 4; }
+                int s = 0; for (int i = 0; i < 1000; i++) s += V(i).Result + A(i).GetAwaiter().GetResult(); _sinkI = s;
+            },
+            ["AsyncB.SlimCs"] = () =>
+            {
+                var g = SlimScript.Compile<int, int>("n", "async ValueTask<int> V(int i) => await Task.FromResult(i & 3); async UnityEngine.Awaitable<int> A(int i) { await Task.CompletedTask; return i & 4; } int s = 0; for (int i = 0; i < n; i++) s += V(i).Result + A(i).GetAwaiter().GetResult(); s");
+                int e = 0; for (int i = 0; i < 1000; i++) e += (i & 3) + (i & 4);
+                Assert.AreEqual(e, g(1000));
+                return () => _sinkI = g(1000);
+            },
             ["Generic.Native"] = () => () => { var l = new List<int>(); Func<int, int> f = x => x & 7; for (int i = 0; i < 100_000; i++) l.Add(f(i)); int s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; _sinkI = s; },
             ["Generic.SlimCs"] = () =>
             {

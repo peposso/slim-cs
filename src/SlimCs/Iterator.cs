@@ -189,22 +189,63 @@ namespace SlimCs
     /// awaiter completed at once, or another thread) runs it again after it stopped. The Task completes once the body is out
     /// of the frame (its continuations may run the script again).
     /// </summary>
-    internal abstract unsafe class ScriptAsync : ScriptCo
+    internal abstract unsafe class ScriptAsync : ScriptCo, IAsyncStateMachine
     {
         public Action Go = null!;
         bool _running, _again;
         protected Exception? Failed;
         protected bool Done;
+        // a return type with an AsyncMethodBuilder (ValueTask, UniTask, Awaitable, ...): the builder (boxed: its methods are
+        // called on the box, which keeps what they change), and the await that stopped (passed to it after the step)
+        protected object? Builder;
+        AwaitSite? _pending; int _pendingSlot;
+
+        void IAsyncStateMachine.MoveNext() => Run();
+        void IAsyncStateMachine.SetStateMachine(IAsyncStateMachine stateMachine) { }
+
+        /// <summary>AsyncAwaitB: stopped at an await of the awaiter at slot; the builder is told after the step (AwaitUnsafeOnCompleted).</summary>
+        public void AwaitB(int slot, AwaitSite site, int resume) { Resume(resume); _pending = site; _pendingSlot = slot; }
+
+        /// <summary>The awaiter at slot, from the region copied out (a reference slot: as it is, else boxed from its bytes).</summary>
+        object AwaiterOf(AwaitSite site, int slot)
+        {
+            if (site.IsRef) return R[slot - Info.RefBase]!;
+            var box = Activator.CreateInstance(site.Type)!;
+            fixed (byte* v = V) Unsafe.CopyBlockUnaligned(ref Boxes.Payload(box), ref v[slot - Info.ValBase], (uint)site.Size);
+            return box;
+        }
+
+        static Exception Unwrap(Exception e) => e is System.Reflection.TargetInvocationException { InnerException: { } i } ? i : e;
+
+        /// <summary>MkAsync: the result of the call into dst (a reference slot, or a struct's bytes: ValueTask, UniTask).</summary>
+        public void WriteTask(byte* s, object?[] refs, int dst)
+        {
+            if (dst < 0) return;
+            if (Info.AsyncBuilder is AsyncBuilder ab)
+            {
+                var task = ab.TaskGet.Invoke(Builder, null);
+                if (ab.RetRef) refs[dst] = task;
+                else Unsafe.CopyBlockUnaligned(ref *(s + dst), ref Boxes.Payload(task!), (uint)ab.RetSize);
+            }
+            else refs[dst] = Task;
+        }
 
         /// <summary>MkAsync: the state, $cont (the slot the awaits pass to OnCompleted) holding Go; runs the body to its first stop.</summary>
         public static ScriptAsync Start(LambdaInfo info, int* code, byte* s, object?[] refs, object?[] pool, int itSlot, int contSlot)
         {
             var a = (ScriptAsync)New(info, code, s, refs, pool, itSlot);
-            a.Init(info.AsyncVoid);
+            a.Init(info.AsyncVoid || info.AsyncBuilder != null);
             a.Go = a.Run;
             refs[contSlot] = a.Go;
             a.Snapshot();
-            a.Run();
+            if (info.AsyncBuilder is AsyncBuilder ab)
+            {
+                // as C#: Create, then Start (it calls MoveNext: the body to its first stop)
+                a.Builder = ab.Create.Invoke(null, null);
+                try { ab.Start.Invoke(a.Builder, new object?[] { a }); }
+                catch (System.Reflection.TargetInvocationException e) when (e.InnerException != null) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw(); }
+            }
+            else a.Run();
             return a;
         }
 
@@ -223,6 +264,13 @@ namespace SlimCs
             {
                 try { Step(); }
                 catch (Exception e) { Failed = e; State = -1; }
+                if (State >= 0 && _pending is AwaitSite site)
+                {
+                    // the builder arranges the continuation (it may call MoveNext at once: _again)
+                    _pending = null;
+                    try { site.OnCompleted.Invoke(Builder, new object?[] { AwaiterOf(site, _pendingSlot), this }); }
+                    catch (Exception e) { Failed = Unwrap(e); State = -1; }
+                }
                 lock (this)
                 {
                     if (_again && State >= 0) { _again = false; continue; }
@@ -255,10 +303,30 @@ namespace SlimCs
         protected override void Complete()
         {
             var e = Failed;
+            if (Info.AsyncBuilder is AsyncBuilder ab)
+            {
+                if (e != null) ab.SetException.Invoke(Builder, new object?[] { e });
+                else ab.SetResult.Invoke(Builder, ab.SetResult.GetParameters().Length == 0 ? null : new object?[] { _result });
+                return;
+            }
             if (_tcs == null) { if (e != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e).Throw(); return; }
             if (e is OperationCanceledException oce) _tcs.TrySetCanceled(oce.CancellationToken);
             else if (e != null) _tcs.TrySetException(e);
             else _tcs.TrySetResult(_result);
         }
+    }
+
+    /// <summary>The AsyncMethodBuilder of an async function's return type (CompilerAsync): its methods, closed for the state.</summary>
+    internal sealed class AsyncBuilder
+    {
+        public System.Reflection.MethodInfo Create = null!, Start = null!, TaskGet = null!, SetResult = null!, SetException = null!;
+        public bool RetRef; public int RetSize; // the return type: a reference slot, else a struct of RetSize bytes
+    }
+
+    /// <summary>An await in a function with a builder: the builder's AwaitUnsafeOnCompleted / AwaitOnCompleted for its awaiter.</summary>
+    internal sealed class AwaitSite
+    {
+        public System.Reflection.MethodInfo OnCompleted = null!;
+        public Type Type = null!; public bool IsRef; public int Size;
     }
 }
