@@ -9,7 +9,15 @@ namespace SlimCs
     /// Native blocks the GC does not see (a frame, a program's code): large ones are told to it (GC.AddMemoryPressure), so
     /// programs and frames dropped by the host are collected before their native memory piles up. Small ones are not (the
     /// call costs more than it is worth for them: a frame is made per run of a script with closures).
-    /// IL2CPP: AddMemoryPressure does nothing there (libil2cpp's GarbageCollector::AddMemoryPressure is empty); the finalizers still run.
+    /// IL2CPP: AddMemoryPressure does nothing there (libil2cpp's GarbageCollector::AddMemoryPressure is empty), and that is
+    /// fine: its GC (Boehm) has no generations, so every collection sees every dropped frame / program and queues its
+    /// finalizer, and Unity collects often (a small heap, allocations every frame). It is CoreCLR (and Mono in the editor)
+    /// where a frame promoted to gen 2 could wait long for a full collection: the pressure is for them.
+    ///
+    /// Native memory is freed by the finalizers only, on purpose: there is no Dispose. Delegates of a script (lambdas,
+    /// closures, the static Compile's) point into the frame (S) and the code; they keep the frame alive through Refs (its
+    /// last element is the frame), so a finalizer runs only when none of them is left. A Dispose called while one lives
+    /// would free memory it still reads; checking for live delegates would cost every call.
     /// </summary>
     internal static class NativeSize
     {
@@ -52,6 +60,7 @@ namespace SlimCs
 
         readonly long _pressure;
 
+        // the only place the frame's native memory is freed (see NativeSize: why no Dispose)
         ~Frame()
         {
             NativeSize.Remove(_pressure);
@@ -377,6 +386,7 @@ namespace SlimCs
         }
 
         readonly long _pressure;
+        // (the code is freed here only: see NativeSize)
         ~ScriptProgram() { NativeSize.Remove(_pressure); Marshal.FreeHGlobal((IntPtr)_codePtr); }
 
         void LoadGlobals(Frame f)
