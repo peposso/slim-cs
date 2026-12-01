@@ -150,6 +150,19 @@ namespace SlimCs
             if (refs[slot] is Env e) { if (!e.Closed) e.Close(s, refs); refs[slot] = null; }
         }
 
+        /// <summary>An iterator function was called: the iterator, with the function's region as the call left it (its parameters).</summary>
+        public static unsafe void MkIter(byte* s, object?[] refs, object?[] pool, int dst, int info, int itSlot)
+        {
+            var li = (LambdaInfo)pool[info]!;
+            var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            refs[dst] = ScriptIter.Make(li, f.Program._codePtr, s, refs, pool, itSlot);
+        }
+
+        public static unsafe void IterYield(byte* s, object?[] refs, int itSlot, int value, int resume) =>
+            System.Runtime.CompilerServices.Unsafe.As<ScriptIter>(refs[itSlot]!).Yield(s, refs, value, resume);
+
+        public static void IterEnd(object?[] refs, int itSlot) => System.Runtime.CompilerServices.Unsafe.As<ScriptIter>(refs[itSlot]!).End();
+
         /// <summary>A function / lambda body starts: closes the Envs of its scopes (EnvSlots of the LambdaInfo at pool[info]).</summary>
         public static unsafe void EnvCloseFn(byte* s, object?[] refs, object?[] pool, int info)
         {

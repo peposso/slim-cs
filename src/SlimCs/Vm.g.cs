@@ -650,6 +650,9 @@ namespace SlimCs
                 case 36: VmHelpers.EnvClose(s, refs, ip[1]); return ip + 2;
                 case 37: VmHelpers.MkClosure(s, refs, pool, ip[1], ip[2], ip[3]); return ip + 4;
                 case 38: VmHelpers.EnvCloseFn(s, refs, pool, ip[1]); return ip + 2;
+                case 39: VmHelpers.MkIter(s, refs, pool, ip[1], ip[2], ip[3]); return ip + 4;
+                case 40: VmHelpers.IterYield(s, refs, ip[1], ip[2], ip[3]); return ip + 4;
+                case 41: VmHelpers.IterEnd(refs, ip[1]); return ip + 2;
                 default: VmHelpers.BadOpcode(1000 + *ip); return ip;
             }
         }

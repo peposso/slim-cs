@@ -17,5 +17,7 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 - `using` / `namespace`、`#if` / `#elif` / `#else` / `#endif` / `#region` など
 - C# の型・メソッド・プロパティ・インデクサ・ジェネリックメソッド（明示・推論）
 
-**対応していないもの:** 多次元配列、`catch ... when`、`async` / `await`、`yield`（イテレーター）、`goto`、`unsafe` / ポインタ、`record` など。
+- `yield return` / `yield break`（`IEnumerator` / `IEnumerable` とその `<T>` を返す関数。Unity のコルーチンにも使えます）。未対応: `try` の中の `yield`、スクリプトの struct を要素にすること
+
+**対応していないもの:** 多次元配列、`catch ... when`、`async` / `await`、`goto`、`unsafe` / ポインタ、`record` など。
 動作の実例は [tests/SlimCs.Tests](../tests/SlimCs.Tests) にあります。

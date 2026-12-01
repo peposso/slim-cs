@@ -626,6 +626,17 @@ namespace SlimCs
         Stmt Statement2(bool topLevel)
         {
             if (Is("[") && Peek(1).Kind == Tk.Ident) SkipAttributes();
+            if (Cur.Kind == Tk.Ident && Cur.Text == "yield" && Peek(1).Kind == Tk.Keyword && (Peek(1).Text == "return" || Peek(1).Text == "break"))
+            {
+                // `yield return e;` / `yield break;`: calls of $yield / $yieldbreak (Compiler.Iterators): every walker of the tree
+                // sees an expression statement
+                int ypos = Cur.Pos; Next();
+                bool brk = Cur.Text == "break"; Next();
+                var call = new CallExpr { Pos = ypos, Callee = new NameExpr { Pos = ypos, Name = brk ? "$yieldbreak" : "$yield" } };
+                if (!brk) call.Args.Add(Expression());
+                EndStatement(topLevel);
+                return new ExprStmt { Pos = ypos, E = call };
+            }
             {
                 // `delegate R Name(T a, ...);`: Name is Func<T, ..., R> / Action<T, ...>
                 int dk = 0;

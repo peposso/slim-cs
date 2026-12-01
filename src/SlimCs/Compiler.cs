@@ -2472,6 +2472,11 @@ namespace SlimCs
                 case UsingDeclStmt ud: // not in a statement list (the body of an if): nothing follows it
                     Statement(Parser.UsingOf(ud));
                     return;
+                case ExprStmt ys when IsYield(ys.E, out bool ybrk): // (CompilerIterators)
+                    Yield((CallExpr)ys.E, ybrk);
+                    return;
+                case ReturnStmt ir when _itSlot >= 0:
+                    throw new SlimCsException("反復子では return ではなく yield break を使います", ir.Pos);
                 case ExprStmt es:
                     if (es.IsResult && InferTop) { InferredResult(es.E); EndStatement(); return; }
                     Bind(es.E);

@@ -318,6 +318,18 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(e, g(100_000));
                 return () => _sinkI = g(100_000);
             },
+            // iterators (yield): MoveNext copies the function's region in and out around each step
+            ["Iter.Native"] = () => () =>
+            {
+                IEnumerable<int> Range(int n) { for (int i = 0; i < n; i++) yield return i & 7; }
+                int s = 0; foreach (var x in Range(100_000)) s += x; _sinkI = s;
+            },
+            ["Iter.SlimCs"] = () =>
+            {
+                var g = SlimScript.Compile<int, int>("n", "IEnumerable<int> Range(int n) { for (int i = 0; i < n; i++) yield return i & 7; } int s = 0; foreach (var x in Range(n)) s += x; s");
+                Assert.AreEqual(NativeLoop(100_000), g(100_000));
+                return () => _sinkI = g(100_000);
+            },
             ["Generic.Native"] = () => () => { var l = new List<int>(); Func<int, int> f = x => x & 7; for (int i = 0; i < 100_000; i++) l.Add(f(i)); int s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; _sinkI = s; },
             ["Generic.SlimCs"] = () =>
             {

@@ -99,7 +99,7 @@ Console.WriteLine(damage(e, 10));   // --> 60
 ## 言語
 
 C# の文法のサブセットです（クラス、struct、ジェネリック、ラムダ、LINQ、`try` / `catch`、`switch` 式など）。
-`async` / `await`、`yield`、`goto`、`unsafe` などは対応していません。詳細は [docs/LANGUAGE.md](docs/LANGUAGE.md)。
+`async` / `await`、`goto`、`unsafe` などは対応していません（`yield` は対応しています）。詳細は [docs/LANGUAGE.md](docs/LANGUAGE.md)。
 
 ## 性能
 
