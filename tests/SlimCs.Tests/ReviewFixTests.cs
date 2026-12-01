@@ -50,6 +50,9 @@ public class ReviewFixTests
     [InlineData("class Enemy { public int Hp; } var e = new Enemy { Hp = 3 }; e.Hp")]
     [InlineData("class Enemy { public int Hp; } var l = new List<Enemy> { new Enemy { Hp = 3 } }; l[0].Hp")]
     [InlineData("class Enemy { public int Hp; } var l = new List<Enemy> { new Enemy { Hp = 3 } }; var d = new Dictionary<string, Enemy>(); d[\"a\"] = l[0]; d[\"a\"].Hp")]
+    [InlineData("using System.Linq; class Enemy { public int Hp; } var l = new List<Enemy> { new Enemy { Hp = 3 } }; Func<int> Make(Enemy e) => () => e.Hp; l.Where(e => e.Hp > 0).Select(e => Make(e)()).Sum()")]
+    [InlineData("struct P { public int X; } interface IHit { int Hit(); } class A : IHit { public P P; public int Hit() => P.X; } class B : A { } var xs = new IHit[] { new B { P = new P { X = 3 } } }; var d = new Dictionary<P, List<IHit>>(); d[new P()] = new List<IHit>(xs); d[new P()][0].Hit()")]
+    [InlineData("class Node { public Node Next; public int V; } var q = new Queue<Node>(); q.Enqueue(new Node { V = 3 }); var hs = new HashSet<Node>(q); var arr = new Node[2][]; arr[0] = new[] { q.Peek() }; arr[0][0].V")]
     public void GenericConstructionsDoNotKeepTheProgram(string src)
     {
         var weak = RunAndDrop(src);

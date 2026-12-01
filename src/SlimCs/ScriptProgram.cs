@@ -5,6 +5,18 @@ using System.Runtime.InteropServices;
 
 namespace SlimCs
 {
+    /// <summary>
+    /// Native blocks the GC does not see (a frame, a program's code): large ones are told to it (GC.AddMemoryPressure), so
+    /// programs and frames dropped by the host are collected before their native memory piles up. Small ones are not (the
+    /// call costs more than it is worth for them: a frame is made per run of a script with closures).
+    /// </summary>
+    internal static class NativeSize
+    {
+        const long Min = 16 * 1024;
+        public static long Add(long bytes) { if (bytes < Min) return 0; GC.AddMemoryPressure(bytes); return bytes; }
+        public static void Remove(long bytes) { if (bytes > 0) GC.RemoveMemoryPressure(bytes); }
+    }
+
     /// <summary>Value slots live in unmanaged memory so the hot path needs no pinning.</summary>
     internal sealed unsafe class Frame
     {
@@ -24,6 +36,7 @@ namespace SlimCs
         {
             _owner = owner;
             byte* block = (byte*)Marshal.AllocHGlobal(vals + Header); // vals: frame size in bytes
+            _pressure = NativeSize.Add(vals + Header);
             S = block + Header;
             new Span<byte>(block, vals + Header).Clear();
             *(int*)(S - 24) = -1;
@@ -36,8 +49,11 @@ namespace SlimCs
             Top = _stack;
         }
 
+        readonly long _pressure;
+
         ~Frame()
         {
+            NativeSize.Remove(_pressure);
             Marshal.FreeHGlobal((IntPtr)(S - Header));
             Marshal.FreeHGlobal((IntPtr)_stack);
         }
@@ -295,6 +311,7 @@ namespace SlimCs
             _constInit = constInit;
             _codeLen = code.Length;
             _codePtr = (int*)Marshal.AllocHGlobal(code.Length * sizeof(int));
+            _pressure = NativeSize.Add((long)code.Length * sizeof(int));
             code.AsSpan().CopyTo(new Span<int>(_codePtr, code.Length));
             _pool = pool;
             foreach (var o in pool) if (o is LambdaInfo) _lambdas++;
@@ -358,7 +375,8 @@ namespace SlimCs
             (_spare ??= new Frame?[MaxSpare])[_nSpare++] = f;
         }
 
-        ~ScriptProgram() => Marshal.FreeHGlobal((IntPtr)_codePtr);
+        readonly long _pressure;
+        ~ScriptProgram() { NativeSize.Remove(_pressure); Marshal.FreeHGlobal((IntPtr)_codePtr); }
 
         void LoadGlobals(Frame f)
         {

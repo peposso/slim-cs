@@ -386,6 +386,9 @@ namespace SlimCs
 
     internal static class ScriptTypes
     {
+        /// <summary>A type of a script (a class, its array, a construction with one): static caches do not keep these (they keep the program).</summary>
+        public static bool IsScript(Type t) => t is ScriptClassType || t is ScriptArrayType || t is ScriptGenericType;
+
         /// <summary>The runtime type of t (script classes and their arrays → ScriptObject / ScriptObject[]).</summary>
         public static Type Erase(Type t) => t is ScriptClassType sc ? sc.Class.Value ?? typeof(ScriptObject) : t is ScriptArrayType sa ? sa.UnderlyingSystemType : t is ScriptGenericType sg ? sg.UnderlyingSystemType : t;
     }

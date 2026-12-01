@@ -435,6 +435,7 @@ namespace SlimCs
         /// <summary>t.GetMethod("Invoke") per thread (a search by name: once per function and pass before, slow on IL2CPP).</summary>
         internal static MethodInfo? InvokeOf(Type t)
         {
+            if (t is ScriptGenericType) t = t.UnderlyingSystemType; // (its Invoke is the runtime type's: the cache keeps no script type)
             var map = _invokes ??= new Dictionary<Type, MethodInfo?>();
             if (!map.TryGetValue(t, out var m)) map[t] = m = t.GetMethod("Invoke");
             return m;

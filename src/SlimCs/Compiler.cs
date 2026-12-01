@@ -646,7 +646,7 @@ namespace SlimCs
                         if (score > best) { best = score; found = m; }
                     }
                 }
-                Conversions[(from, to, explicitToo)] = found;
+                if (!ScriptTypes.IsScript(from) && !ScriptTypes.IsScript(to)) Conversions[(from, to, explicitToo)] = found; // (a script type keeps its program)
                 return found;
             }
         }
