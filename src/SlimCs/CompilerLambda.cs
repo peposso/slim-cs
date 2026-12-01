@@ -110,6 +110,7 @@ namespace SlimCs
             var copy = Parser.Reparse(lam);
             int code = _code.Count, pool = _pool.Count, lams = _lamSizes.Count, eh = _eh.Count, busy = _busyJumps.Count, fixes = _fixInfos.Count, hidden = _hidden;
             var saved = (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps);
+            var savedEnv = (_pinVal, _pinRef, _envs.Count);
             _inferred = null;
             try
             {
@@ -132,6 +133,8 @@ namespace SlimCs
                 _lamRanges.RemoveAll(r => r.Start >= code);
                 _hidden = hidden;
                 (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps) = saved;
+                (_pinVal, _pinRef) = (savedEnv._pinVal, savedEnv._pinRef);
+                _envs.RemoveRange(savedEnv.Count, _envs.Count - savedEnv.Count);
             }
         }
 
@@ -159,8 +162,10 @@ namespace SlimCs
             var info = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, SigParams = sig, SigRet = sigRet };
             if (!_lamIntoLocal) _anonLambda = true;
             _lamIntoLocal = false; // a lambda inside this one is not the variable's
+            info.Envs = _lamNoEscape ? null : ClosureEnvs(lam, true, _lamIntoLocal ? _lamLocalName : null);
+            _lamNoEscape = false; // (not the lambdas inside it)
             int cacheSlot = CompileLambda(lam, info);
-            Emit(Op.MkLambda, dst, PoolIndex(info), cacheSlot);
+            Emit(info.Envs != null ? Op.MkClosure : Op.MkLambda, dst, PoolIndex(info), cacheSlot);
         }
 
         /// <summary>
@@ -199,6 +204,9 @@ namespace SlimCs
                 _lamVal = baseVal + own.Val; _lamRef = baseRef + own.Ref; // nested lambdas go after this one's own slots
             }
             _lamDepth++;
+            var savedPins = (_pinVal, _pinRef);
+            _pinVal = baseVal; _pinRef = baseRef;
+            _envs.Add(null); // the parameters: not the outer scope's captured variables (BeginInstance below)
             _curFn = info; _curBaseVal = baseVal; _curBaseRef = baseRef;
             _localVal = _val = _outerMaxVal = baseVal;
             _localRef = _ref = _outerMaxRef = baseRef;
@@ -239,6 +247,21 @@ namespace SlimCs
                 if (recycleSlots.ContainsKey(pl.Name)) _recycleParams.Add(pl);
             }
             _recycleSlots = recycleSlots;
+            if (!infer)
+            {
+                // one instance per call: captured parameters are copied into fixed slots (the caller writes the parameter
+                // slots before EnvClose could save the last call's values)
+                EndInstance();
+                var env = BeginInstance((object?)lam.Block ?? lam.Body);
+                if (env != null)
+                    for (int i = 0; i < pts.Length; i++)
+                        if (env.Names.Contains(lam.Params[i].Name))
+                        {
+                            var copy = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
+                            EmitMove(copy.Slot, slots[i], pts[i]);
+                        }
+                EndStatement();
+            }
             if (infer)
             {
                 if (lam.Body != null)
@@ -262,7 +285,9 @@ namespace SlimCs
                 EndStatement();
             }
             else Statement(lam.Block!);
+            EndInstance();
             PopScope(mark);
+            (_pinVal, _pinRef) = savedPins;
             Mark(_end);
             int retAt = _code.Count;
             Emit(Op.RetF);
@@ -375,7 +400,9 @@ namespace SlimCs
             foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
             _mutating.UnionWith(MutatingMethods(stmts));
             DeclareClasses(stmts);
+            _valueFuncs = _envs.Count > 0 ? ValueFuncs(stmts) : null;
             foreach (var s in stmts) if (s is FuncDeclStmt fd) Hoist(fd);
+            _valueFuncs = null;
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
                     for (int i = 0; i < cd.Methods.Count; i++)
@@ -604,8 +631,11 @@ namespace SlimCs
                 if (fd.Inlinable == true) fd.Info.InlineBlock = lam;
             }
 
-            fd.Patch = _code.Count + 3;
-            Emit(Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled
+            _localFuncs[Bare(fd.Name)] = fd.Lambda;
+            // used as a value inside a scope that runs more than once: a closure of the running instance (CompilerClosures)
+            if (_valueFuncs != null && _valueFuncs.Contains(Bare(fd.Name))) fd.Info.Envs = ClosureEnvs(lam, false);
+            Emit(fd.Info.Envs != null ? Op.MkClosure : Op.MkLambda, local.Slot, PoolIndex(fd.Info), 0); // the cache slot is known once the body is compiled
+            fd.Patch = _code.Count - 1;
             _lastInc = _lastMov = -1;
         }
 
@@ -751,6 +781,7 @@ namespace SlimCs
             // the body's locals go above the temps in use (the caller's expression keeps them)
             var saved = (_localVal, _localRef, _val, _ref);
             _localVal = _val; _localRef = _ref;
+            _envs.Add(null); // its locals are not the caller's captured variables (their slots are given back below)
             int mark = PushScope();
             for (int i = 0; i < ps.Length; i++)
             {
@@ -771,6 +802,7 @@ namespace SlimCs
             Mark(end);
             _lastInc = _lastMov = -1;
             PopScope(mark);
+            EndInstance();
             (_localVal, _localRef, _val, _ref) = saved;
             return true;
         }

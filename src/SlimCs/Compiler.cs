@@ -811,6 +811,7 @@ namespace SlimCs
             else { l.Slot = _localVal; l.Size = SlotBytes(t); _localVal += l.Size; if (_localVal > _maxVal) _maxVal = _localVal; }
             _val = Math.Max(_val, _localVal); _ref = Math.Max(_ref, _localRef);
             _outerMaxVal = Math.Max(_outerMaxVal, _localVal); _outerMaxRef = Math.Max(_outerMaxRef, _localRef);
+            if (!l.Fixed && _envs.Count > 0) EnvDeclared(l, IsRef(t));
             _locals.Add(name, l);
             _scopeNames.Add(name);
             return l;
@@ -2504,7 +2505,7 @@ namespace SlimCs
                         {
                             // Func<int, int> g = x => ...: only g(...) may read it (NoteRead), then the lambda stays in the run
                             local.LamOnly = true;
-                            _lamIntoLocal = true;
+                            _lamIntoLocal = true; _lamLocalName = name;
                             try { IntoAs(init, local.Slot, t); } finally { _lamIntoLocal = false; }
                         }
                         else if (init != null)
@@ -2543,9 +2544,11 @@ namespace SlimCs
                     if (!w.DoWhile) { Jump(w.Cond, false, brk); EndStatement(); } // rotated loop: test once at entry
                     Mark(top);
                     Step(w.Pos);
+                    BeginInstance(w.Body); // one scope instance per iteration (CompilerClosures)
                     _loops.Add((brk, cont, _fins.Count));
                     Scoped(w.Body);
                     _loops.RemoveAt(_loops.Count - 1);
+                    EndInstance();
                     Mark(cont);
                     Jump(w.Cond, true, top);
                     EndStatement();
@@ -2564,9 +2567,11 @@ namespace SlimCs
                     if (f.Cond != null) { Jump(f.Cond, false, brk); EndStatement(); } // rotated loop
                     Mark(top);
                     Step(f.Pos);
+                    BeginInstance(f.Body); // (the loop's own variables are one per loop, as in C#)
                     _loops.Add((brk, cont, _fins.Count));
                     Scoped(f.Body);
                     _loops.RemoveAt(_loops.Count - 1);
+                    EndInstance();
                     Mark(cont);
                     foreach (var it in f.Iter)
                     {
@@ -2727,6 +2732,7 @@ namespace SlimCs
         // (f = G, list.Sort(G)). Without either, only direct calls run the functions, all inside the run, so the frame can
         // be reused even when a function reads a variable of the code around it (docs/PERF_NOTES.md (GC P1-1)).
         bool _anonLambda, _fnValue;
+        string? _lamLocalName; // its name (CompilerClosures: a local only called needs no closure)
         bool _lamIntoLocal;  // compiling the lambda initializer of a LamOnly local (IntoLambda does not count it)
         NameExpr? _calleeRecv; // the delegate of the call being emitted (`g` in g(x)): reading it is a call, not an escape
 
@@ -2823,6 +2829,9 @@ namespace SlimCs
                 if (l.Alias || l.Fixed) { } else if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
             }
             _scopeNames.RemoveRange(mark, _scopeNames.Count - mark);
+            // captured variables' slots stay theirs (CompilerClosures)
+            if (_localVal < _pinVal) _localVal = _pinVal;
+            if (_localRef < _pinRef) _localRef = _pinRef;
             EndStatement();
         }
     }

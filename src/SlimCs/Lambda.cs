@@ -6,7 +6,8 @@ namespace SlimCs
 {
     /// <summary>
     /// A compiled lambda: its code lives inside the enclosing program's code (from <see cref="Entry"/> to a Ret) and it
-    /// runs on the enclosing frame, so captured locals are plain slots (captured by reference, like one shared closure).
+    /// runs on the enclosing frame, so captured locals are plain slots; a delegate that may outlive its scope instance is
+    /// bound to that instance's Envs (CompilerClosures).
     /// Its parameters / locals / temps sit in a frame region no outer code uses.
     /// </summary>
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
@@ -45,6 +46,7 @@ namespace SlimCs
         public int MaxSteps; // SlimScript.MaxSteps of the script (0: no limit)
         public int InlinedAt; // compile time: call sites this function's body was inlined at (Compiler.InlineSites)
         public int MaxDepth = 100000; // how deep the script's lambdas may recurse (SlimScript.MaxDepth)
+        public EnvLayout[]? Envs; // the captured scopes a delegate of it is bound to (MkClosure; null: plain MkLambda)
 
         // compile time: code positions that take this lambda's entry (0), busy slot (1), parameter slot i (2) or result slot (3);
         // written when the whole script is compiled (a call may come before the function's body)
@@ -76,6 +78,24 @@ namespace SlimCs
         public unsafe void Restore(LamSaved sv, byte* s, object?[] refs)
         {
             if (*(int*)(s - 12) > 0) --*(int*)(s - 12);
+            if (EnvSlots != null) { RestoreEnvs(sv, s, refs); return; }
+            RestoreRegion(sv, s, refs);
+        }
+
+        public int[]? EnvSlots; // the Env slots of the scopes in its region (CompilerClosures)
+
+        /// <summary>The returning call's open Envs keep its values; the caller's, closed at the call's start, are its slots again.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        unsafe void RestoreEnvs(LamSaved sv, byte* s, object?[] refs)
+        {
+            foreach (int slot in EnvSlots!) if (refs[slot] is Env e && !e.Closed) e.Close(s, refs);
+            RestoreRegion(sv, s, refs);
+            foreach (int slot in EnvSlots!) if (refs[slot] is Env e && e.Closed) e.Open(s, refs);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe void RestoreRegion(LamSaved sv, byte* s, object?[] refs)
+        {
             int vlen = sv.VLen, rlen = sv.RLen;
             fixed (byte* v = sv.V) CopyBytes(s + ValBase, v, vlen);
             if (rlen <= SmallRefs)
@@ -107,8 +127,16 @@ namespace SlimCs
         Type? _closed;
         MethodInfo? _invoke;
 
+        Lam? _proto; bool _std; // a made Lam to copy, and whether the delegate type is its Func / Action
+
         public unsafe Delegate Create(int* code, byte* s, object?[] refs, object?[] pool)
         {
+            if (_proto != null)
+            {
+                var l = _proto.Copy();
+                l.Code = code; l.S = s; l.Refs = refs; l.Pool = pool; l.Envs = null;
+                return _std ? l.Std() : Delegate.CreateDelegate(DelegateType, l, _invoke!);
+            }
             if (_closed == null)
             {
                 bool ret = ReturnType != typeof(void);
@@ -121,7 +149,9 @@ namespace SlimCs
             var lam = (Lam)Activator.CreateInstance(_closed)!;
             lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot; lam.Eh = Eh; lam.Nul = Compiler.NullableMask(ParamTypes, ReturnType);
             lam.Info = this; lam.HostTier = HostTier; lam.HostEntry = HostEntry;
-            return Delegate.CreateDelegate(DelegateType, lam, _invoke!);
+            var d = Delegate.CreateDelegate(DelegateType, lam, _invoke!);
+            if (Envs != null) { _std = lam.Std().GetType() == DelegateType; _proto = lam.Copy(); } // closures: made again and again
+            return d;
         }
 
         static Type[] Append(Type[] a, Type b)
@@ -130,6 +160,78 @@ namespace SlimCs
             a.CopyTo(r, 0);
             r[a.Length] = b;
             return r;
+        }
+    }
+
+    /// <summary>
+    /// The captured variables of one scope (a function / lambda body, a loop body) that a delegate may outlive
+    /// (Compiler.EnvScope). Their slots are fixed (no other variable or temp uses them); EnvSlot is a reference slot that
+    /// holds the Env of the scope instance running now.
+    /// </summary>
+    internal sealed class EnvLayout
+    {
+        public int EnvSlot;
+        public System.Collections.Generic.List<(int Slot, int Size)> Vals = new System.Collections.Generic.List<(int, int)>();
+        public System.Collections.Generic.List<int> Refs = new System.Collections.Generic.List<int>();
+        public int ValBytes;
+        public void Add(int slot, int size, bool isRef)
+        {
+            if (isRef) { if (!Refs.Contains(slot)) Refs.Add(slot); }
+            else if (!Vals.Exists(v => v.Slot == slot)) { Vals.Add((slot, size)); ValBytes += size; }
+        }
+    }
+
+    /// <summary>
+    /// One instance of a scope's captured variables (Lua's upvalues): open while they are the frame's slots (its scope instance
+    /// is the one running, or a delegate of it runs), closed (copied here) when the scope starts again. A delegate whose Env is
+    /// closed puts the values into the slots around its run (Lam.RunSwapped).
+    /// </summary>
+    internal sealed unsafe class Env
+    {
+        public readonly EnvLayout L;
+        public bool Closed;
+        // the values when closed: in the Env itself when they fit (up to 32 value bytes, 2 references), else arrays
+        Small _sv; object? _o0, _o1;
+        byte[]? _v; object?[]? _r;
+        struct Small { public fixed byte B[32]; }
+        public Env(EnvLayout l) { L = l; }
+
+        public void Close(byte* s, object?[] refs)
+        {
+            var l = L;
+            if (l.ValBytes > 0)
+            {
+                if (l.ValBytes > 32) _v ??= new byte[l.ValBytes];
+                fixed (byte* inl = _sv.B)
+                fixed (byte* arr = _v)
+                {
+                    byte* v = _v == null ? inl : arr;
+                    var vals = l.Vals;
+                    for (int i = 0, o = 0; i < vals.Count; i++) { var (slot, size) = vals[i]; Unsafe.CopyBlockUnaligned(v + o, s + slot, (uint)size); o += size; }
+                }
+            }
+            var rs = l.Refs;
+            if (rs.Count <= 2) { if (rs.Count > 0) _o0 = refs[rs[0]]; if (rs.Count > 1) _o1 = refs[rs[1]]; }
+            else { _r ??= new object?[rs.Count]; for (int i = 0; i < rs.Count; i++) _r[i] = refs[rs[i]]; }
+            Closed = true;
+        }
+
+        public void Open(byte* s, object?[] refs)
+        {
+            if (!Closed) return;
+            var l = L;
+            if (l.ValBytes > 0)
+                fixed (byte* inl = _sv.B)
+                fixed (byte* arr = _v)
+                {
+                    byte* v = _v == null ? inl : arr;
+                    var vals = l.Vals;
+                    for (int i = 0, o = 0; i < vals.Count; i++) { var (slot, size) = vals[i]; Unsafe.CopyBlockUnaligned(s + slot, v + o, (uint)size); o += size; }
+                }
+            var rs = l.Refs;
+            if (rs.Count <= 2) { if (rs.Count > 0) { refs[rs[0]] = _o0; _o0 = null; } if (rs.Count > 1) { refs[rs[1]] = _o1; _o1 = null; } }
+            else for (int i = 0; i < rs.Count; i++) { refs[rs[i]] = _r![i]; _r[i] = null; }
+            Closed = false;
         }
     }
 
@@ -160,6 +262,10 @@ namespace SlimCs
 
         public LambdaInfo Info = null!;
 
+        /// <summary>A Func / Action of its Invoke (no reflection: closures are made per scope instance).</summary>
+        internal abstract Delegate Std();
+        internal Lam Copy() => (Lam)MemberwiseClone();
+
         /// <summary>The lambda is running on this frame (see <see cref="LambdaInfo.BusySlot"/>).</summary>
         internal bool Busy
         {
@@ -186,7 +292,53 @@ namespace SlimCs
         internal void Run()
         {
             if (Info.MaxSteps > 0) *(int*)(S - 16) = Info.MaxSteps; // the loop limit counts again for each call from the host
-            VmHelpers.RunNested(Info, Code, S, Refs, Pool);
+            if (Envs == null || EnvsReady()) VmHelpers.RunNested(Info, Code, S, Refs, Pool);
+            else RunSwapped();
+        }
+
+        public Env[]? Envs; // the scope instances it captured (MkClosure)
+
+        /// <summary>Every Env is the one in its slot (reopened if closed there): the code reads the slots as they are.</summary>
+        internal bool EnvsReady()
+        {
+            foreach (var e in Envs!)
+            {
+                if (!ReferenceEquals(Refs[e.L.EnvSlot], e)) return false;
+                if (e.Closed) e.Open(S, Refs);
+            }
+            return true;
+        }
+
+        /// <summary>Envs of other scope instances: their values go into the slots for the run (the instance there is closed and put back after).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void RunSwapped()
+        {
+            var envs = Envs!;
+            var prev = new object?[envs.Length];
+            for (int i = 0; i < envs.Length; i++)
+            {
+                var e = envs[i];
+                int slot = e.L.EnvSlot;
+                var cur = Refs[slot] as Env;
+                if (ReferenceEquals(cur, e)) { if (e.Closed) e.Open(S, Refs); prev[i] = e; continue; }
+                if (cur != null && !cur.Closed) cur.Close(S, Refs);
+                prev[i] = cur;
+                e.Open(S, Refs); Refs[slot] = e;
+            }
+            try { VmHelpers.RunNested(Info, Code, S, Refs, Pool); }
+            finally
+            {
+                for (int i = envs.Length - 1; i >= 0; i--)
+                {
+                    var e = envs[i];
+                    if (ReferenceEquals(prev[i], e)) continue;
+                    int slot = e.L.EnvSlot;
+                    if (ReferenceEquals(Refs[slot], e) && !e.Closed) e.Close(S, Refs);
+                    var p = prev[i] as Env;
+                    Refs[slot] = p;
+                    p?.Open(S, Refs);
+                }
+            }
         }
     }
 
@@ -194,10 +346,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA0 : Lam
     {
+        internal override System.Delegate Std() => new System.Action(Invoke);
         public void Invoke()
         {
-            if (HostTier == 1) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             if (sv == null) { Run(); Busy = false; return; }
@@ -208,10 +361,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA1<T1> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1>(Invoke);
         public void Invoke(T1 a1)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); if (sv == null) { Run(); Busy = false; return; }
@@ -222,10 +376,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA2<T1, T2> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2>(Invoke);
         public void Invoke(T1 a1, T2 a2)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); if (sv == null) { Run(); Busy = false; return; }
@@ -236,10 +391,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA3<T1, T2, T3> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); if (sv == null) { Run(); Busy = false; return; }
@@ -250,10 +406,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamA4<T1, T2, T3, T4> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); if (sv == null) { Run(); Busy = false; return; }
@@ -264,10 +421,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF0<TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<TR>(Invoke);
         public TR Invoke()
         {
-            if (HostTier == 1) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -278,10 +436,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF1<T1, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, TR>(Invoke);
         public TR Invoke(T1 a1)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -292,10 +451,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF2<T1, T2, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -306,10 +466,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF3<T1, T2, T3, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -320,10 +481,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed unsafe class LamF4<T1, T2, T3, T4, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -334,10 +496,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA5<T1, T2, T3, T4, T5> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); if (sv == null) { Run(); Busy = false; return; }
@@ -347,10 +510,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF5<T1, T2, T3, T4, T5, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -360,10 +524,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA6<T1, T2, T3, T4, T5, T6> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); if (sv == null) { Run(); Busy = false; return; }
@@ -373,10 +538,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF6<T1, T2, T3, T4, T5, T6, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -386,10 +552,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA7<T1, T2, T3, T4, T5, T6, T7> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); if (sv == null) { Run(); Busy = false; return; }
@@ -399,10 +566,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF7<T1, T2, T3, T4, T5, T6, T7, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -412,10 +580,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA8<T1, T2, T3, T4, T5, T6, T7, T8> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); if (sv == null) { Run(); Busy = false; return; }
@@ -425,10 +594,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF8<T1, T2, T3, T4, T5, T6, T7, T8, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -438,10 +608,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA9<T1, T2, T3, T4, T5, T6, T7, T8, T9> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); if (sv == null) { Run(); Busy = false; return; }
@@ -451,10 +622,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF9<T1, T2, T3, T4, T5, T6, T7, T8, T9, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -464,10 +636,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA10<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); if (sv == null) { Run(); Busy = false; return; }
@@ -477,10 +650,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF10<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -490,10 +664,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA11<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); if (sv == null) { Run(); Busy = false; return; }
@@ -503,10 +678,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF11<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }
@@ -516,10 +692,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamA12<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12> : Lam
     {
+        internal override System.Delegate Std() => new System.Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(Invoke);
         public void Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11, T12 a12)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); RunLeaf(); return; }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); Vm.Exec(Code, S, Refs, Pool, HostEntry); return; }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); RunLeaf(); return; }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); if (sv == null) { Run(); Busy = false; return; }
@@ -529,10 +706,11 @@ namespace SlimCs
     [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
     internal sealed unsafe class LamF12<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, TR> : Lam
     {
+        internal override System.Delegate Std() => new System.Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, TR>(Invoke);
         public TR Invoke(T1 a1, T2 a2, T3 a3, T4 a4, T5 a5, T6 a6, T7 a7, T8 a8, T9 a9, T10 a10, T11 a11, T12 a12)
         {
-            if (HostTier == 1) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
-            if (HostTier == 2 && !Busy) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); RunLeaf(); return Rd<TR>(); }
+            if (HostTier == 1 && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); Vm.Exec(Code, S, Refs, Pool, HostEntry); return Rd<TR>(); }
+            if (HostTier == 2 && !Busy && (Envs == null || EnvsReady())) { W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); RunLeaf(); return Rd<TR>(); }
             var sv = Busy ? Save() : null;
             Busy = true;
             W(P[0], a1, 0); W(P[1], a2, 1); W(P[2], a3, 2); W(P[3], a4, 3); W(P[4], a5, 4); W(P[5], a6, 5); W(P[6], a7, 6); W(P[7], a8, 7); W(P[8], a9, 8); W(P[9], a10, 9); W(P[10], a11, 10); W(P[11], a12, 11); if (sv == null) { Run(); Busy = false; return Rd<TR>(); }

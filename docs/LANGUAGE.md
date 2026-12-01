@@ -11,7 +11,7 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 - interface（実体のクラスで振り分け。明示的な実装も可）、`event`、ホストのインターフェース（`IComparer<T>` / `IReadOnlyList<T>` など）として渡す
 - 配列の要素を指す `ref` ローカルと `Unsafe.Add`
 - 関数（トップレベルとローカル、再帰、オーバーロード、既定値の引数、`ref` / `out` / `in`）、拡張メソッド（`this` 引数）
-- ラムダとクロージャ（変数は参照でキャプチャ）、C# のデリゲートとの相互変換、LINQ
+- ラムダとクロージャ（キャプチャは C# と同じ: 関数の呼び出しごと・ループの 1 周ごとに別の変数。`for` の変数はループに 1 つ）、C# のデリゲートとの相互変換、LINQ
 - `try` / `catch` / `finally` / `throw`、`using` 文、`is` / `as` / `is T x` / `is not`、`?.` / `??`
 - タプルと分解（`var (a, b) = (1, 2)`）、範囲と span（`a[1..4]`、`Span<T>` / `ReadOnlySpan<T>`）
 - `using` / `namespace`、`#if` / `#elif` / `#else` / `#endif` / `#region` など

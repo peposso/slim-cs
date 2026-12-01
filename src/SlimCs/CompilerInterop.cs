@@ -1444,7 +1444,14 @@ namespace SlimCs
             for (int i = 0; i < args.Count; i++)
             {
                 var pt = ps[i].ParameterType;
-                if (!pt.IsByRef) { argOps[i] = AnyAs(args[i], pt); continue; }
+                if (!pt.IsByRef)
+                {
+                    // a lambda the method only calls while it runs (List.ForEach, Sum, ...): no closure (CompilerClosures)
+                    if (args[i] is LambdaExpr && _envs.Count > 0 && KeepsNoDelegate(method)) _lamNoEscape = true;
+                    argOps[i] = AnyAs(args[i], pt);
+                    _lamNoEscape = false;
+                    continue;
+                }
                 argOps[i] = RefArgOperand(args[i], pt.GetElementType()!, ref writeBack, ref fieldBack);
             }
             EmitCallRaw(method, receiver, argOps, dst);

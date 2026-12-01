@@ -392,6 +392,7 @@ namespace SlimCs
             EmitJump(Op.JGeI32, brk, i.Slot, len.Slot);
             Mark(top);
             Step(fe.Pos);
+            BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (castRef) Emit(Op.CastRef, v.Slot, Any(elem), PoolIndex(vt));
@@ -401,6 +402,7 @@ namespace SlimCs
             Statement(fe.Body);
             _loops.RemoveAt(_loops.Count - 1);
             PopScope(inner);
+            EndInstance();
             Mark(cont);
             Increment(i.Slot, TInt, 1);
             EmitJump(Op.JLtI32, top, i.Slot, len.Slot); // fused into IncJLtI32
@@ -490,6 +492,7 @@ namespace SlimCs
             EndStatement();
             Mark(top);
             Step(fe.Pos);
+            BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (IsRef(ct2) && IsRef(vt) && !vt.IsAssignableFrom(ct2)) Emit(Op.CastRef, v.Slot, Any(current), PoolIndex(vt)); // object Current -> typed variable (checked, like C#)
@@ -501,6 +504,7 @@ namespace SlimCs
             _enums.RemoveAt(_enums.Count - 1);
             _loops.RemoveAt(_loops.Count - 1);
             PopScope(inner);
+            EndInstance();
             Mark(cont);
             Jump(MoveNext(), true, top);
             EndStatement();
@@ -569,6 +573,7 @@ namespace SlimCs
             EmitJump(Op.EnumMove, brk, e.Slot, reader); // rotated loop
             Mark(top);
             Step(fe.Pos);
+            BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
             if (same) Emit(Op.EnumCur, v.Slot, e.Slot, reader);
@@ -586,6 +591,7 @@ namespace SlimCs
             _enums.RemoveAt(_enums.Count - 1);
             _loops.RemoveAt(_loops.Count - 1);
             PopScope(inner);
+            EndInstance();
             Mark(cont);
             EmitJump(Op.EnumMoveJ, top, e.Slot, reader);
             EndStatement();

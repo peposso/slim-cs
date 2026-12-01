@@ -144,6 +144,38 @@ namespace SlimCs
             catch { f.DisposeLoops(*(int*)(s - 24), height + 2, info.Entry, pool); f.Unwind(height); throw; }
         }
 
+        /// <summary>A scope instance starts: the Env of the one before it (if a delegate took it) keeps its variables' last values.</summary>
+        public static unsafe void EnvClose(byte* s, object?[] refs, int slot)
+        {
+            if (refs[slot] is Env e) { if (!e.Closed) e.Close(s, refs); refs[slot] = null; }
+        }
+
+        /// <summary>A delegate bound to the running instances of the scopes it captures (made again when one of them changed).</summary>
+        public static unsafe void MkClosure(byte* s, object?[] refs, object?[] pool, int dst, int info, int cache)
+        {
+            var li = (LambdaInfo)pool[info]!;
+            var ls = li.Envs!;
+            var lam = (refs[cache] as System.Delegate)?.Target as Lam;
+            bool same = lam != null;
+            for (int i = 0; i < ls.Length; i++)
+            {
+                var e = refs[ls[i].EnvSlot] as Env;
+                if (e == null) refs[ls[i].EnvSlot] = e = new Env(ls[i]);
+                else if (e.Closed) e.Open(s, refs);
+                if (same && !ReferenceEquals(lam!.Envs![i], e)) same = false;
+            }
+            if (!same)
+            {
+                var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+                var d = li.Create(f.Program._codePtr, s, refs, pool);
+                lam = (Lam)d.Target!;
+                lam.Envs = new Env[ls.Length];
+                for (int i = 0; i < ls.Length; i++) lam.Envs[i] = (Env)refs[ls[i].EnvSlot]!;
+                refs[cache] = d;
+            }
+            refs[dst] = refs[cache];
+        }
+
         /// <summary>An exception left a lambda's light copy (tier 2: no call records): its foreach loops' enumerators.</summary>
         public static unsafe void LightFailed(LambdaInfo info, byte* s, object?[] refs, object?[] pool)
         {
@@ -164,6 +196,7 @@ namespace SlimCs
             int* a = ip + 6;
             var lam = (refs[ip[2]] as System.Delegate)?.Target as Lam;
             if (lam == null || lam.S != s) return a + 2 * n;
+            if (lam.Envs != null && !lam.EnvsReady()) return a + 2 * n; // another scope instance's closure: Lam.RunSwapped
             var info = lam.Info;
             // light path (Compiler.HostCopy): run the Ret-terminated copy in a nested loop; no call record, no RetF slow return
             if (info.HostTier != 0 && *(int*)(s + info.BusySlot) == 0) { CallLight(info, ip[3], ip[4], a, n, s, refs, pool, code); return code + ip[1]; }

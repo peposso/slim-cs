@@ -647,6 +647,8 @@ namespace SlimCs
                 case 33: { var o = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[1]]); if (o == null) VmHelpers.ThrowIndex(null); o!.RX![ip[2]].V = refs[ip[3]]; } return ip + 4;
                 case 34: { var o = System.Runtime.CompilerServices.Unsafe.As<ScriptObject>(refs[ip[1]]); if (o == null) VmHelpers.ThrowIndex(null); System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(ref o!.VX![ip[2]], ref *(s + ip[3]), (uint)ip[4]); } return ip + 5;
                 case 35: VmHelpers.SetMethod(pool[ip[1]], ip[2], refs[ip[3]]); return ip + 4;
+                case 36: VmHelpers.EnvClose(s, refs, ip[1]); return ip + 2;
+                case 37: VmHelpers.MkClosure(s, refs, pool, ip[1], ip[2], ip[3]); return ip + 4;
                 default: VmHelpers.BadOpcode(1000 + *ip); return ip;
             }
         }
