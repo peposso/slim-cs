@@ -192,7 +192,9 @@ namespace SlimCs
         public bool Closed;
         // the values when closed: in the Env itself when they fit (up to 32 value bytes, 2 references), else arrays
         Small _sv; object? _o0, _o1;
-        byte[]? _v; object?[]? _r;
+        // over 32 value bytes: a byte[]; over 2 references: an object?[] (its last element the byte[] when both)
+        object? _x;
+        byte[]? V => _x as byte[] ?? (_x is object?[] a && L.ValBytes > 32 ? (byte[])a[a.Length - 1]! : null);
         struct Small { public fixed byte B[32]; }
         public Env(EnvLayout l) { L = l; }
 
@@ -201,19 +203,30 @@ namespace SlimCs
             var l = L;
             if (l.ValBytes > 0)
             {
-                if (l.ValBytes > 32) _v ??= new byte[l.ValBytes];
+                if (l.ValBytes > 32 && _x == null) Alloc();
+                var big = V;
                 fixed (byte* inl = _sv.B)
-                fixed (byte* arr = _v)
+                fixed (byte* arr = big)
                 {
-                    byte* v = _v == null ? inl : arr;
+                    byte* v = big == null ? inl : arr;
                     var vals = l.Vals;
                     for (int i = 0, o = 0; i < vals.Count; i++) { var (slot, size) = vals[i]; Unsafe.CopyBlockUnaligned(v + o, s + slot, (uint)size); o += size; }
                 }
             }
             var rs = l.Refs;
             if (rs.Count <= 2) { if (rs.Count > 0) _o0 = refs[rs[0]]; if (rs.Count > 1) _o1 = refs[rs[1]]; }
-            else { _r ??= new object?[rs.Count]; for (int i = 0; i < rs.Count; i++) _r[i] = refs[rs[i]]; }
+            else { if (_x == null) Alloc(); var r = (object?[])_x!; for (int i = 0; i < rs.Count; i++) r[i] = refs[rs[i]]; }
             Closed = true;
+        }
+
+        void Alloc()
+        {
+            var l = L;
+            byte[]? v = l.ValBytes > 32 ? new byte[l.ValBytes] : null;
+            if (l.Refs.Count <= 2) { _x = v; return; }
+            var r = new object?[l.Refs.Count + (v != null ? 1 : 0)];
+            if (v != null) r[r.Length - 1] = v;
+            _x = r;
         }
 
         public void Open(byte* s, object?[] refs)
@@ -221,16 +234,19 @@ namespace SlimCs
             if (!Closed) return;
             var l = L;
             if (l.ValBytes > 0)
+            {
+                var big = V;
                 fixed (byte* inl = _sv.B)
-                fixed (byte* arr = _v)
+                fixed (byte* arr = big)
                 {
-                    byte* v = _v == null ? inl : arr;
+                    byte* v = big == null ? inl : arr;
                     var vals = l.Vals;
                     for (int i = 0, o = 0; i < vals.Count; i++) { var (slot, size) = vals[i]; Unsafe.CopyBlockUnaligned(s + slot, v + o, (uint)size); o += size; }
                 }
+            }
             var rs = l.Refs;
             if (rs.Count <= 2) { if (rs.Count > 0) { refs[rs[0]] = _o0; _o0 = null; } if (rs.Count > 1) { refs[rs[1]] = _o1; _o1 = null; } }
-            else for (int i = 0; i < rs.Count; i++) { refs[rs[i]] = _r![i]; _r[i] = null; }
+            else { var r = (object?[])_x!; for (int i = 0; i < rs.Count; i++) { refs[rs[i]] = r[i]; r[i] = null; } }
             Closed = false;
         }
     }

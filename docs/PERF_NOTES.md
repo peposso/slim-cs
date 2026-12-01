@@ -1590,3 +1590,4 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - 生成は最初の 1 回だけリフレクション（Activator + CreateDelegate）、以後はひな型の Lam を MemberwiseClone して `Std()`（Func / Action を直接 new）。作るたびにリフレクションだった最初の版は、ForEach の例（関数 1 回）で 785 ns・304 B。
 - CoreCLR（Repl, 10 万回）: 外へ出るクロージャ 1 つ作成 約 160 ns・296 B（Lam の複製 + デリゲート + Env + Env[]。C# は約 88 B）。`ForEach(x => s += x)`・呼ぶだけのローカルは 0 B（従来と同等）。ベンチのバイトコードは不変（chash。Ext 命令は末尾に追加して番号を変えない）。
 - 環境が 1 つだけのクロージャは `Env[]` を作らない（`Lam.Envs` は Env か Env[] を持つ object）: 1 つ 296 -> 264 B（`ClosureAllocation` テスト）。残りは Lam の複製（約 104 B: 呼び出しで使う不変のフィールドを Lam に持たせて Info を辿らないため）、デリゲート 64 B、Env 96 B。
+- Env のあふれ（32 B を超える値の byte[]、3 つ以上の参照の object[]）を 1 フィールドにまとめた: Env 96 -> 88 B、クロージャ 1 つ 264 -> 256 B。

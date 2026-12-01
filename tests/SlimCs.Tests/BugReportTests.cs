@@ -216,6 +216,11 @@ public class BugReportTests
         var r = run();
         long per = (GC.GetAllocatedBytesForCurrentThread() - before) / 1000;
         Assert.Equal(499500, r);
-        Assert.True(per <= 264, per + " bytes per closure");
+        Assert.True(per <= 256, per + " bytes per closure");
     }
+    [Theory]
+    [InlineData("Func<string> Make(int k) { double a = k, b = 1, c = 2, d = 3, e = 4; string x = \"x\" + k, y = \"y\", z = \"z\"; return () => { a += 10; return x + y + z + (a + b + c + d + e); }; } var f = Make(1); var g = Make(2); f(); g(); return f() + \",\" + g();", "x1yz31,x2yz32")]
+    [InlineData("Func<string> Make(int k) { double a = k, b = 1, c = 2, d = 3, e = 4; return () => { a += 10; return \"\" + (a + b + c + d + e); }; } var f = Make(1); var g = Make(2); f(); g(); return f() + \",\" + g();", "31,32")]
+    [InlineData("Func<string> Make(int k) { string x = \"x\" + k, y = \"y\", z = \"z\"; return () => { x += \"!\"; return x + y + z; }; } var f = Make(1); var g = Make(2); f(); g(); return f() + \",\" + g();", "x1!!yz,x2!!yz")]
+    public void LargeEnvs(string src, string expected) => Assert.Equal(expected, SlimScript.Run(src));
 }
