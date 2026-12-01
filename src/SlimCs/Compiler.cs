@@ -299,11 +299,12 @@ namespace SlimCs
             if (c1._undo != null) { for (int u = c1._undo.Count - 1; u >= 0; u--) Apply(c1._undo[u]); c1._undo.Clear(); _spareUndo = c1._undo; }
             foreach (var st in stmts) Walk(st, ResetBinding);
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
-            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided, c1._code.Count + 64, c1._posMap.Count + 64);
+            // (the lambdas' regions follow the top level's, which grows by its captured region: CompilerClosures)
+            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count + c1._topCap.Val, c1._outerMaxRef + c1._topCap.Ref, hints, c1._lamSizes, decided, c1._code.Count + 64, c1._posMap.Count + 64, c1._topCap, c1._capSizes);
             if (VerifyReuse)
             {
                 // SLIMCS_VERIFY_REUSE=1: pass 2 on a freshly parsed tree must give the same program (after a change to the binder)
-                var cf = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count, c1._outerMaxRef, hints, c1._lamSizes, decided);
+                var cf = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count + c1._topCap.Val, c1._outerMaxRef + c1._topCap.Ref, hints, c1._lamSizes, decided, 0, 0, c1._topCap, c1._capSizes);
                 int k = 0, n = Math.Min(c._code.Count, cf._code.Count);
                 while (k < n && c._code[k] == cf._code[k]) k++;
                 if (k != c._code.Count || k != cf._code.Count || c._pool.Count != cf._pool.Count || c._maxVal != cf._maxVal || c._maxRef != cf._maxRef)
@@ -351,7 +352,7 @@ namespace SlimCs
 
         int[] _paramSlots = Array.Empty<int>();
 
-        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, Dictionary<int, Type[]> hints, List<(int Val, int Ref)>? lamSizes = null, Type? decided = null, int codeSize = 0, int posSize = 0)
+        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, Dictionary<int, Type[]> hints, List<(int Val, int Ref)>? lamSizes = null, Type? decided = null, int codeSize = 0, int posSize = 0, (int, int)? topCap = null, List<(int Val, int Ref)>? capSizes = null)
         {
             var c = new Compiler(result, isVoid, consts);
             // pass 1: estimated from the token count; pass 2: the sizes pass 1 reached (the lists would grow by doubling)
@@ -381,6 +382,7 @@ namespace SlimCs
             }
             c._lamVal = lamVal; c._lamRef = lamRef;
             if (lamSizes != null) c._lamSizesIn = lamSizes;
+            c._capSizesIn = capSizes;
             // types the host passes in are nameable without a `using`
             foreach (var t in paramTypes) if (t.Namespace != null) { c._ownUsings.Add(t.Namespace); if (!c._usings.Contains(t.Namespace)) c._usings.Add(t.Namespace); }
             if (result?.Namespace != null) { c._ownUsings.Add(result.Namespace); if (!c._usings.Contains(result.Namespace)) c._usings.Add(result.Namespace); }
@@ -412,6 +414,7 @@ namespace SlimCs
                 c._recycleSlots = c.RecycleSlots(Info(top), captured, paramNames);
                 c._capturedNames = captured;
                 c._topEscaping = EscapingNames(top); // (the names the script's own lambdas use: a function's names are its own)
+                if (topCap is (int, int) need) c.ReserveCap(need); // pass 2: the top level's captured region (CompilerClosures)
             }
             // the script's value is its last statement; function declarations may follow it
             int lastIndex = stmts.Count - 1;
@@ -807,14 +810,16 @@ namespace SlimCs
             // declaring a name again hides the earlier variable until the scope ends (CsLite allowed it)
             if (_locals.TryGetValue(name, out var hidden)) { _shadowed.Add(hidden); _locals.Remove(name); }
             var l = new Local { Name = name, Type = t, LamDepth = _lamDepth };
+            bool inCap = false;
             if (hidden == null && _inlineDepth == 0 && _recycleSlots != null && _recycleSlots.TryGetValue(name, out var rs) && rs.X >= 0 && IsScriptStruct(t)) { l.Slot = rs.X; l.Fixed = true; }
+            else if (CapturedDecl(name) && CapSlot(IsRef(t), IsRef(t) ? 0 : SlotBytes(t)) is int cs && cs >= 0) { l.Slot = cs; if (!IsRef(t)) l.Size = SlotBytes(t); inCap = l.InCap = true; } // (CompilerClosures)
             else if (IsRef(t)) { l.Slot = _localRef++; if (_localRef > _maxRef) _maxRef = _localRef; }
             else { l.Slot = _localVal; l.Size = SlotBytes(t); _localVal += l.Size; if (_localVal > _maxVal) _maxVal = _localVal; }
             _val = Math.Max(_val, _localVal); _ref = Math.Max(_ref, _localRef);
             _outerMaxVal = Math.Max(_outerMaxVal, _localVal); _outerMaxRef = Math.Max(_outerMaxRef, _localRef);
             if (l.Fixed) { }
-            else if (_envs.Count > 0) EnvDeclared(l, IsRef(t));
-            else if (_inlineDepth == 0 && _topEscaping != null && _topEscaping.Contains(name)) Pin(); // top level: one instance per run, its captured slots stay theirs (blocks, if, try, switch, for headers)
+            else if (_envs.Count > 0) EnvDeclared(l, IsRef(t), inCap);
+            else if (!inCap && _inlineDepth == 0 && _topEscaping != null && _topEscaping.Contains(name)) Pin(); // top level: one instance per run, its captured slots stay theirs (blocks, if, try, switch, for headers)
             _locals.Add(name, l);
             _scopeNames.Add(name);
             return l;
@@ -2831,7 +2836,7 @@ namespace SlimCs
                 _locals.Remove(l.Name);
                 for (int k = _shadowed.Count - 1; k >= 0; k--)
                     if (_shadowed[k].Name == l.Name) { _locals[l.Name] = _shadowed[k]; _shadowed.RemoveAt(k); break; }
-                if (l.Alias || l.Fixed) { } else if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
+                if (l.Alias || l.Fixed || l.InCap) { } else if (IsRef(l.Type)) _localRef--; else _localVal -= l.Size;
             }
             _scopeNames.RemoveRange(mark, _scopeNames.Count - mark);
             // captured variables' slots stay theirs (CompilerClosures)

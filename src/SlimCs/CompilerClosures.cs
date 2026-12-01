@@ -112,10 +112,15 @@ namespace SlimCs
             if (body != null && _inlineDepth == 0 && EscapingNames(body) is var names && names.Count > 0)
             {
                 sc = new EnvScope { Names = names, CallOnly = Analyze(body).CallOnly, Layout = new EnvLayout() };
-                sc.Layout.EnvSlot = _localRef++;
-                if (_localRef > _maxRef) _maxRef = _localRef;
-                _ref = System.Math.Max(_ref, _localRef); _outerMaxRef = System.Math.Max(_outerMaxRef, _localRef);
-                Pin();
+                int envSlot = CapSlot(true, 0);
+                if (envSlot >= 0) sc.Layout.EnvSlot = envSlot;
+                else
+                {
+                    sc.Layout.EnvSlot = _localRef++;
+                    if (_localRef > _maxRef) _maxRef = _localRef;
+                    _ref = System.Math.Max(_ref, _localRef); _outerMaxRef = System.Math.Max(_outerMaxRef, _localRef);
+                    Pin();
+                }
                 // a recursive call's return puts the region back: its Envs first (LambdaInfo.Restore)
                 if (_curFn != null)
                 {
@@ -165,13 +170,61 @@ namespace SlimCs
 
         void Pin() { _pinVal = System.Math.Max(_pinVal, _localVal); _pinRef = System.Math.Max(_pinRef, _localRef); }
 
+        // The captured variables (and Env slots) of a function / lambda / the top level have a region of their own at its start,
+        // that no other variable or temp uses: code compiled before a declaration (an enclosing loop's) cannot clobber them.
+        // Pass 1 counts the bytes / references (_capSizes per lambda index, as _lamSizes; _topCap), pass 2 reserves them
+        // (_capVal.._capValEnd, _capRef.._capRefEnd: -1 none). A declaration that does not fit (pass 2 decided otherwise)
+        // falls back to a pinned slot of the regular area.
+        List<(int Val, int Ref)> _capSizes = new List<(int, int)>();
+        List<(int Val, int Ref)>? _capSizesIn;
+        (int Val, int Ref) _topCap;
+        int _capIdx = -1; // the lambda index being compiled (-1: the top level)
+        int _capVal = -1, _capValEnd, _capRef = -1, _capRefEnd;
+
+        /// <summary>Pass 2: the captured region pass 1 counted for lambda index i (pass 1: none).</summary>
+        (int Val, int Ref) PassCap(int i) => _lamVal >= 0 && _capSizesIn != null && i < _capSizesIn.Count ? _capSizesIn[i] : (0, 0);
+
+        void CountCap(int val, int refs)
+        {
+            if (_capIdx < 0) _topCap = (_topCap.Val + val, _topCap.Ref + refs);
+            else { var c = _capSizes[_capIdx]; _capSizes[_capIdx] = (c.Val + val, c.Ref + refs); }
+        }
+
+        /// <summary>A slot in the captured region (counted for pass 2), or -1: the regular area.</summary>
+        int CapSlot(bool isRef, int size)
+        {
+            CountCap(isRef ? 0 : size, isRef ? 1 : 0);
+            if (isRef) { if (_capRef < 0 || _capRef + 1 > _capRefEnd) return -1; return _capRef++; }
+            if (_capVal < 0 || _capVal + size > _capValEnd) return -1;
+            int s = _capVal; _capVal += size; return s;
+        }
+
+        /// <summary>Reserves the captured region at the current position (pass 2: need from pass 1).</summary>
+        void ReserveCap((int Val, int Ref) need)
+        {
+            _capVal = _localVal; _capValEnd = _localVal + need.Val; _localVal += need.Val;
+            _capRef = _localRef; _capRefEnd = _localRef + need.Ref; _localRef += need.Ref;
+            _val = System.Math.Max(_val, _localVal); _ref = System.Math.Max(_ref, _localRef);
+            if (_localVal > _maxVal) _maxVal = _localVal;
+            if (_localRef > _maxRef) _maxRef = _localRef;
+            _outerMaxVal = System.Math.Max(_outerMaxVal, _localVal); _outerMaxRef = System.Math.Max(_outerMaxRef, _localRef);
+        }
+
+        /// <summary>Declare: the variable is captured by an escaping lambda of the scope being compiled (or of the top level).</summary>
+        bool CapturedDecl(string name)
+        {
+            if (_inlineDepth > 0) return false;
+            if (_envs.Count > 0) return _envs[_envs.Count - 1] is EnvScope sc && sc.Names.Contains(name);
+            return _topEscaping != null && _topEscaping.Contains(name);
+        }
+
         /// <summary>Declare: a captured variable of the scope instance being compiled gets a fixed slot in its Env.</summary>
-        void EnvDeclared(Local l, bool isRef)
+        void EnvDeclared(Local l, bool isRef, bool inCap)
         {
             if (_envs.Count == 0 || _inlineDepth > 0 || !(_envs[_envs.Count - 1] is EnvScope sc) || !sc.Names.Contains(l.Name)) return;
             sc.Layout.Add(l.Slot, isRef ? 0 : l.Size, isRef);
             sc.Declared.Add(l.Name);
-            Pin();
+            if (!inCap) Pin();
         }
 
         /// <summary>The Envs a lambda (or local function used as a value) made here is bound to: the scopes whose captured names it uses.</summary>

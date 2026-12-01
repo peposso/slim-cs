@@ -111,6 +111,7 @@ namespace SlimCs
             int code = _code.Count, pool = _pool.Count, lams = _lamSizes.Count, eh = _eh.Count, busy = _busyJumps.Count, fixes = _fixInfos.Count, hidden = _hidden;
             var saved = (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps);
             var savedEnv = (_pinVal, _pinRef, _envs.Count);
+            var savedCapState = (_capIdx, _capVal, _capValEnd, _capRef, _capRefEnd);
             _inferred = null;
             try
             {
@@ -123,6 +124,7 @@ namespace SlimCs
                 while (_posMap.Count > 0 && _posMap[_posMap.Count - 2] > code) _posMap.RemoveRange(_posMap.Count - 2, 2);
                 _pool.RemoveRange(pool, _pool.Count - pool);
                 _lamSizes.RemoveRange(lams, _lamSizes.Count - lams);
+                _capSizes.RemoveRange(lams, _capSizes.Count - lams);
                 _eh.RemoveRange(eh, _eh.Count - eh);
                 _busyJumps.RemoveRange(busy, _busyJumps.Count - busy);
                 for (int i = fixes; i < _fixInfos.Count; i++) _fixInfos[i].Fixups = null;
@@ -133,6 +135,7 @@ namespace SlimCs
                 _lamRanges.RemoveAll(r => r.Start >= code);
                 _hidden = hidden;
                 (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps) = saved;
+                (_capIdx, _capVal, _capValEnd, _capRef, _capRefEnd) = savedCapState;
                 (_pinVal, _pinRef) = (savedEnv._pinVal, savedEnv._pinRef);
                 _envs.RemoveRange(savedEnv.Count, _envs.Count - savedEnv.Count);
             }
@@ -197,12 +200,16 @@ namespace SlimCs
             _fins = new List<(Label, int)>(); _catchEx = new List<int>(); _owner = entry;
             int index = _lamSizes.Count;
             _lamSizes.Add((0, 0));
+            _capSizes.Add((0, 0)); // (same index: CompilerClosures)
+            var savedCap = (_capIdx, _capVal, _capValEnd, _capRef, _capRefEnd);
+            _capIdx = index; _capVal = _capRef = -1;
+            var capNeed = PassCap(index);
             bool pass2 = _lamVal >= 0;
             int baseVal = pass2 ? _lamVal : _maxVal, baseRef = pass2 ? _lamRef : _maxRef;
             if (pass2)
             {
                 var own = _lamSizesIn![index];
-                _lamVal = baseVal + own.Val; _lamRef = baseRef + own.Ref; // nested lambdas go after this one's own slots
+                _lamVal = baseVal + own.Val + capNeed.Val; _lamRef = baseRef + own.Ref + capNeed.Ref; // nested lambdas go after this one's own slots (and its captured region)
             }
             _lamDepth++;
             var savedPins = (_pinVal, _pinRef);
@@ -229,6 +236,7 @@ namespace SlimCs
             int resSlot = ret == TVoid ? 0 : IsRef(ret) ? _resRef : _resVal;
             info.BusySlot = _localVal; // 1 while the lambda runs (see LambdaInfo.BusySlot)
             _localVal += 8;
+            if (pass2) ReserveCap(capNeed);
             _val = _localVal; _ref = _localRef;
             _maxVal = Math.Max(_maxVal, _localVal); _maxRef = Math.Max(_maxRef, _localRef);
             _outerMaxVal = _localVal; _outerMaxRef = _localRef;
@@ -308,6 +316,7 @@ namespace SlimCs
             (_recycleSlots, _recycleParams) = savedRecycleSlots;
             _lamDepth--;
             (_capturedNames, _tryDepth) = savedCaptured;
+            (_capIdx, _capVal, _capValEnd, _capRef, _capRefEnd) = savedCap;
             if (pass2) { _lamVal = nextVal; _lamRef = nextRef; } // siblings after this lambda and its children
 
             Mark(over);

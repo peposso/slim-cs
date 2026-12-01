@@ -136,7 +136,7 @@ namespace SlimCs
             {
                 var l = _proto.Copy();
                 l.Code = code; l.S = s; l.Refs = refs; l.Pool = pool; l.Envs = null;
-                return _std ? l.Std() : Delegate.CreateDelegate(DelegateType, l, _invoke!);
+                return l.Self = _std ? l.Std() : Delegate.CreateDelegate(DelegateType, l, _invoke!);
             }
             if (_closed == null)
             {
@@ -148,14 +148,14 @@ namespace SlimCs
                 _invoke = _closed.GetMethod("Invoke")!;
             }
             var lam = (Lam)Activator.CreateInstance(_closed)!;
-            lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot; lam.Eh = Eh; lam.Nul = Compiler.NullableMask(ParamTypes, ReturnType);
+            lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.P = ParamSlots; lam.R = ResultSlot; lam.Nul = Compiler.NullableMask(ParamTypes, ReturnType);
             lam.Info = this; lam.HostTier = HostTier; lam.HostEntry = HostEntry;
-            var d = Delegate.CreateDelegate(DelegateType, lam, _invoke!);
+            var d = lam.Self = Delegate.CreateDelegate(DelegateType, lam, _invoke!);
             if (Envs != null)
             {
                 // closures: made again and again. The prototype keeps no frame (Create sets those fields on each copy)
                 _std = lam.Std().GetType() == DelegateType;
-                _proto = lam.Copy(); _proto.Code = null; _proto.S = null; _proto.Refs = null!; _proto.Pool = null!; _proto.Envs = null;
+                _proto = lam.Copy(); _proto.Code = null; _proto.S = null; _proto.Refs = null!; _proto.Pool = null!; _proto.Envs = null; _proto.Self = null;
             }
             return d;
         }
@@ -273,7 +273,7 @@ namespace SlimCs
     internal abstract unsafe class Lam
     {
         public int* Code; public byte* S; public object?[] Refs = null!; public object?[] Pool = null!; // Refs keeps the frame (and program) alive
-        public int Entry; public int[] P = null!; public int R; public EhEntry[]? Eh; public int Nul; // see ScriptProgram.Nul
+        public int[] P = null!; public int R; public int Nul; // see ScriptProgram.Nul (the entry and exception table: Info's)
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         protected void W<T>(int slot, T v, int i)
@@ -290,6 +290,9 @@ namespace SlimCs
         protected T Rd<T>() => Slot.IsRef<T>(Nul < 0) ? (T)Refs[R]! : Unsafe.Read<T>(S + R);
 
         public LambdaInfo Info = null!;
+        // the delegate made for it: CallL runs the lambda in the VM only for this one (a delegate combined with others
+        // (+=, an event) has the last one's Target too, and must call them all: the host's Invoke)
+        public Delegate? Self;
 
         /// <summary>A Func / Action of its Invoke (no reflection: closures are made per scope instance).</summary>
         internal abstract Delegate Std();

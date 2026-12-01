@@ -177,6 +177,7 @@ namespace SlimCs
 
     internal sealed class Local
     {
+        public bool InCap; // in the captured region (CompilerClosures): a scope's end does not give its slot back
         public string Name = "";
         public Type Type = null!;
         public int Slot;

@@ -206,8 +206,9 @@ namespace SlimCs
         {
             int n = ip[5];
             int* a = ip + 6;
-            var lam = (refs[ip[2]] as System.Delegate)?.Target as Lam;
-            if (lam == null || lam.S != s) return a + 2 * n;
+            var d = refs[ip[2]] as System.Delegate;
+            var lam = d?.Target as Lam;
+            if (lam == null || lam.S != s || !ReferenceEquals(lam.Self, d)) return a + 2 * n;
             if (lam.Envs != null && !lam.EnvsReady()) return a + 2 * n; // another scope instance's closure: Lam.RunSwapped
             var info = lam.Info;
             // light path (Compiler.HostCopy): run the Ret-terminated copy in a nested loop; no call record, no RetF slow return
