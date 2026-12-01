@@ -40,6 +40,8 @@ public class ClosureTests
     [InlineData("var fs = new List<Func<int>>(); int w = 0; while (w < 2) { int v = w * 10; w++; for (int i = 0; i < 2; i++) { Func<int> g = () => i + v; fs.Add(() => g()); } } fs[0]() * 1000 + fs[1]() * 100 + fs[2]() * 10 + fs[3]() - 2200", 132)]
     [InlineData("var fs = new List<Func<int>>(); int d = 0; do { int v2 = d + 63; d++; int v3 = 48 - v2 * 2 - v2; foreach (var e in new[] { v2 + v2, v3 * 2 - v3 - 2 }) { Func<int> g = () => e; fs.Add(() => g()); } foreach (var x in new[] { 1 }) { } } while (d < 3); fs[1]() * 10000 + fs[3]()", -1430146)]
     [InlineData("int F(List<Func<int>> fs, int k) { int t = k * 3 + 1; for (int i = 0; i < 3; i++) { int j = i + k; fs.Add(() => j); if (i == 1) return t; } return -1; } var l = new List<Func<int>>(); F(l, 1); F(l, 10); l[0]() * 1000 + l[1]() * 100 + l[2]() * 10 + l[3]()", 1311)]
+    // an exception left the inner loop (its Env open): the catch closes it before the outer loop's next pass
+    [InlineData("var fs = new List<Func<int>>(); int d = 0; do { int v2 = d + 63; d++; int v3 = 48 - v2 * 2 - v2; try { foreach (var e in new[] { v2 + v2, v3 * 2 - v3 - 2 }) { Func<int> g = () => e; fs.Add(() => g()); if (e < 0) throw new Exception(); } } catch (Exception) { } } while (d < 3); fs[1]() * 10000 + fs[3]()", -1430146)]
     // scopes: constructor, property getter; captures: this, a script struct, Nullable, long / double / bool / char
     [InlineData("class C { public Func<int> F; public C(int k) { int m = k * 2; F = () => m + k; } } var a = new C(1); var b = new C(2); a.F() * 10 + b.F()", 36)]
     [InlineData("class C { int _v; public C(int v) { _v = v; } public Func<int> G { get { int w = _v; return () => w; } } } var g1 = new C(3).G; var g2 = new C(4).G; g1() * 10 + g2()", 34)]

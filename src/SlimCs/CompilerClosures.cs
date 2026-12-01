@@ -130,8 +130,24 @@ namespace SlimCs
                 else Emit(Op.EnvClose, sc.Layout.EnvSlot);
                 _lastInc = _lastMov = -1;
             }
+            if (sc != null && !fnBody) _begun.Add((sc, _curFn));
             _envs.Add(sc);
             return sc;
+        }
+
+        // the loop-body scopes begun so far, with the function they are in (TryBody: a catch closes those of its try)
+        readonly List<(EnvScope Scope, LambdaInfo? Fn)> _begun = new List<(EnvScope, LambdaInfo?)>();
+
+        /// <summary>
+        /// A catch starts: the Envs of the loops in its try (from `from` in _begun) are closed. An exception that left such a
+        /// loop left its Env open, and an enclosing loop's next pass may use the slots for temps (as after a loop: CloseAfterLoop).
+        /// </summary>
+        void CloseInCatch(int from)
+        {
+            var done = new HashSet<int>();
+            for (int i = from; i < _begun.Count; i++)
+                if (ReferenceEquals(_begun[i].Fn, _curFn) && done.Add(_begun[i].Scope.Layout.EnvSlot)) Emit(Op.EnvClose, _begun[i].Scope.Layout.EnvSlot);
+            _lastInc = _lastMov = -1;
         }
 
         void EndInstance() => _envs.RemoveAt(_envs.Count - 1);

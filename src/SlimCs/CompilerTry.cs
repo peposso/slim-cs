@@ -44,6 +44,7 @@ namespace SlimCs
             if (fin != null) _fins.Add((fin, ret));
             int tryStart = _code.Count;
             Barrier();
+            int begun = _begun.Count;
             Statement(ts.Try);
             int tryEnd = _code.Count;
             CallFinally(fin, ret);
@@ -58,6 +59,7 @@ namespace SlimCs
                 EndStatement();
                 _eh.Add(new EhEntry { Owner = _owner, Start = tryStart, End = tryEnd, Handler = _code.Count, CatchType = typeName == null ? null : ct, ExRef = exSlot });
                 Barrier();
+                CloseInCatch(begun);
                 _catchEx.Add(exSlot);
                 Statement(body);
                 _catchEx.RemoveAt(_catchEx.Count - 1);

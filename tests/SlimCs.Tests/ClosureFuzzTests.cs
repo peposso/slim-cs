@@ -27,7 +27,7 @@ public class ClosureFuzzTests
         readonly Random _r;
         readonly StringBuilder _sb = new StringBuilder();
         readonly List<(string Name, bool Mutable)> _vis = new List<(string, bool)>();
-        int _id, _size;
+        int _id, _size, _loops, _tries; // _loops: break / continue allowed; _tries: inside a try with a catch (throw allowed)
         public Gen(int seed) { _r = new Random(seed); }
 
         string New(string p) => p + (_id++);
@@ -72,7 +72,7 @@ public class ClosureFuzzTests
         void Stmt(int ind, int depth)
         {
             _size++;
-            int kind = N(depth >= 3 ? 6 : 16);
+            int kind = N(depth >= 3 ? 6 : 18);
             switch (kind)
             {
                 case 0: case 1: Declare(ind); break;
@@ -99,7 +99,7 @@ public class ClosureFuzzTests
                     string upd = N(3) == 0 ? $"fs.Add(() => {i} * 100), {i}++" : $"{i}++";
                     string cond = N(4) == 0 ? $"{i} < {N(3) + 1} && Keep(fs, () => {i} + 1000)" : $"{i} < {N(3) + 1}";
                     _vis.Add((i, false));
-                    Line(ind, $"for (int {i} = 0; {cond}; {upd})"); Line(ind, "{"); Block(ind + 1, depth + 1); Line(ind, "}");
+                    Line(ind, $"for (int {i} = 0; {cond}; {upd})"); Line(ind, "{"); _loops++; Block(ind + 1, depth + 1); _loops--; Line(ind, "}");
                     _vis.RemoveAt(_vis.FindIndex(v => v.Name == i));
                     break;
                 }
@@ -108,7 +108,7 @@ public class ClosureFuzzTests
                     var e = New("e");
                     Line(ind, $"foreach (var {e} in new[] {{ {Expr()}, {Expr()} }})");
                     _vis.Add((e, false));
-                    Line(ind, "{"); Block(ind + 1, depth + 1); Line(ind, "}");
+                    Line(ind, "{"); _loops++; Block(ind + 1, depth + 1); _loops--; Line(ind, "}");
                     _vis.RemoveAt(_vis.FindIndex(v => v.Name == e));
                     break;
                 }
@@ -119,7 +119,7 @@ public class ClosureFuzzTests
                     Line(ind, $"while ({w} < {N(3) + 1})"); Line(ind, "{");
                     var v = New("v"); Line(ind + 1, $"int {v} = {w} * 7 + {Expr()};"); Line(ind + 1, $"{w}++;");
                     _vis.Add((w, false)); _vis.Add((v, true));
-                    Block(ind + 1, depth + 1);
+                    _loops++; Block(ind + 1, depth + 1); _loops--;
                     _vis.RemoveAt(_vis.FindIndex(x => x.Name == v));
                     Line(ind, "}");
                     break;
@@ -131,7 +131,7 @@ public class ClosureFuzzTests
                     Line(ind, "do"); Line(ind, "{");
                     var v = New("v"); Line(ind + 1, $"int {v} = {d} + {Expr()};"); Line(ind + 1, $"{d}++;");
                     _vis.Add((d, false)); _vis.Add((v, true));
-                    Block(ind + 1, depth + 1);
+                    _loops++; Block(ind + 1, depth + 1); _loops--;
                     _vis.RemoveAt(_vis.FindIndex(x => x.Name == v));
                     Line(ind, $"}} while ({d} < {N(3) + 1});");
                     break;
@@ -146,15 +146,29 @@ public class ClosureFuzzTests
                     break;
                 case 13:
                     Line(ind, "try"); Line(ind, "{"); Block(ind + 1, depth + 1); Line(ind, "}");
-                    Line(ind, "finally"); Line(ind, "{"); Block(ind + 1, depth + 1); Line(ind, "}");
+                    { int sl = _loops; _loops = 0; Line(ind, "finally"); Line(ind, "{"); Block(ind + 1, depth + 1); Line(ind, "}"); _loops = sl; } // (no break out of a finally)
                     break;
+                case 14:
+                    // leave a loop early (the counters go up before the body: continue cannot spin), or throw to a catch
+                    if (_loops > 0 && (_tries == 0 || N(2) == 0)) Line(ind, $"if (({Expr()}) % 3 == 0) {(N(2) == 0 ? "break" : "continue")};");
+                    else if (_tries > 0) Line(ind, $"if (({Expr()}) % 3 == 0) throw new Exception();");
+                    else Closure(ind);
+                    break;
+                case 15:
+                {
+                    int saved = _loops; _loops = 0; // (a break inside the try leaves... keep it simple: none crosses the try)
+                    Line(ind, "try"); Line(ind, "{"); _tries++; Block(ind + 1, depth + 1); _tries--; Line(ind, "}");
+                    Line(ind, "catch (Exception)"); Line(ind, "{"); Block(ind + 1, depth + 1); Line(ind, "}");
+                    _loops = saved;
+                    break;
+                }
                 default: Closure(ind); break;
             }
         }
 
         void Closure(int ind)
         {
-            switch (N(7))
+            switch (N(9))
             {
                 case 0: Line(ind, $"fs.Add(() => {Expr()});"); break;
                 case 1:
@@ -173,6 +187,13 @@ public class ClosureFuzzTests
                 case 3: Line(ind, $"fs.Add(Mk({Expr()}));"); break;
                 case 4: Line(ind, $"fs.AddRange(Pair({Expr()}));"); break;
                 case 5: Line(ind, $"AddLoop(fs, {Expr()});"); break;
+                case 7: Line(ind, $"fs.Add(Early({Expr()}));"); break;
+                case 8:
+                {
+                    var m = Mutable();
+                    Line(ind, m == null ? $"SumUp(fs, {Expr()});" : $"{m} = SumUp(fs, {Expr()}) % 1000;");
+                    break;
+                }
                 default:
                 {
                     // nested: a closure that makes and calls another, over a variable of its own
@@ -203,6 +224,9 @@ public class ClosureFuzzTests
             Line(1, "Func<int> Mk(int p) { int q = p % 100; return () => q++ + p; }");
             Line(1, "Func<int>[] Pair(int p) { int c = p % 50; return new Func<int>[] { () => ++c, () => c * 2 }; }");
             Line(1, "void AddLoop(List<Func<int>> l, int p) { for (int k = 0; k < 2; k++) { int j = k + p % 10; l.Add(() => j * 10 + k); } }");
+            // returns from inside loops (their Envs left open), called again later
+            Line(1, "Func<int> Early(int p) { int u = p % 7; for (int k = 0; k < 3; k++) { int m = k + u; if (k == (p & 1) + 1) return () => m * 7 + u++; } return () => u; }");
+            Line(1, "int SumUp(List<Func<int>> l, int p) { int t = p % 13; foreach (var x in new[] { 1, 2, 3 }) { int y = x * t; l.Add(() => y + t); if (x == 2) return t + y; } return 0; }");
             Declare(1);
             Block(1, 0);
             Line(1, "int r = fs.Count;");
