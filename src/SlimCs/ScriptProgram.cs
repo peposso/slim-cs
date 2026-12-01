@@ -9,6 +9,7 @@ namespace SlimCs
     /// Native blocks the GC does not see (a frame, a program's code): large ones are told to it (GC.AddMemoryPressure), so
     /// programs and frames dropped by the host are collected before their native memory piles up. Small ones are not (the
     /// call costs more than it is worth for them: a frame is made per run of a script with closures).
+    /// IL2CPP: AddMemoryPressure does nothing there (libil2cpp's GarbageCollector::AddMemoryPressure is empty); the finalizers still run.
     /// </summary>
     internal static class NativeSize
     {
