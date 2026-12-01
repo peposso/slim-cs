@@ -185,7 +185,10 @@ namespace SlimCs
             {
                 var u = Type.GetType("Unity.Collections.LowLevel.Unsafe.UnsafeUtility, UnityEngine.CoreModule");
                 var m = u?.GetMethod("GetFieldOffset", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(FieldInfo) }, null);
-                return m == null || m.ReturnType != typeof(int) ? null : (Func<FieldInfo, int>)m.CreateDelegate(typeof(Func<FieldInfo, int>));
+                if (m == null || m.ReturnType != typeof(int)) return null;
+                var d = (Func<FieldInfo, int>)m.CreateDelegate(typeof(Func<FieldInfo, int>));
+                d(typeof(OneField).GetField(nameof(OneField.A))!); // the CoreModule loaded outside Unity: its native calls throw
+                return d;
             }
             catch (Exception) { return null; }
         }
