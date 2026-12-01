@@ -3,6 +3,7 @@
 // The same file is used by bench/SlimCs.Benchmarks and unity/SlimCs.Unity/Assets/Tests: keep the copies equal.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SlimCs.Workloads
 {
@@ -189,5 +190,52 @@ return s * 10000 + d.Count;
             foreach (var kv in d) s += (long)kv.Key * kv.Value;
             return s * 10000 + d.Count;
         }
+    }
+
+    /// <summary>LINQ on an int[1000], `n` rounds: one operator chain per entry (docs/PERF_NOTES.md: expanding LINQ into loops). Returns a checksum.</summary>
+    public static class LinqOps
+    {
+        const string Head = @"
+using System.Linq;
+using System.Collections.Generic;
+int[] a = new int[1000];
+uint x = 7;
+for (int i = 0; i < a.Length; i++) { x = x * 1664525 + 1013904223; a[i] = (int)((x >> 8) & 1023); }
+long s = 0;
+for (int r = 0; r < n; r++) ";
+
+        static int[] Data()
+        {
+            var a = new int[1000];
+            uint x = 7;
+            for (int i = 0; i < a.Length; i++) { x = x * 1664525 + 1013904223; a[i] = (int)((x >> 8) & 1023); }
+            return a;
+        }
+
+        static long Loop(int n, Func<int[], int, long> f) { var a = Data(); long s = 0; for (int r = 0; r < n; r++) s += f(a, r); return s; }
+
+        /// <summary>(name, script, native): the script's body after `for (...) ` is the same expression as the native lambda.</summary>
+        public static readonly (string Name, string Script, Func<int, long> Native)[] All =
+        {
+            ("Sum", Head + "s += a.Sum();\nreturn s;", n => Loop(n, (a, r) => a.Sum())),
+            ("SelectSum", Head + "s += a.Select(v => v * 2 + r).Sum();\nreturn s;", n => Loop(n, (a, r) => a.Select(v => v * 2 + r).Sum())),
+            ("WhereCount", Head + "s += a.Where(v => (v & 3) == (r & 3)).Count();\nreturn s;", n => Loop(n, (a, r) => a.Where(v => (v & 3) == (r & 3)).Count())),
+            ("First", Head + "s += a.First(v => v > 1000 - (r & 15));\nreturn s;", n => Loop(n, (a, r) => a.First(v => v > 1000 - (r & 15)))),
+            ("Aggregate", Head + "s += a.Aggregate(r, (acc, v) => acc ^ (v * 31));\nreturn s;", n => Loop(n, (a, r) => a.Aggregate(r, (acc, v) => acc ^ (v * 31)))),
+            ("WhereToList", Head + "s += a.Where(v => (v & 1) == (r & 1)).ToList().Count;\nreturn s;", n => Loop(n, (a, r) => a.Where(v => (v & 1) == (r & 1)).ToList().Count)),
+            ("SelectToArray", Head + "s += a.Select(v => v + r).ToArray()[r & 511];\nreturn s;", n => Loop(n, (a, r) => a.Select(v => v + r).ToArray()[r & 511])),
+            ("WhereToArray", Head + "s += a.Where(v => (v & 1) == (r & 1)).ToArray().Length;\nreturn s;", n => Loop(n, (a, r) => a.Where(v => (v & 1) == (r & 1)).ToArray().Length)),
+            // the same by hand: what an expansion into a loop would run
+            ("SelectSumLoop", Head + @"{ int t = 0; foreach (var v in a) t = checked(t + (v * 2 + r)); s += t; }
+return s;", n => Loop(n, (a, r) => a.Select(v => v * 2 + r).Sum())),
+            ("WhereCountLoop", Head + @"{ int c = 0; foreach (var v in a) if ((v & 3) == (r & 3)) c++; s += c; }
+return s;", n => Loop(n, (a, r) => a.Where(v => (v & 3) == (r & 3)).Count())),
+            ("AggregateLoop", Head + @"{ int acc = r; foreach (var v in a) acc = acc ^ (v * 31); s += acc; }
+return s;", n => Loop(n, (a, r) => a.Aggregate(r, (acc, v) => acc ^ (v * 31)))),
+            ("SelectToArrayLoop", Head + @"{ var b = new int[a.Length]; for (int i = 0; i < a.Length; i++) b[i] = a[i] + r; s += b[r & 511]; }
+return s;", n => Loop(n, (a, r) => a.Select(v => v + r).ToArray()[r & 511])),
+            ("WhereToArrayList", Head + @"{ var l = new List<int>(); foreach (var v in a) if ((v & 1) == (r & 1)) l.Add(v); s += l.ToArray().Length; }
+return s;", n => Loop(n, (a, r) => a.Where(v => (v & 1) == (r & 1)).ToArray().Length)),
+        };
     }
 }

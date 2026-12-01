@@ -205,6 +205,18 @@ namespace SlimCs.PerfTests
             SlimBindings.MissingAotHint = h => UnityEngine.Debug.LogWarning("[SlimCs] missing AotHint: " + h);
             UnityEngine.Debug.Log("[SlimCs] IL2CPP method pointers: " + SlimBindings.UseIl2CppMethodPointers);
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
+            // LINQ on int[1000] (Algorithms.cs LinqOps): the operators as called now vs the same written as loops
+            foreach (var (name, src, native) in SlimCs.Workloads.LinqOps.All)
+            {
+                var nat = native;
+                Map.Add("L" + name + ".Native", () => () => _sinkL = nat(200));
+                Map.Add("L" + name + ".SlimCs", () =>
+                {
+                    var f = SlimScript.Compile<int, long>("n", src);
+                    Assert.AreEqual(nat(200), f(200));
+                    return () => _sinkL = f(200);
+                });
+            }
         }
 
         static bool _nullChecked;

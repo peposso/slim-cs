@@ -127,6 +127,7 @@ static class Quick
         Work("Fnv", SlimCs.Workloads.Fnv.Script, n => SlimCs.Workloads.Fnv.Native(n), 100000);
         Work("Sieve", SlimCs.Workloads.Sieve.Script, n => SlimCs.Workloads.Sieve.Native(n), 2000000);
         Work("Dict", SlimCs.Workloads.DictCount.Script, n => SlimCs.Workloads.DictCount.Native(n), 200000);
+        foreach (var (name, src, native) in SlimCs.Workloads.LinqOps.All) Work("L." + name, src, native, 2000);
         // an unmodified OSS source as a script: MiniJSON parse + serialize (MiniJsonBench.g.cs)
         Work("MiniJson", SlimCs.Workloads.MiniJsonBench.Script, n => SlimCs.Workloads.MiniJsonBench.Native(n), 2000);
         // QoiSharp encode + decode of a 256x256 RGBA image (QoiBench.g.cs)
@@ -142,7 +143,7 @@ static class Quick
 
     static void Work<T>(string name, string script, Func<int, T> native, int n)
     {
-        if (Only != null && name != Only) return;
+        if (Only != null && name != Only && !name.StartsWith(Only + ".")) return;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var f = SlimScript.Compile<int, T>("n", script);
         double ms = sw.Elapsed.TotalMilliseconds;

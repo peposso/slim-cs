@@ -1641,3 +1641,22 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - ValueTask / ValueTask<T> はビルダーを使わず Task の経路で動かし、最後に包む（すぐ完了したら new ValueTask<T>(結果)）。
 
 - IL2CPP + async の builder: AsyncMethodBuilderAttribute は名前で探し、BuilderType はコンストラクタ引数（GetCustomAttributesData）から読む。UniTask は同名の internal コピーを持ち、IL2CPP のリンカーは誰も呼ばないプロパティの getter を削るため。Awaitable の入れ子の builder は link.xml の `UnityEngine.Awaitable*` で残す。
+
+## LINQ をループに展開すると速くなるか（2026-12-02、計測のみ）
+
+`Algorithms.cs` の `LinqOps`（int[1000] を 200 回）。IL2CPP Windows player、単位 ms。左は今の呼び出し、右は同じ処理をスクリプトでループに手書きしたもの。
+
+| 演算 | LINQ 本家 (native) | SlimCs: 本家呼び出し | SlimCs: 手書きループ |
+|---|---|---|---|
+| Aggregate | 2.53 | 4.13 | 0.53 |
+| Select+Sum | 1.13 | 2.20 | 0.68 |
+| Select+ToArray (配列確保して添字書き込み) | 1.83 | 2.89 | 0.75 |
+| Where+Count | 0.47 | 2.29 | 1.15 |
+| Where+ToArray (List に Add して最後に ToArray) | 1.30 | 3.59 | 2.10 |
+| Where+ToList | 1.12 | 3.39 | - |
+| Sum / First | 2.31 / 0.17 | 2.21 / 0.24 | - |
+
+- IL2CPP ではラムダを呼び戻す本家の LINQ 自体が遅く、手書きループは native の LINQ より速いことが多い（Aggregate 0.53 vs 2.53）。
+- 要素数の変わる `Where+ToArray` も List 経由で 3.59 → 2.10 と速くなった。int の場合、本家の集め方より、要素ごとのコールバックのコストのほうが効いている。
+- ラムダのない `Sum` と、早く抜ける `First` は、展開しても得るものがない。
+- .NET (JIT) でも同じ傾向だった（Aggregate 15.3 → 7.9、Select+ToArray 13.0 → 6.5、Where+ToArray 21.8 → 17.7、いずれも µs ではなく `quick` の ms）。
