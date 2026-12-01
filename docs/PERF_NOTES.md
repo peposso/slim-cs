@@ -1639,3 +1639,5 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - 状態はひな型の MemberwiseClone（Activator をやめた）。最初の実行は呼び出しの領域でそのまま走らせ、止まったときだけ写し出す（すぐ完了すれば写しは 0 回）。
   - Task はすぐ完了したら Task.FromResult / Task.CompletedTask（TaskCompletionSource は止まったときに初めて作る）。
   - ValueTask / ValueTask<T> はビルダーを使わず Task の経路で動かし、最後に包む（すぐ完了したら new ValueTask<T>(結果)）。
+
+- IL2CPP + async の builder: AsyncMethodBuilderAttribute は名前で探し、BuilderType はコンストラクタ引数（GetCustomAttributesData）から読む。UniTask は同名の internal コピーを持ち、IL2CPP のリンカーは誰も呼ばないプロパティの getter を削るため。Awaitable の入れ子の builder は link.xml の `UnityEngine.Awaitable*` で残す。
