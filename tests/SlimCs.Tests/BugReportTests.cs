@@ -27,6 +27,7 @@ public sealed class TrackedEnum : IEnumerable<int>
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
+[Collection("bindings")] // Vector3DistanceNoAlloc sets SlimBindings.UseGeneratedWrappers
 public class BugReportTests
 {
     [Fact]

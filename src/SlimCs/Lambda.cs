@@ -150,7 +150,12 @@ namespace SlimCs
             lam.Code = code; lam.S = s; lam.Refs = refs; lam.Pool = pool; lam.Entry = Entry; lam.P = ParamSlots; lam.R = ResultSlot; lam.Eh = Eh; lam.Nul = Compiler.NullableMask(ParamTypes, ReturnType);
             lam.Info = this; lam.HostTier = HostTier; lam.HostEntry = HostEntry;
             var d = Delegate.CreateDelegate(DelegateType, lam, _invoke!);
-            if (Envs != null) { _std = lam.Std().GetType() == DelegateType; _proto = lam.Copy(); } // closures: made again and again
+            if (Envs != null)
+            {
+                // closures: made again and again. The prototype keeps no frame (Create sets those fields on each copy)
+                _std = lam.Std().GetType() == DelegateType;
+                _proto = lam.Copy(); _proto.Code = null; _proto.S = null; _proto.Refs = null!; _proto.Pool = null!; _proto.Envs = null;
+            }
             return d;
         }
 
@@ -191,7 +196,10 @@ namespace SlimCs
         public readonly EnvLayout L;
         public bool Closed;
         // the values when closed: in the Env itself when they fit (up to 32 value bytes, 2 references), else arrays
-        Small _sv; object? _o0, _o1;
+#pragma warning disable CS0169 // (used through fixed: the compiler does not see it)
+        Small _sv;
+#pragma warning restore CS0169
+        object? _o0, _o1;
         // over 32 value bytes: a byte[]; over 2 references: an object?[] (its last element the byte[] when both)
         object? _x;
         byte[]? V => _x as byte[] ?? (_x is object?[] a && L.ValBytes > 32 ? (byte[])a[a.Length - 1]! : null);
@@ -336,7 +344,8 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.NoInlining)]
         void RunSwapped()
         {
-            var envs = Envs as Env[] ?? new[] { (Env)Envs! };
+            if (Envs is Env one) { RunSwapped1(one); return; }
+            var envs = (Env[])Envs!;
             var prev = new object?[envs.Length];
             for (int i = 0; i < envs.Length; i++)
             {
@@ -361,6 +370,22 @@ namespace SlimCs
                     Refs[slot] = p;
                     p?.Open(S, Refs);
                 }
+            }
+        }
+
+        /// <summary>RunSwapped for one Env (no arrays: a call of an older instance's closure allocates nothing).</summary>
+        void RunSwapped1(Env e)
+        {
+            int slot = e.L.EnvSlot;
+            var cur = Refs[slot] as Env;
+            if (cur != null && !cur.Closed) cur.Close(S, Refs);
+            e.Open(S, Refs); Refs[slot] = e;
+            try { VmHelpers.RunNested(Info, Code, S, Refs, Pool); }
+            finally
+            {
+                if (ReferenceEquals(Refs[slot], e) && !e.Closed) e.Close(S, Refs);
+                Refs[slot] = cur;
+                cur?.Open(S, Refs);
             }
         }
     }

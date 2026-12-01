@@ -301,6 +301,23 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeLoop(N), f(l));
                 return () => _sinkI = f(l);
             },
+            // escaping closures: one made per call (Env + Lam + delegate), called while current and after the next is made
+            ["Closure.Native"] = () => () =>
+            {
+                Func<int> Make(int k) { int c = k; return () => c++; }
+                int s = 0; Func<int> prev = Make(0);
+                for (int i = 0; i < 100_000; i++) { var f = Make(i); f(); s += f() + (prev() & 1); prev = f; }
+                _sinkI = s;
+            },
+            ["Closure.SlimCs"] = () =>
+            {
+                var g = SlimScript.Compile<int, int>("n", "Func<int> Make(int k) { int c = k; return () => c++; } int s = 0; Func<int> prev = Make(0); for (int i = 0; i < n; i++) { var f = Make(i); f(); s += f() + (prev() & 1); prev = f; } s");
+                Func<int> Make(int k) { int c = k; return () => c++; }
+                int e = 0; Func<int> pv = Make(0);
+                for (int i = 0; i < 100_000; i++) { var f = Make(i); f(); e += f() + (pv() & 1); pv = f; }
+                Assert.AreEqual(e, g(100_000));
+                return () => _sinkI = g(100_000);
+            },
             ["Generic.Native"] = () => () => { var l = new List<int>(); Func<int, int> f = x => x & 7; for (int i = 0; i < 100_000; i++) l.Add(f(i)); int s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; _sinkI = s; },
             ["Generic.SlimCs"] = () =>
             {

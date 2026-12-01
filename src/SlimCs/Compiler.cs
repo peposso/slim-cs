@@ -811,7 +811,9 @@ namespace SlimCs
             else { l.Slot = _localVal; l.Size = SlotBytes(t); _localVal += l.Size; if (_localVal > _maxVal) _maxVal = _localVal; }
             _val = Math.Max(_val, _localVal); _ref = Math.Max(_ref, _localRef);
             _outerMaxVal = Math.Max(_outerMaxVal, _localVal); _outerMaxRef = Math.Max(_outerMaxRef, _localRef);
-            if (!l.Fixed && _envs.Count > 0) EnvDeclared(l, IsRef(t));
+            if (l.Fixed) { }
+            else if (_envs.Count > 0) EnvDeclared(l, IsRef(t));
+            else if (_inlineDepth == 0 && _capturedNames != null && _capturedNames.Contains(name)) Pin(); // top level: one instance per run, its captured slots stay theirs (blocks, if, try, switch, for headers)
             _locals.Add(name, l);
             _scopeNames.Add(name);
             return l;

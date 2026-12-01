@@ -151,6 +151,8 @@ public class AllocTests
         SlimScript.Compile<int, long>("n", src);
         long kb = (GC.GetAllocatedBytesForCurrentThread() - a0) / 1024;
         _out.WriteLine($"compile: {kb} KB");
-        Assert.True(kb < 27 * 1024, $"compiling Stb allocated {kb} KB (budget 27 MB; 23 MB when this was last set)");
+        // SLIMCS_VERIFY_REUSE compiles twice to compare: its own budget
+        int budget = System.Environment.GetEnvironmentVariable("SLIMCS_VERIFY_REUSE") == "1" ? 40 : 27;
+        Assert.True(kb < budget * 1024, $"compiling Stb allocated {kb} KB (budget {budget} MB; 23 MB when this was last set)");
     }
 }
