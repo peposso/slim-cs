@@ -64,6 +64,8 @@ public class BugReportTests
     [InlineData("int F(int v) { foreach (var i in t) if (i == v) throw new Exception(\"x\"); return 0; } F(2)", true)]
     [InlineData("foreach (var i in t) new List<int> { 1 }.ForEach(x => throw new Exception(\"x\")); 0", true)]
     [InlineData("foreach (var i in t) { var o = (object)null; o.ToString(); } 0", true)]
+    [InlineData("new List<int> { 1 }.ForEach(_ => { foreach (var i in t) { object o = null; var s = \"\" + o.ToString(); } }); 0", true)]
+    [InlineData("Action a = () => { foreach (var i in t) { object o = null; var s = \"a\" + o; o.ToString(); } }; a(); 0", true)]
     [InlineData("foreach (var i in (IEnumerable<int>)t) { int z = 0; int y = 1 / z; } 0", true)]
     [InlineData("new List<int> { 1 }.ForEach(_ => { foreach (var i in t) { int.Parse(\"x\"); } }); 0", true)]
     [InlineData("Action a = () => { foreach (var i in t) { int.Parse(\"x\"); } }; a(); 0", true)]

@@ -351,7 +351,8 @@ with open(os.path.join(root, 'Op.g.cs'), 'w', newline='\n') as f:
     f.write('    }\n}\n')
 EH_ONLY = {'CallFin', 'RetFin', 'Throw', 'Rethrow'}  # only programs with `try` emit them, and those run on ExecEh
 
-POS = {'Ext', 'CallW', 'CallD', 'CallR', 'CallL', 'CallF', 'CastRef', 'NewArr', 'Throw'}
+# (HOST: they run host code, which may throw; one int store next to a call through an interface)
+POS = {'Ext', 'CallW', 'CallD', 'CallR', 'CallL', 'CallF', 'CastRef', 'NewArr', 'Throw'} | HOST
 
 def cases(indent, eh):
     out = []
