@@ -54,9 +54,13 @@ namespace SlimCs
         /// </summary>
         static (Type Builder, Type Result)? BuilderOf(Type t)
         {
-            System.Runtime.CompilerServices.AsyncMethodBuilderAttribute? a = null;
-            foreach (var o in t.GetCustomAttributes(typeof(System.Runtime.CompilerServices.AsyncMethodBuilderAttribute), false)) a = (System.Runtime.CompilerServices.AsyncMethodBuilderAttribute)o;
-            if (a?.BuilderType is not Type bt) return null;
+            // by name, as the C# compiler does: libraries for older frameworks (UniTask) declare their own internal copy of the attribute
+            // the constructor's argument, not the BuilderType property: IL2CPP's linker strips the getter nothing calls
+            Type? bt = null;
+            foreach (var d in t.GetCustomAttributesData())
+                if (d.AttributeType.FullName == "System.Runtime.CompilerServices.AsyncMethodBuilderAttribute" && d.ConstructorArguments.Count == 1)
+                    bt = d.ConstructorArguments[0].Value as Type;
+            if (bt == null) return null;
             if (bt.IsGenericTypeDefinition) { if (!t.IsGenericType) return null; bt = bt.MakeGenericType(t.GetGenericArguments()); }
             var sr = bt.GetMethod("SetResult");
             if (sr == null) return null;

@@ -1,0 +1,9 @@
+<!-- scripts reach these only by reflection (SlimCs binds by name): keep them in IL2CPP players -->
+<linker>
+  <assembly fullname="UniTask" preserve="all" />
+  <assembly fullname="UnityEngine.CoreModule">
+    <!-- the wildcard also keeps the nested builders (Awaitable/AwaitableAsyncMethodBuilder: AwaitOnCompleted is called by reflection) -->
+    <type fullname="UnityEngine.Awaitable*" preserve="all" />
+    <type fullname="UnityEngine.Time" preserve="all" />
+  </assembly>
+</linker>

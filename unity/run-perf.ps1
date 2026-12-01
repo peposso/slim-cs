@@ -29,6 +29,7 @@ param(
     [string] $Workloads = '',          # rutt: only these workloads (e.g. BinTrees,Fib), still filtered by -Only
     [switch] $All,                     # rutt: run every engine (slow: ~20 min)
     [string] $Base = '',               # rutt: build prev from src/ of this commit instead of keeping the previous cur
+    [int] $IdleMinutes = 10,           # utf: stop Unity when its log has not changed this long (a hung run)
     [ValidateSet('Normal', 'AboveNormal', 'High')] [string] $Priority = 'Normal'  # the player's process priority (High did not reduce the spread: docs/PERF_NOTES.md)
 )
 $ErrorActionPreference = 'Stop'
@@ -229,7 +230,19 @@ $argsList = @('-batchmode', '-projectPath', $proj, '-runTests', '-testPlatform',
     '-testResults', (Join-Path $results 'tests.xml'), '-perfTestResults', (Join-Path $results 'perf.json'),
     '-logFile', (Join-Path $results 'utf.log'), '-testCategory', '!Rutt')
 if ($Filter) { $argsList += @('-testFilter', $Filter) }
-$p = Start-Process $unityExe -ArgumentList $argsList -PassThru -Wait
+$p = Start-Process $unityExe -ArgumentList $argsList -PassThru
+# a test run that hangs (e.g. the runner never starts) prints nothing and never exits: stop it when the log goes quiet
+$utfLog = Join-Path $results 'utf.log'
+$idle = [TimeSpan]::FromMinutes($IdleMinutes)
+while (-not $p.WaitForExit(10000)) {
+    if ((Test-Path $utfLog) -and ((Get-Date) - (Get-Item $utfLog).LastWriteTime) -gt $idle) {
+        Write-Warning "utf.log not updated for $IdleMinutes min: stopping Unity (pid $($p.Id))"
+        Get-Content $utfLog -Tail 20 | Out-Host
+        & taskkill /T /F /PID $p.Id | Out-Null
+        $p.WaitForExit()
+        exit 3
+    }
+}
 $json = Join-Path $results 'perf.json'
 if (Test-Path $json) {
     $r = Get-Content $json -Raw | ConvertFrom-Json

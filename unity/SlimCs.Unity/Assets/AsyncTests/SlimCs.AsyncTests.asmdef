@@ -1,0 +1,22 @@
+{
+    "name": "SlimCs.AsyncTests",
+    "rootNamespace": "SlimCs.AsyncTests",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UniTask"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll",
+        "SlimCs.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
