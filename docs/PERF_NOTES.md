@@ -1626,3 +1626,7 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
   - リフレクションで呼んだホストのメソッド（struct の受け手、awaiter の GetResult）が投げた例外は TargetInvocationException に包まれる。catch の照合（HandleEh）で中身を取り出す。
   - IL2CPP（1 ラウンド）: 完了済みの Task を await する async 関数を 1 万回呼んで 32.4 ms（Native 2.1 ms、15 倍。1 回約 3.2 µs）。状態の生成（Activator.CreateInstance）、領域の写し、TaskCompletionSource、struct の awaiter の呼び出しが重い。改善の余地あり。
   - SynchronizationContext のないところで、続きがスレッドプールで走るのに、メインスレッドが VM の中にいると、同じフレームを 2 つのスレッドが触って壊れる（テストで再現）。Unity のメインスレッドでは起きない。USAGE.md に書いた。
+- async ラムダ（2026-12-02）: デリゲートの戻り値で決まる（void: async void、Task / Task<T>）。渡し先が決まらないとき（`Task.Run(async () => ...)`）は、コピーをコンパイルして Task / Task<T> を推論する（C# の自然な型）。
+  - async ラムダは呼び出しが返った後も続きが動くので、「呼ぶだけのローカル」や `ForEach` の引数でも、常にクロージャにする。状態は呼ばれた時点の Env を覚え、続きを実行するたびに RunSwapped と同じ入れ替えをする（ループの周ごとの変数を、ループが終わった後の続きが正しく読む）。
+  - オーバーロード: async ラムダは void / Task / Task<T> を返すデリゲートだけに合う。ブロックが `return 値;` を持てば Task<T>、持たなければ Task / void。Task と void の両方に合えば Task を選ぶ。ジェネリックメソッドの型引数は、async ラムダのコピーから推論する。
+  - 型引数を入れた後の引数の型が同じ候補（`Task.Run<T>(Func<T>)` と `Task.Run<T>(Func<Task<T>>)` が、どちらも `Func<Task<int>>`）は、C# と同じくより具体的なジェネリック定義を選ぶ（Better / MoreSpecific）。以前は先に見つかった方で、`Task<Task<int>>` が返っていた。

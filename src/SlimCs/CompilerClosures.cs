@@ -54,7 +54,7 @@ namespace SlimCs
                     case LambdaExpr le: lambdas.Add(le); break;
                     case NameExpr ne: nameUses.Add(ne); break;
                     case AssignExpr { Target: NameExpr an }: assigned.Add(an.Name); break;
-                    case DeclStmt ds: foreach (var v in ds.Vars) if (v.Init is LambdaExpr vl) lamLocals[v.Name] = vl; break;
+                    case DeclStmt ds: foreach (var v in ds.Vars) if (v.Init is LambdaExpr { IsAsync: false } vl) lamLocals[v.Name] = vl; break; // (an async lambda goes on after the call returns: never call-only)
                 }
             });
             if (lambdas.Count > 0)

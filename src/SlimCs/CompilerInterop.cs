@@ -575,7 +575,7 @@ namespace SlimCs
                 return ot == et || ot is ScriptClassType && ScriptTypes.Erase(ot) == et ? 3 : -1; // (ref a script object: as a ScriptObject)
             }
             if (arg is RefArgExpr) return -1;
-            if (arg is LambdaExpr lam) return LambdaFits(lam, param) ? 2 : -1;
+            if (arg is LambdaExpr lam) return LambdaFits(lam, param) ? (lam.IsAsync && InvokeOf(param)?.ReturnType == TVoid ? 1 : 2) : -1; // (an async lambda: Task over void, as C#)
             return ArgScore(arg, param);
         }
 
@@ -754,7 +754,39 @@ namespace SlimCs
                 if (ab && !ba) better = true;
                 else return false;
             }
+            if (!better && a is MethodInfo ma && b is MethodInfo mb && ma.IsGenericMethod && mb.IsGenericMethod)
+            {
+                // the same parameter types once closed: the more specific definition, as C# (Run<T>(Func<Task<T>>) over Run<T>(Func<T>))
+                var da = Params(ma.GetGenericMethodDefinition()); var db = Params(mb.GetGenericMethodDefinition());
+                bool more = false;
+                for (int i = 0; i < da.Length; i++)
+                {
+                    int c = MoreSpecific(da[i].ParameterType, db[i].ParameterType);
+                    if (c < 0) return false;
+                    if (c > 0) more = true;
+                }
+                return more;
+            }
             return better || (b.IsGenericMethod && !a.IsGenericMethod);
+        }
+
+        /// <summary>1: x is more specific than y (y a type parameter where x is not, or so in an argument), -1: less, 0: neither.</summary>
+        static int MoreSpecific(Type x, Type y)
+        {
+            if (x.IsGenericParameter) return y.IsGenericParameter ? 0 : -1;
+            if (y.IsGenericParameter) return 1;
+            if (x.IsGenericType && y.IsGenericType && x.GetGenericTypeDefinition() == y.GetGenericTypeDefinition())
+            {
+                var xa = x.GetGenericArguments(); var ya = y.GetGenericArguments();
+                int r = 0;
+                for (int i = 0; i < xa.Length; i++)
+                {
+                    int c = MoreSpecific(xa[i], ya[i]);
+                    if (c != 0) { if (r != 0 && r != c) return 0; r = c; }
+                }
+                return r;
+            }
+            return 0;
         }
 
         T? PickExact<T>(IList<T> candidates, List<Expr> args) where T : MethodBase
@@ -988,7 +1020,7 @@ namespace SlimCs
                 progress = false;
                 for (int i = 0; i < ps.Length; i++)
                 {
-                    if (!(args[i] is LambdaExpr lam) || lam.Body == null) continue;
+                    if (!(args[i] is LambdaExpr lam) || lam.Body == null && !lam.IsAsync) continue;
                     var pt = ps[i].ParameterType;
                     if (!pt.IsGenericType || !typeof(Delegate).IsAssignableFrom(pt.GetGenericTypeDefinition())) continue;
                     var inv = InvokeOf(pt.GetGenericTypeDefinition())!;
@@ -1006,7 +1038,10 @@ namespace SlimCs
                     if (!retT.ContainsGenericParameters || Subst(retT, map) is Type done && !done.ContainsGenericParameters) continue;
                     // the body sees the script's types (List<Enemy>: x is an Enemy, not a ScriptObject)
                     for (int k = 0; k < known.Length; k++) known[k] = ScriptArgFor(known[k], args);
-                    var bt = BindLambdaBodyCopy(lam, known);
+                    // (an async lambda: Task / Task<T> from a compiled copy, as C#'s natural type)
+                    Type? bt;
+                    if (lam.IsAsync) { try { bt = InferLambdaReturn(lam, known); } catch (SlimCsException) { bt = null; } }
+                    else bt = BindLambdaBodyCopy(lam, known);
                     if (bt == null || bt == TVoid) continue;
                     bt = ScriptTypes.Erase(bt);
                     if (!Unify(retT, bt, map)) return null;

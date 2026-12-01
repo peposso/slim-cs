@@ -51,10 +51,12 @@ public sealed class OneThread : System.Threading.SynchronizationContext
         try
         {
             var t = (Task)f()!;
+            var until = DateTime.UtcNow.AddSeconds(5);
             while (!t.IsCompleted)
             {
-                if (!ctx._q.TryTake(out var m, 5000)) throw new TimeoutException("no message in 5 s");
-                m.Item1(m.Item2);
+                // (Task.Run: the work is on the pool, nothing comes here: look at the Task again now and then)
+                if (ctx._q.TryTake(out var m, 10)) m.Item1(m.Item2);
+                else if (DateTime.UtcNow > until) throw new TimeoutException("not completed in 5 s");
             }
             return t;
         }
@@ -80,6 +82,15 @@ public class AsyncTests
     [InlineData("int n = 0; async Task<int> F() { try { await Task.Delay(1); return 5; } finally { n = 9; } } async Task<int> H() { int v = await F(); return v + n; } H()", 14)]
     // recursion: each call its own state
     [InlineData("async Task<int> Fib(int n) { if (n < 2) return n; await Task.Yield(); return await Fib(n - 1) + await Fib(n - 2); } Fib(10)", 55)]
+    // async lambdas: by the delegate type (Func<Task<int>>), or Task / Task<T> from the body (Task.Run)
+    [InlineData("Func<Task<int>> f = async () => { await Task.Yield(); return 5; }; f()", 5)]
+    [InlineData("Func<int, Task<int>> f = async x => await Task.FromResult(x) * 2; f(21)", 42)]
+    [InlineData("Task.Run(async () => { await Task.Delay(1); return 8; })", 8)]
+    // each iteration's variables, read by continuations that run after the loop ended
+    [InlineData("var ts = new List<Task<int>>(); foreach (var k in new[] { 1, 2, 3 }) { int sq = k * k; Func<Task<int>> f = async () => { await Task.Yield(); return sq * 10 + k; }; ts.Add(f()); } async Task<int> All() { int s = 0; foreach (var t in ts) s += await t; return s; } All()", 146)]
+    [InlineData("var ts = new List<Task<int>>(); for (int i = 0; i < 3; i++) { int j = i; ts.Add(((Func<Task<int>>)(async () => { await Task.Yield(); j += 100; await Task.Yield(); return j; }))()); } async Task<int> All() { int s = 0; foreach (var t in ts) s += await t; return s; } All()", 303)]
+    // async void lambdas given to a method that keeps no delegate still go on later
+    [InlineData("int total = 0; var gate = new TaskCompletionSource<int>(); new List<int> { 1, 2 }.ForEach(async x => { int y = x * 10; total += await gate.Task + y; }); gate.SetResult(1); async Task<int> F() { await Task.Yield(); return total; } F()", 32)]
     public void Values(string src, int expected)
     {
         Assert.Equal(expected, ((Task<int>)OneThread.Pump(() => SlimScript.Run(src))).Result);
@@ -138,5 +149,6 @@ public class AsyncTests
     [Theory]
     [InlineData("int F() { return await Task.FromResult(1); } 0")]
     [InlineData("async int F() { return 1; } 0")]
+    [InlineData("Func<int> f = () => await Task.FromResult(1); 0")]
     public void Errors(string src) => Assert.Throws<SlimCsException>(() => SlimScript.Run(src));
 }

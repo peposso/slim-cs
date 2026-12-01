@@ -22,6 +22,7 @@ namespace SlimCs
         protected int ItSlot;
         protected int State; // the code offset to go on from; -1: done
         protected byte[] V = null!; protected object?[] R = null!; // the region while stopped
+        Env?[]? _envs; // a closure's (an async lambda's): the scope instances it captured, put in the slots for each step
 
         /// <summary>A new one of info's function, the region as the call left it (made by MkIter / MkAsync).</summary>
         protected static ScriptCo New(LambdaInfo info, int* code, byte* s, object?[] refs, object?[] pool, int itSlot)
@@ -29,6 +30,12 @@ namespace SlimCs
             var it = (ScriptCo)Activator.CreateInstance(info.IterType!)!;
             it.Info = info; it._code = code; it._s = s; it._refs = refs; it._pool = pool; it.ItSlot = itSlot;
             it.State = info.IterEntry;
+            if (info.Envs is { } ls)
+            {
+                // the instances the call ran with (Lam.Invoke made them the slots' Envs): later steps run with them again
+                it._envs = new Env?[ls.Length];
+                for (int i = 0; i < ls.Length; i++) it._envs[i] = refs[ls[i].EnvSlot] as Env;
+            }
             return it;
         }
 
@@ -45,6 +52,40 @@ namespace SlimCs
 
         /// <summary>Runs the body from State until it stops (State: where to go on) or ends (State -1). Exceptions pass on.</summary>
         protected void Step()
+        {
+            if (_envs == null) { Step2(); return; }
+            // as Lam.RunSwapped: the captured instances' values into the slots (what the slots held is put back after)
+            byte* s = _s; var refs = _refs; var envs = _envs;
+            var prev = new Env?[envs.Length]; var keeps = new Env?[envs.Length];
+            for (int i = 0; i < envs.Length; i++)
+            {
+                var e = envs[i];
+                if (e == null) continue;
+                int slot = e.L.EnvSlot;
+                var cur = refs[slot] as Env;
+                prev[i] = cur;
+                if (ReferenceEquals(cur, e)) { if (e.Closed) e.Open(s, refs); continue; }
+                if (cur != null && !cur.Closed) cur.Close(s, refs);
+                else { keeps[i] = e.L.TakeSpare(); keeps[i]!.Close(s, refs); }
+                e.Open(s, refs); refs[slot] = e;
+            }
+            try { Step2(); }
+            finally
+            {
+                for (int i = envs.Length - 1; i >= 0; i--)
+                {
+                    var e = envs[i];
+                    if (e == null || ReferenceEquals(prev[i], e)) continue;
+                    int slot = e.L.EnvSlot;
+                    if (ReferenceEquals(refs[slot], e) && !e.Closed) e.Close(s, refs);
+                    refs[slot] = prev[i];
+                    if (keeps[i] is Env k) { k.Open(s, refs); e.L.Spare = k; }
+                    else prev[i]!.Open(s, refs);
+                }
+            }
+        }
+
+        void Step2()
         {
             var info = Info;
             if (info.Disposed) ScriptProgram.ThrowDisposed();

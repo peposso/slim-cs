@@ -70,7 +70,39 @@ namespace SlimCs
                 if (pt.IsByRef || !IsSupported(pt)) return false;
                 if (lam.Params[i].Type != null && lam.Params[i].Type != pt) return false;
             }
+            if (lam.IsAsync)
+            {
+                // void / Task / Task<T> only; a block that returns a value: Task<T>, one that does not: Task / void (an `=> e` body: either)
+                var r = inv.ReturnType;
+                bool generic = r.IsGenericType && r.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.Task<>);
+                if (r != TVoid && r != typeof(System.Threading.Tasks.Task) && !generic) return false;
+                if (lam.Block != null && AsyncReturnsValue(lam.Block) != generic) return false;
+            }
             return true;
+        }
+
+        /// <summary>The block has `return value;` (not in a lambda or local function inside it).</summary>
+        static bool AsyncReturnsValue(Stmt block)
+        {
+            bool found = false;
+            void Look(object? n)
+            {
+                if (found || n == null) return;
+                switch (n)
+                {
+                    case ReturnStmt { Value: { } }: found = true; return;
+                    case LambdaExpr _: case FuncDeclStmt _: return;
+                    case BlockStmt b: foreach (var s in b.Body) Look(s); return;
+                    case IfStmt i: Look(i.Then); Look(i.Else); return;
+                    case WhileStmt w: Look(w.Body); return;
+                    case ForStmt f: Look(f.Body); return;
+                    case ForeachStmt fe: Look(fe.Body); return;
+                    case TryStmt t: Look(t.Try); foreach (var c in t.Catches) Look(c.Body); Look(t.Finally); return;
+                    case SwitchStmt sw: foreach (var sec in sw.Sections) foreach (var x in sec.Body) Look(x); return;
+                }
+            }
+            Look(block);
+            return found;
         }
 
         static bool LambdaParamsTyped(LambdaExpr lam)
@@ -166,7 +198,7 @@ namespace SlimCs
             bool intoLocal = _lamIntoLocal;
             if (!intoLocal) _anonLambda = true;
             _lamIntoLocal = false; // a lambda inside this one is not the variable's
-            info.Envs = _lamNoEscape ? null : ClosureEnvs(lam, true, intoLocal ? _lamLocalName : null);
+            info.Envs = _lamNoEscape && !lam.IsAsync ? null : ClosureEnvs(lam, true, intoLocal && !lam.IsAsync ? _lamLocalName : null); // (an async lambda outlives the call: a closure)
             _lamNoEscape = false; // (not the lambdas inside it)
             int cacheSlot = CompileLambda(lam, info);
             Emit(info.Envs != null ? Op.MkClosure : Op.MkLambda, dst, PoolIndex(info), cacheSlot);
@@ -193,11 +225,11 @@ namespace SlimCs
             var saved = (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef);
             var savedEh = (_fins, _catchEx, _owner);
             var savedFn = (_curFn, _curBaseVal, _curBaseRef);
-            var savedIter = (_itSlot, _iterElem, _asyncIt, _asyncCont, _asyncRet);
+            var savedIter = (_itSlot, _iterElem, _asyncIt, _asyncCont, _asyncRet, _asyncInferring);
+            _asyncInferring = false;
             _itSlot = -1; _asyncIt = -1; // (a lambda inside an iterator / async body is not the iterator / async function)
             bool iter = !infer && IsIterator(lam);
             bool asy = !infer && lam.IsAsync;
-            if (lam.IsAsync && infer) throw new SlimCsException("async 関数には戻り値の型を書きます", lam.Pos);
             var savedInPlace = _inPlace;
             _inPlace = InPlaceNames((object?)lam.Block ?? lam.Body, _mutating);
             var savedNoRecycle = _noRecycle;
@@ -276,7 +308,8 @@ namespace SlimCs
                         }
                 EndStatement();
             }
-            if (infer)
+            if (infer && lam.IsAsync) InferAsync(lam);
+            else if (infer)
             {
                 if (lam.Body != null)
                 {
@@ -318,7 +351,7 @@ namespace SlimCs
             (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef) = saved;
             (_fins, _catchEx, _owner) = savedEh;
             (_curFn, _curBaseVal, _curBaseRef) = savedFn;
-            (_itSlot, _iterElem, _asyncIt, _asyncCont, _asyncRet) = savedIter;
+            (_itSlot, _iterElem, _asyncIt, _asyncCont, _asyncRet, _asyncInferring) = savedIter;
             _inPlace = savedInPlace;
             _noRecycle = savedNoRecycle;
             (_recycleSlots, _recycleParams) = savedRecycleSlots;

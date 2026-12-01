@@ -22,6 +22,7 @@ namespace SlimCs
     {
         int _asyncIt = -1, _asyncCont = -1; // the async function being compiled: its state's slot, the continuation's
         Type? _asyncRet; // its result type (null: Task / void)
+        bool _asyncInferring; Type? _asyncInferred; // an async lambda's type from its body (InferAsync): the type of its returns
 
         sealed class AwaitPlan
         {
@@ -72,10 +73,31 @@ namespace SlimCs
             Barrier();
         }
 
+        /// <summary>
+        /// The type of an async lambda with no delegate type to go by (Task.Run(async () => ...)): Task, or Task&lt;T&gt; when it
+        /// returns T (as C#'s natural type). The code is thrown away (InferLambdaReturn).
+        /// </summary>
+        void InferAsync(LambdaExpr lam)
+        {
+            var it = Declare("$it" + _hidden++, typeof(object), lam.Pos);
+            var cont = Declare("$cont" + _hidden++, typeof(Action), lam.Pos);
+            var saved = (_asyncIt, _asyncCont, _asyncRet, _asyncInferring, _asyncInferred);
+            _asyncIt = it.Slot; _asyncCont = cont.Slot; _asyncRet = null; _asyncInferring = true; _asyncInferred = null;
+            try
+            {
+                if (lam.Body != null) { var bt = Bind(lam.Body); _asyncInferred = bt == TVoid ? null : bt; }
+                else Statement(lam.Block!);
+                var r = _asyncInferred == TNull ? typeof(object) : _asyncInferred;
+                _inferred = r == null ? typeof(Task) : typeof(Task<>).MakeGenericType(ScriptTypes.Erase(r));
+            }
+            finally { (_asyncIt, _asyncCont, _asyncRet, _asyncInferring, _asyncInferred) = saved; }
+        }
+
         /// <summary>`return e;` / `return;` in an async function: the Task's result, then out (after the finally blocks, as return).</summary>
         void AsyncReturn(Expr? value, int pos)
         {
             int slot = -1;
+            if (_asyncInferring) { if (value != null) _asyncInferred ??= Bind(value); EndStatement(); return; }
             if (value != null)
             {
                 if (_asyncRet == null) throw new SlimCsException("Task / void の async 関数の return に値は書けません", pos);

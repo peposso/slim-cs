@@ -1666,7 +1666,7 @@ namespace SlimCs
         internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)new Parser(lam.Tokens!)
         {
             _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new ScopedSet(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
-        }.Lambda();
+        }.Lambda(lam.IsAsync);
 
         /// <summary>A fresh copy of a function's `=> expr` body (the AST of one use is bound in place: it cannot be shared).</summary>
         internal static BlockStmt ReparseBlock(LambdaExpr lam) => (BlockStmt)new Parser(lam.Tokens!)
@@ -1829,6 +1829,7 @@ namespace SlimCs
         {
             Compiler.EnoughStack(Cur.Pos); // (`a ? b : c ? ...` and `x = y = ...` nest through here, past Enter's count)
             if (IsLambdaStart()) return Lambda();
+            if (Cur.Kind == Tk.Ident && Cur.Text == "async" && IsLambdaStart(1)) { Next(); return Lambda(true); } // `async () => ...`
             var left = Conditional();
             if (Cur.Kind == Tk.Punct && AssignOps.Contains(Cur.Text))
             {
@@ -1854,11 +1855,11 @@ namespace SlimCs
         bool IsPunct(int k, string t) => Peek(k).Kind == Tk.Punct && Peek(k).Text == t;
 
         /// <summary>`x =>` or `( ... ) =>` where the parentheses hold nothing, names, or typed names.</summary>
-        bool IsLambdaStart()
+        bool IsLambdaStart(int at = 0)
         {
-            if (Cur.Kind == Tk.Ident && IsPunct(1, "=>")) return true;
-            if (!Is("(")) return false;
-            int k = 1, depth = 1;
+            if (Peek(at).Kind == Tk.Ident && IsPunct(at + 1, "=>")) return true;
+            if (!IsPunct(at, "(")) return false;
+            int k = at + 1, depth = 1;
             while (depth > 0)
             {
                 var t = Peek(k);
@@ -1875,11 +1876,11 @@ namespace SlimCs
             return IsPunct(k, "=>");
         }
 
-        Expr Lambda()
+        Expr Lambda(bool isAsync = false)
         {
             var sd = _declared; int md = sd?.Mark ?? 0;
-            bool outerAsync = _inAsync; _inAsync = false; // (an async lambda: not yet)
-            try { return Lambda2(); }
+            bool outerAsync = _inAsync; _inAsync = isAsync; // its own body: await only in an async one
+            try { var lam = (LambdaExpr)Lambda2(); lam.IsAsync = isAsync; return lam; }
             finally { _inAsync = outerAsync; if (sd != null) { sd.Restore(md); _declared = sd; } }
         }
 
