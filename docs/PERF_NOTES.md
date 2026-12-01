@@ -1659,4 +1659,4 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - IL2CPP ではラムダを呼び戻す本家の LINQ 自体が遅く、手書きループは native の LINQ より速いことが多い（Aggregate 0.53 vs 2.53）。
 - 要素数の変わる `Where+ToArray` も List 経由で 3.59 → 2.10 と速くなった。int の場合、本家の集め方より、要素ごとのコールバックのコストのほうが効いている。
 - ラムダのない `Sum` と、早く抜ける `First` は、展開しても得るものがない。
-- .NET (JIT) でも同じ傾向だった（Aggregate 15.3 → 7.9、Select+ToArray 13.0 → 6.5、Where+ToArray 21.8 → 17.7、いずれも µs ではなく `quick` の ms）。
+- .NET (JIT) でも同じ傾向だった（Aggregate 15.3 → 7.9、Select+ToArray 13.0 → 6.5、Where+ToArray 21.8 → 17.7、単位は `quick` の ms）。
