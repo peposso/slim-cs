@@ -27,6 +27,8 @@ public class IteratorTests
     [InlineData("IEnumerable<Func<int>> Fs() { for (int i = 0; i < 3; i++) { int j = i * 10; yield return () => j; } } var l = Fs().ToList(); l[0]() + l[1]() * 2 + l[2]() * 3", 80)]
     // an iterator of a class's method sees the object
     [InlineData("class Bag { public int[] Items = new[] { 3, 4 }; public IEnumerable<int> Twice() { foreach (var x in Items) { yield return x; yield return x; } } } new Bag().Twice().Sum()", 14)]
+    // a try / catch in an iterator body (not around a yield): its handler found when the body goes on mid-way
+    [InlineData("IEnumerable<int> F() { yield return 1; int r; try { throw new Exception(); } catch (Exception) { r = 2; } yield return r; } F().Sum()", 3)]
     public void Values(string src, int expected)
     {
         var full = "using System.Linq; using System.Collections;\n" + src;

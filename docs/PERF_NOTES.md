@@ -1621,3 +1621,8 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - yield（イテレーター、2026-12-02）: イテレーター関数を呼ぶと `MkIter` が ScriptIter<T> を作り、関数の領域（引数が入った状態）を写して返す。本体は MoveNext で、止まった位置から VM のループを回す（`IterYield` で値と再開位置を記録して RetF で抜ける）。止まるたびに領域を写し出し、再開時に写し入れる。そのときに関数が実行中（Busy）か、関数の中にクロージャの Env があれば、元の中身を退避して後で戻す（再帰の Save / Restore と同じ）。どちらでもなければ退避は省く（IL2CPP で -27%）。
   - IL2CPP（3 ラウンド）: `foreach` で 10 万要素の `Iter` ワークロード 8.4 ms（Native 0.52 ms、16 倍。1 要素約 84 ns: 領域の写し 2 回 + VM のループの出入り + インターフェイス経由の MoveNext / Current）。
   - ScriptIter<T> は MakeGenericType で作る。IL2CPP でも int で動いた（フルジェネリック共有）。
+- async / await（2026-12-02）: yield と同じ仕組み（ScriptCo: 関数の領域を写し出して止まり、写し入れて続ける）。async 関数を呼ぶと `MkAsync` が状態（ScriptAsync<T>）を作り、最初に止まるまでその場で実行して Task を返す。`await e` はスクリプトのコードとしてコンパイルする（穴の式 HoleExpr を受け手にした GetAwaiter / IsCompleted / OnCompleted / GetResult の呼び出し）ので、拡張メソッドの GetAwaiter や struct の awaiter も C# と同じに扱える。OnCompleted に渡す続きは状態の `Go`（実行中に呼ばれたら、止まった後にもう一度回す）。Task は本体がフレームから出た後に完了させる（続きがスクリプトを再び動かしうるため）。
+  - 止まった関数を途中から続けるとき、例外ハンドラの持ち主はループの開始位置ではなく関数の入口（ExecEh の owner 引数）。以前はイテレーターの中の try / catch も、再開した後は見つからなかった。
+  - リフレクションで呼んだホストのメソッド（struct の受け手、awaiter の GetResult）が投げた例外は TargetInvocationException に包まれる。catch の照合（HandleEh）で中身を取り出す。
+  - IL2CPP（1 ラウンド）: 完了済みの Task を await する async 関数を 1 万回呼んで 32.4 ms（Native 2.1 ms、15 倍。1 回約 3.2 µs）。状態の生成（Activator.CreateInstance）、領域の写し、TaskCompletionSource、struct の awaiter の呼び出しが重い。改善の余地あり。
+  - SynchronizationContext のないところで、続きがスレッドプールで走るのに、メインスレッドが VM の中にいると、同じフレームを 2 つのスレッドが触って壊れる（テストで再現）。Unity のメインスレッドでは起きない。USAGE.md に書いた。

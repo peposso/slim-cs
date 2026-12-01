@@ -77,6 +77,7 @@ namespace SlimCs
     /// <summary>`x => e`, `(a, b) => { ... }`, `(int x) => e`. Typed by the delegate parameter it is passed to.</summary>
     internal sealed class LambdaExpr : Expr
     {
+        public bool IsAsync; // `async`: its body may await (Compiler.Async)
         public List<(string Name, string? TypeName, Type? Type, int Pos)> Params = new List<(string, string?, Type?, int)>();
         public Expr? Body; public Stmt? Block;
         public Type? DelegateType;

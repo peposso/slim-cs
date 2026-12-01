@@ -964,7 +964,8 @@ namespace SlimCs
 
         bool IsFuncDecl()
         {
-            int k = Cur.Kind == Tk.Ident && Cur.Text == "static" ? 1 : 0;
+            int k = 0;
+            while (Peek(k).Kind == Tk.Ident && (Peek(k).Text == "static" || Peek(k).Text == "async") && Peek(k + 1).Kind != Tk.Punct) k++;
             _declHead = true;
             try { k = Peek(k).Kind == Tk.Keyword && Peek(k).Text == "void" ? k + 1 : SkipTypeName(k); }
             finally { _declHead = false; }
@@ -999,7 +1000,16 @@ namespace SlimCs
             return fd;
         }
 
+        bool _inAsync; // in the body of an async function: `await e` is an await (else a name)
+
         FuncDeclStmt FuncDecl2()
+        {
+            bool outerAsync = _inAsync;
+            try { return FuncDecl2b(); }
+            finally { _inAsync = outerAsync; }
+        }
+
+        FuncDeclStmt FuncDecl2b()
         {
             var outerSpans = _spans; var outerCells = _cells;
             var outerRefs = _refs;
@@ -1010,14 +1020,16 @@ namespace SlimCs
 
         FuncDeclStmt FuncDecl3()
         {
-            if (Cur.Kind == Tk.Ident && Cur.Text == "static") Next();
+            bool isAsync = false;
+            while (Cur.Kind == Tk.Ident && (Cur.Text == "static" || Cur.Text == "async") && Peek(1).Kind != Tk.Punct) { if (Cur.Text == "async") isAsync = true; Next(); }
+            _inAsync = isAsync;
             var fd = new FuncDeclStmt { Pos = Cur.Pos };
             if (Cur.Kind == Tk.Keyword && Cur.Text == "void") { Next(); fd.IsVoid = true; }
             else { _declHead = true; try { TypeRef(out fd.ReturnType, out fd.ReturnTypeName); } finally { _declHead = false; } }
             var name = Next();
             fd.Name = name.Text;
             fd.Pos = name.Pos;
-            var lam = fd.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
+            var lam = fd.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p, IsAsync = isAsync };
             Expect("(");
             var prologue = new List<Stmt>();
             if (Cur.Text == "this" && Cur.Kind != Tk.Literal && !IsPunct(1, ".") && !IsPunct(1, ",") && !IsPunct(1, ")")) { Next(); fd.IsExtension = true; }
@@ -1504,6 +1516,7 @@ namespace SlimCs
             if (Cur.Kind == Tk.Keyword)
                 return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipBrackets(SkipNullable(1))).Kind == Tk.Ident;
             if (Cur.Kind != Tk.Ident) return false;
+            if (_inAsync && Cur.Text == "await") return false; // `await x;` in an async function: an await, not a declaration
             // TypeName(.Ident)*(<args>)?([])* Ident ( '=' | ';' | ',' )
             int k = SkipTypeName(0) - 1;
             if (k < 0 || Peek(k + 1).Kind != Tk.Ident) return false;
@@ -1865,8 +1878,9 @@ namespace SlimCs
         Expr Lambda()
         {
             var sd = _declared; int md = sd?.Mark ?? 0;
+            bool outerAsync = _inAsync; _inAsync = false; // (an async lambda: not yet)
             try { return Lambda2(); }
-            finally { if (sd != null) { sd.Restore(md); _declared = sd; } }
+            finally { _inAsync = outerAsync; if (sd != null) { sd.Restore(md); _declared = sd; } }
         }
 
         Expr Lambda2()
@@ -2104,6 +2118,15 @@ namespace SlimCs
         Expr Unary2()
         {
             var tok = Cur;
+            if (_inAsync && tok.Kind == Tk.Ident && tok.Text == "await" && !(Peek(1).Kind == Tk.Punct && Peek(1).Text != "(" && Peek(1).Text != "!" && Peek(1).Text != "-"))
+            {
+                // `await e`: a call of $await (Compiler.Async)
+                Next();
+                var operand = Unary();
+                var aw = new CallExpr { Pos = tok.Pos, Callee = new NameExpr { Pos = tok.Pos, Name = "$await" } };
+                aw.Args.Add(operand);
+                return aw;
+            }
             if (tok.Kind == Tk.Punct)
             {
                 switch (tok.Text)

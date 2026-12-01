@@ -1164,6 +1164,8 @@ namespace SlimCs
                     return BindOfNameExpr(n);
                 case MemberExpr me:
                     return BindMember(me);
+                case CallExpr aw when IsAwait(aw): // (CompilerAsync)
+                    return BindAwait(aw);
                 case CallExpr ce2:
                     return BindOfCallExpr(ce2);
                 case StructCopyExpr sce:
@@ -1845,6 +1847,9 @@ namespace SlimCs
                     return;
                 case SpanIndexExpr si:
                     IntoOfSpanIndexExpr(si, dst, type, e);
+                    return;
+                case CallExpr aw when IsAwait(aw):
+                    IntoAwait(aw, dst);
                     return;
                 case CallExpr call when call.Branches != null:
                     EmitVirtualCall(call, dst);
@@ -2682,6 +2687,9 @@ namespace SlimCs
                     else if (r.Value != null) Into(r.Value, -1);
                     EndStatement();
                     EmitJump(Op.Jmp, ir.End);
+                    return;
+                case ReturnStmt ar when _asyncIt >= 0: // (CompilerAsync)
+                    AsyncReturn(ar.Value, ar.Pos);
                     return;
                 case ReturnStmt r:
                     if (InferTop)

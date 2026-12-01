@@ -299,9 +299,10 @@ namespace SlimCs
         /// <summary>Same VM with try/catch around the dispatch loop: only programs that contain `try` use it.</summary>
         [Il2CppSetOption(Option.NullChecks, false)]
         [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
-        public static void ExecEh(int* code, byte* s, object?[] refs, object?[] pool, int entry, EhEntry[] eh)
+        public static void ExecEh(int* code, byte* s, object?[] refs, object?[] pool, int entry, EhEntry[] eh, int owner = -1)
         {
             int* ip = code + entry;
+            if (owner < 0) owner = entry; // the body whose handlers apply (a stopped iterator / async function goes on mid-body: ScriptCo)
             int baseH = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!).StackOffset; // calls made in this loop sit above
             while (true)
             {
@@ -593,7 +594,7 @@ namespace SlimCs
                 catch (System.Exception ex)
                 {
                     int at = (int)(ip - code);
-                    int h = VmHelpers.HandleEh(eh, entry, at, ex, refs, pool, baseH);
+                    int h = VmHelpers.HandleEh(eh, owner, at, ex, refs, pool, baseH);
                     if (h < 0) { *(int*)(s - 24) = at; throw; }
                     ip = code + h;
                 }
@@ -653,6 +654,9 @@ namespace SlimCs
                 case 39: VmHelpers.MkIter(s, refs, pool, ip[1], ip[2], ip[3]); return ip + 4;
                 case 40: VmHelpers.IterYield(s, refs, ip[1], ip[2], ip[3]); return ip + 4;
                 case 41: VmHelpers.IterEnd(refs, ip[1]); return ip + 2;
+                case 42: VmHelpers.MkAsync(s, refs, pool, ip[1], ip[2], ip[3], ip[4]); return ip + 5;
+                case 43: VmHelpers.AsyncAwait(refs, ip[1], ip[2]); return ip + 3;
+                case 44: VmHelpers.AsyncDone(s, refs, ip[1], ip[2]); return ip + 3;
                 default: VmHelpers.BadOpcode(1000 + *ip); return ip;
             }
         }

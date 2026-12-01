@@ -193,9 +193,11 @@ namespace SlimCs
             var saved = (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef);
             var savedEh = (_fins, _catchEx, _owner);
             var savedFn = (_curFn, _curBaseVal, _curBaseRef);
-            var savedIter = (_itSlot, _iterElem);
-            _itSlot = -1; // (a lambda inside an iterator body is not the iterator)
+            var savedIter = (_itSlot, _iterElem, _asyncIt, _asyncCont, _asyncRet);
+            _itSlot = -1; _asyncIt = -1; // (a lambda inside an iterator / async body is not the iterator / async function)
             bool iter = !infer && IsIterator(lam);
+            bool asy = !infer && lam.IsAsync;
+            if (lam.IsAsync && infer) throw new SlimCsException("async 関数には戻り値の型を書きます", lam.Pos);
             var savedInPlace = _inPlace;
             _inPlace = InPlaceNames((object?)lam.Block ?? lam.Body, _mutating);
             var savedNoRecycle = _noRecycle;
@@ -285,6 +287,7 @@ namespace SlimCs
                 else Statement(lam.Block!);
                 _inferred = _result == null ? TVoid : _result == TNull ? typeof(object) : _result;
             }
+            else if (asy) AsyncBody(lam, info, ret);
             else if (lam.Body != null)
             {
                 if (ret == TVoid)
@@ -304,7 +307,7 @@ namespace SlimCs
             Mark(_end);
             int retAt = _code.Count;
             Emit(Op.RetF);
-            if (!infer && !iter) HostCopy(entry, info); // (an iterator's call only makes it: the general path)
+            if (!infer && !iter && !asy) HostCopy(entry, info); // (an iterator's call only makes it: the general path)
             // Jmp to the RetF => RetJ (after HostCopy: the copy keeps its Jmp to its own Ret)
             foreach (int p in _jmps)
                 if (p >= entry && p < retAt && _code[p] == Op.Jmp && _code[p + 1] == retAt) _code[p] = Op.RetJ;
@@ -315,7 +318,7 @@ namespace SlimCs
             (_result, _void, _sawVoidReturn, _end, _loops, _resVal, _resRef, _localVal, _val, _localRef, _ref, _outerMaxVal, _outerMaxRef, _lamVal, _lamRef) = saved;
             (_fins, _catchEx, _owner) = savedEh;
             (_curFn, _curBaseVal, _curBaseRef) = savedFn;
-            (_itSlot, _iterElem) = savedIter;
+            (_itSlot, _iterElem, _asyncIt, _asyncCont, _asyncRet) = savedIter;
             _inPlace = savedInPlace;
             _noRecycle = savedNoRecycle;
             (_recycleSlots, _recycleParams) = savedRecycleSlots;
@@ -631,7 +634,7 @@ namespace SlimCs
                     break;
                 }
             // `=> expr` without calls, assignments or outside names: calls compile the expression in place
-            if (lam.BodyStart >= 0 && lam.Body != null && !fd.IsVoid && !(Environment.GetEnvironmentVariable("SLIMCS_NOINLINE") is string ni && (ni == "1" || Array.IndexOf(ni.Split(','), fd.Name) >= 0)))
+            if (lam.BodyStart >= 0 && lam.Body != null && !fd.IsVoid && !lam.IsAsync && !(Environment.GetEnvironmentVariable("SLIMCS_NOINLINE") is string ni && (ni == "1" || Array.IndexOf(ni.Split(','), fd.Name) >= 0)))
             {
                 var names = new HashSet<string>();
                 foreach (var p in lam.Params) names.Add(p.Name);
@@ -706,6 +709,7 @@ namespace SlimCs
             var lam = fd.Lambda;
             why = null;
             if (IsIterator(lam)) { why = "an iterator (yield)"; return false; }
+            if (lam.IsAsync) { why = "async"; return false; }
             if (lam.Block == null)
             {
                 // `=> e` with calls / assignments: compiled in place like { return e; } (Parser.ReparseBody)

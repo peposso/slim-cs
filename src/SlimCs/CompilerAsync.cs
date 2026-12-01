@@ -1,0 +1,139 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace SlimCs
+{
+    /// <summary>
+    /// async / await. An async function (Task, Task&lt;T&gt; or void) compiles as an iterator does (CompilerIterators):
+    ///   entry:  MkAsync result info it cont   (the state, the region as the call left it; runs the body to its first stop)
+    ///           Jmp end                       (the call returns the Task)
+    ///   body:   ...
+    ///           AsyncDone it value; RetF      (return, or the end: value -1)
+    /// `await e` (a call of $await from the parser) is script code on hidden slots, so any awaitable works as in C#
+    /// (GetAwaiter as an instance or extension method, a struct or class awaiter):
+    ///           a = e.GetAwaiter()
+    ///           if (!a.IsCompleted) { a.OnCompleted(cont); AsyncAwait it resume; RetF }   (cont: the state's Go)
+    ///   resume: dst = a.GetResult()
+    /// The temps of the expression around the await stay in the region (it is copied out and back with them).
+    /// Not yet: async lambdas, ValueTask / UniTask / Awaitable as the return type (they are awaitable).
+    /// </summary>
+    internal sealed partial class Compiler
+    {
+        int _asyncIt = -1, _asyncCont = -1; // the async function being compiled: its state's slot, the continuation's
+        Type? _asyncRet; // its result type (null: Task / void)
+
+        sealed class AwaitPlan
+        {
+            public HoleExpr Value = null!, Awaiter = null!, Cont = null!;
+            public CallExpr GetAwaiter = null!, OnCompleted = null!, GetResult = null!;
+            public MemberExpr IsCompleted = null!;
+            public Type AwaiterType = null!;
+        }
+        readonly Dictionary<CallExpr, AwaitPlan> _awaits = new Dictionary<CallExpr, AwaitPlan>();
+
+        static bool IsAwait(CallExpr c) => c.Callee is NameExpr { Name: "$await" };
+
+        /// <summary>The result type of an async function returning t (TVoid: none), or null: not one async can return.</summary>
+        static Type? AsyncResult(Type t, out bool isVoid)
+        {
+            isVoid = t == TVoid;
+            if (isVoid || t == typeof(Task)) return TVoid;
+            if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(Task<>)) return t.GetGenericArguments()[0];
+            return null;
+        }
+
+        /// <summary>CompileLambda: the body of an async function (see the class summary).</summary>
+        void AsyncBody(LambdaExpr lam, LambdaInfo info, Type ret)
+        {
+            var res = AsyncResult(ScriptTypes.Erase(ret), out bool isVoid) ?? throw new SlimCsException("async 関数は Task / Task<T> / void を返します", lam.Pos);
+            if (IsScriptStruct(res)) throw new SlimCsException("スクリプトの struct を返す async 関数は未対応です", lam.Pos);
+            var it = Declare("$it" + _hidden++, typeof(object), lam.Pos);
+            var cont = Declare("$cont" + _hidden++, typeof(Action), lam.Pos);
+            EndStatement();
+            Emit(Op.MkAsync, isVoid ? -1 : _resRef, PoolIndex(info), it.Slot, cont.Slot);
+            EmitJump(Op.Jmp, _end);
+            Barrier();
+            info.IterEntry = _code.Count;
+            info.IterType = typeof(ScriptAsync<>).MakeGenericType(res == TVoid ? typeof(object) : ScriptTypes.Erase(res));
+            info.IterRef = res == TVoid || IsRef(res);
+            info.AsyncVoid = isVoid;
+            var saved = (_asyncIt, _asyncCont, _asyncRet, _itSlot);
+            _asyncIt = it.Slot; _asyncCont = cont.Slot; _asyncRet = res == TVoid ? null : res; _itSlot = -1;
+            try
+            {
+                if (lam.Block != null) Statement(lam.Block);
+                else if (_asyncRet != null) AsyncReturn(lam.Body!, lam.Body!.Pos);
+                else { Bind(lam.Body!); Into(lam.Body!, -1); EndStatement(); }
+            }
+            finally { (_asyncIt, _asyncCont, _asyncRet, _itSlot) = saved; }
+            Emit(Op.AsyncDone, it.Slot, -1);
+            Emit(Op.RetF);
+            Barrier();
+        }
+
+        /// <summary>`return e;` / `return;` in an async function: the Task's result, then out (after the finally blocks, as return).</summary>
+        void AsyncReturn(Expr? value, int pos)
+        {
+            int slot = -1;
+            if (value != null)
+            {
+                if (_asyncRet == null) throw new SlimCsException("Task / void の async 関数の return に値は書けません", pos);
+                slot = Temp(_asyncRet);
+                IntoAs(value, slot, _asyncRet);
+            }
+            else if (_asyncRet != null) throw new SlimCsException("return に値が必要です", pos);
+            for (int k = _enums.Count - 1; k >= 0; k--) if (_enums[k].Depth == _lamDepth) DisposeEnumerator(_enums[k].E);
+            EndStatement();
+            LeaveFinallies(0);
+            Emit(Op.AsyncDone, _asyncIt, slot);
+            Emit(Op.RetF);
+            Barrier();
+        }
+
+        /// <summary>Bind of `await e`: the type of e.GetAwaiter().GetResult() (calls on holes: bound as any calls are).</summary>
+        Type BindAwait(CallExpr aw)
+        {
+            if (_asyncIt < 0) throw new SlimCsException("await は async 関数の中だけで使えます", aw.Pos);
+            var vt = Bind(aw.Args[0]);
+            if (vt == TVoid || vt == TNull) throw new SlimCsException("await には値が必要です", aw.Pos);
+            int pos = aw.Pos;
+            var p = new AwaitPlan { Value = new HoleExpr { Pos = pos, Type = vt } };
+            p.GetAwaiter = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = p.Value, Name = "GetAwaiter" } };
+            p.AwaiterType = Bind(p.GetAwaiter);
+            p.Awaiter = new HoleExpr { Pos = pos, Type = p.AwaiterType };
+            p.IsCompleted = new MemberExpr { Pos = pos, Target = p.Awaiter, Name = "IsCompleted" };
+            if (Bind(p.IsCompleted) != TBool) throw new SlimCsException($"{Name(p.AwaiterType)} は IsCompleted を持ちません (await できません)", pos);
+            p.Cont = new HoleExpr { Pos = pos, Type = typeof(Action) };
+            p.OnCompleted = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = p.Awaiter, Name = "OnCompleted" } };
+            p.OnCompleted.Args.Add(p.Cont);
+            Bind(p.OnCompleted);
+            p.GetResult = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = p.Awaiter, Name = "GetResult" } };
+            var rt = Bind(p.GetResult);
+            _awaits[aw] = p;
+            return aw.Type = rt;
+        }
+
+        /// <summary>`await e` into dst (see the class summary).</summary>
+        void IntoAwait(CallExpr aw, int dst)
+        {
+            if (_tryDepth > 0 && _catchEx.Count > 0) throw new SlimCsException("catch の中の await は未対応です", aw.Pos);
+            var p = _awaits[aw];
+            p.Value.Slot = Temp(p.Value.Type!);
+            IntoAs(aw.Args[0], p.Value.Slot, p.Value.Type!);
+            p.Awaiter.Slot = Temp(p.AwaiterType);
+            Into(p.GetAwaiter, p.Awaiter.Slot);
+            var done = new Label();
+            Jump(p.IsCompleted, true, done);
+            p.Cont.Slot = _asyncCont;
+            Into(p.OnCompleted, -1);
+            Emit(Op.AsyncAwait, _asyncIt, 0);
+            int patch = _code.Count - 1;
+            Emit(Op.RetF);
+            _code[patch] = _code.Count; // go on after the RetF
+            Barrier();
+            Mark(done);
+            Into(p.GetResult, p.GetResult.Type == TVoid ? -1 : dst);
+        }
+    }
+}

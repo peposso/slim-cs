@@ -77,6 +77,8 @@ namespace SlimCs
         public static int HandleEh(EhEntry[] eh, int entry, int ip, System.Exception ex, object?[] refs, object?[] pool, int baseH)
         {
             var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            // a host method called by reflection (a struct receiver, an awaiter's GetResult) wraps what it threw
+            while (ex is System.Reflection.TargetInvocationException && ex.InnerException != null) ex = ex.InnerException;
             while (true)
             {
                 bool inCall = f.StackOffset > baseH;
@@ -162,6 +164,24 @@ namespace SlimCs
             System.Runtime.CompilerServices.Unsafe.As<ScriptIter>(refs[itSlot]!).Yield(s, refs, value, resume);
 
         public static void IterEnd(object?[] refs, int itSlot) => System.Runtime.CompilerServices.Unsafe.As<ScriptIter>(refs[itSlot]!).End();
+
+        /// <summary>An async function was called: its state runs the body to the first await that stops; dst gets the Task.</summary>
+        public static unsafe void MkAsync(byte* s, object?[] refs, object?[] pool, int dst, int info, int itSlot, int contSlot)
+        {
+            var li = (LambdaInfo)pool[info]!;
+            var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
+            var a = ScriptAsync.Start(li, f.Program._codePtr, s, refs, pool, itSlot, contSlot);
+            if (dst >= 0) refs[dst] = a.Task;
+        }
+
+        public static void AsyncAwait(object?[] refs, int itSlot, int resume) => System.Runtime.CompilerServices.Unsafe.As<ScriptAsync>(refs[itSlot]!).Await(resume);
+
+        public static unsafe void AsyncDone(byte* s, object?[] refs, int itSlot, int slot)
+        {
+            var a = System.Runtime.CompilerServices.Unsafe.As<ScriptAsync>(refs[itSlot]!);
+            a.SetResult(s, refs, slot);
+            a.End();
+        }
 
         /// <summary>A function / lambda body starts: closes the Envs of its scopes (EnvSlots of the LambdaInfo at pool[info]).</summary>
         public static unsafe void EnvCloseFn(byte* s, object?[] refs, object?[] pool, int info)

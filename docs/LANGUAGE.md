@@ -19,5 +19,7 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 
 - `yield return` / `yield break`（`IEnumerator` / `IEnumerable` とその `<T>` を返す関数。Unity のコルーチンにも使えます）。未対応: `try` の中の `yield`、スクリプトの struct を要素にすること
 
-**対応していないもの:** 多次元配列、`catch ... when`、`async` / `await`、`goto`、`unsafe` / ポインタ、`record` など。
+- `async` / `await`（`Task` / `Task<T>` / `void` を返す関数）。`await` できるのは C# と同じく `GetAwaiter()` を持つ型すべて（Task、ValueTask、UniTask、Unity の Awaitable など）。未対応: async ラムダ、`ValueTask` / `UniTask` / `Awaitable` を返す async 関数、catch の中の `await`
+
+**対応していないもの:** 多次元配列、`catch ... when`、`goto`、`unsafe` / ポインタ、`record` など。
 動作の実例は [tests/SlimCs.Tests](../tests/SlimCs.Tests) にあります。

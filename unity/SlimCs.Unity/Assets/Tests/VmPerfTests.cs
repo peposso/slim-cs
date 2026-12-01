@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using NUnit.Framework;
@@ -329,6 +330,18 @@ namespace SlimCs.PerfTests
                 var g = SlimScript.Compile<int, int>("n", "IEnumerable<int> Range(int n) { for (int i = 0; i < n; i++) yield return i & 7; } int s = 0; foreach (var x in Range(n)) s += x; s");
                 Assert.AreEqual(NativeLoop(100_000), g(100_000));
                 return () => _sinkI = g(100_000);
+            },
+            // async functions whose awaits are already completed (the state and Task per call, struct awaiters)
+            ["Async.Native"] = () => () =>
+            {
+                async Task<int> F(int i) => await Task.FromResult(i & 7);
+                int s = 0; for (int i = 0; i < 10_000; i++) s += F(i).Result; _sinkI = s;
+            },
+            ["Async.SlimCs"] = () =>
+            {
+                var g = SlimScript.Compile<int, int>("n", "async Task<int> F(int i) => await Task.FromResult(i & 7); int s = 0; for (int i = 0; i < n; i++) s += F(i).Result; s");
+                Assert.AreEqual(NativeLoop(10_000), g(10_000));
+                return () => _sinkI = g(10_000);
             },
             ["Generic.Native"] = () => () => { var l = new List<int>(); Func<int, int> f = x => x & 7; for (int i = 0; i < 100_000; i++) l.Add(f(i)); int s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; _sinkI = s; },
             ["Generic.SlimCs"] = () =>

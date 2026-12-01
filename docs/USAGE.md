@@ -43,6 +43,13 @@ static の `Run` / `Compile` だけは、実行時の例外（`IndexOutOfRangeEx
 - 実行中（スクリプトから呼ばれたホストのコードの中）の Dispose は `InvalidOperationException` です。
 - 静的な `SlimScript.Compile` が返すデリゲートには Dispose がありません（ファイナライザで解放されます）。
 
+## async / await とスレッド
+
+`await` の続きは、C# と同じく awaiter が呼んだところで動きます。Task は既定で、`await` した時点の SynchronizationContext に戻ってきます。
+
+- Unity のメインスレッドには SynchronizationContext があるので、続きはメインスレッドの、後のフレームで動きます。特に気にすることはありません。
+- SynchronizationContext のないところ（.NET のコンソールなど）では、続きがスレッドプールで動きます。スクリプトの実行中に別のスレッドから同じプログラムを動かすと、VM の状態が壊れます。メインスレッドで `.Result` や `.Wait()` で待つと、その間に続きが別のスレッドで走ります。続きをスクリプトを動かすスレッドに戻す SynchronizationContext を用意してください（tests の `OneThread` が例です）。
+
 ## ホストのクラスを継承する（中継クラス）
 
 スクリプトのクラスは、ホストのクラス（abstract でも普通のクラスでも）やインターフェースを基底にできます。実行時に型は作らないので、

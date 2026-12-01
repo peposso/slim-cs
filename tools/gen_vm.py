@@ -7,7 +7,7 @@ ops = []  # (name, operand count, body)
 # Moving an instruction between the hot switch and Ext is editing this set (the compiler emits by name either way).
 # Not for jumps (VmExt has no code base) or the arithmetic blocks (their numbering has fixed strides).
 EXT = {
-    'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd',
+    'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd', 'MkAsync', 'AsyncAwait', 'AsyncDone',
     'Box', 'Unbox', 'IsInst', 'AsRef', 'ToStrRef',
     'ToI8', 'ToI16',
     'DivU64', 'RemU64', 'ShrU64', 'LtU64', 'LeU64',
@@ -310,6 +310,11 @@ add('EnvCloseFn', 1, 'VmHelpers.EnvCloseFn(s, refs, pool, ip[1]);')
 add('MkIter', 3, 'VmHelpers.MkIter(s, refs, pool, ip[1], ip[2], ip[3]);')
 add('IterYield', 3, 'VmHelpers.IterYield(s, refs, ip[1], ip[2], ip[3]);')
 add('IterEnd', 1, 'VmHelpers.IterEnd(refs, ip[1]);')
+# async functions (await, Compiler.Async): the call makes the state and runs the body to its first stop (dst info it cont: dst
+# gets the Task, -1 for async void); `AsyncAwait it resume` (then RetF) stops at an await; `AsyncDone it value` (-1: none)
+add('MkAsync', 4, 'VmHelpers.MkAsync(s, refs, pool, ip[1], ip[2], ip[3], ip[4]);')
+add('AsyncAwait', 2, 'VmHelpers.AsyncAwait(refs, ip[1], ip[2]);')
+add('AsyncDone', 2, 'VmHelpers.AsyncDone(s, refs, ip[1], ip[2]);')
 ext = [o for o in ops if o[0] in EXT]
 ops = [o for o in ops if o[0] not in EXT]
 assert len(ext) == len(EXT), EXT - {o[0] for o in ext}
@@ -331,7 +336,7 @@ PURE = {'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX'
         'ToStrI32', 'ToStrI64', 'ToStrF32', 'ToStrF64', 'ToStrBool', 'ToStrChar', 'ToStrU32', 'ToStrU64',
         'IsInst', 'AsRef', 'IsNotNull', 'CloneBox'}
 HOST = {'EnumBegin', 'EnumMove', 'EnumMoveJ', 'EnumCur', 'EnumEnd', 'CallW', 'CallD', 'CallR', 'Box', 'Unbox', 'ToStrRef', 'LdElemBox', 'StElemBox'}
-NEVER = {'Ret', 'RetJ', 'MkLambda', 'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
+NEVER = {'Ret', 'RetJ', 'MkLambda', 'EnvClose', 'MkClosure', 'EnvCloseFn', 'MkIter', 'IterYield', 'IterEnd', 'MkAsync', 'AsyncAwait', 'AsyncDone', 'CallL', 'CallF', 'CallGo', 'RetF', 'CallFin', 'RetFin', 'Throw', 'Rethrow', 'Step', 'Ext'}
 
 def tier(n):
     if n in NEVER: return 0
@@ -409,9 +414,10 @@ namespace SlimCs
         /// <summary>Same VM with try/catch around the dispatch loop: only programs that contain `try` use it.</summary>
         [Il2CppSetOption(Option.NullChecks, false)]
         [Il2CppSetOption(Option.ArrayBoundsChecks, false)]
-        public static void ExecEh(int* code, byte* s, object?[] refs, object?[] pool, int entry, EhEntry[] eh)
+        public static void ExecEh(int* code, byte* s, object?[] refs, object?[] pool, int entry, EhEntry[] eh, int owner = -1)
         {
             int* ip = code + entry;
+            if (owner < 0) owner = entry; // the body whose handlers apply (a stopped iterator / async function goes on mid-body: ScriptCo)
             int baseH = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!).StackOffset; // calls made in this loop sit above
             while (true)
             {
@@ -430,7 +436,7 @@ namespace SlimCs
                 catch (System.Exception ex)
                 {
                     int at = (int)(ip - code);
-                    int h = VmHelpers.HandleEh(eh, entry, at, ex, refs, pool, baseH);
+                    int h = VmHelpers.HandleEh(eh, owner, at, ex, refs, pool, baseH);
                     if (h < 0) { *(int*)(s - 24) = at; throw; }
                     ip = code + h;
                 }
