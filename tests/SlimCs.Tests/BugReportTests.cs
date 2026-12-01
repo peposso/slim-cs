@@ -113,6 +113,7 @@ public class BugReportTests
     }
 
     [Theory]
+    [InlineData("using System.Numerics; var p = new Vector3(0, 0, 0); var d = new Vector3(3, 4, 0); float s = 0; for (int i = 0; i < 100; i++) s += Vector3.Distance(p, d); s")]
     [InlineData("using SlimCs.Tests; var p = new V3(0, 0, 0); var d = new V3(3, 4, 0); float s = 0; for (int i = 0; i < 100; i++) s += V3.Distance(p, d); s")]
     [InlineData("using SlimCs.Tests; var p = new D3(0, 0, 0); var d = new D3(3, 4, 0); double s = 0; for (int i = 0; i < 100; i++) s += D3.Distance(p, d); s")]
     public void TopLevelHostStaticNoAlloc(string src)
@@ -124,6 +125,25 @@ public class BugReportTests
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(500.0, r);
         Assert.True(bytes <= 24, bytes + " bytes\n" + p.Disassemble());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Vector3DistanceNoAlloc(bool generated)
+    {
+        SlimBindings.UseGeneratedWrappers = generated;
+        try
+        {
+            var f = SlimScript.Compile<System.Numerics.Vector3, System.Numerics.Vector3, float>("p", "d", "using System.Numerics; float s = 0; for (int i = 0; i < 1000; i++) s += Vector3.Distance(p, d); s");
+            var p = System.Numerics.Vector3.Zero; var d = new System.Numerics.Vector3(3, 4, 0);
+            f(p, d);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            f(p, d);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(bytes == 0, bytes + " bytes\n" + new SlimScript().Parse("using System.Numerics; var p = Vector3.Zero; var d = Vector3.One; Vector3.Distance(p, d)").Disassemble());
+        }
+        finally { SlimBindings.UseGeneratedWrappers = true; }
     }
 
     [Theory]
