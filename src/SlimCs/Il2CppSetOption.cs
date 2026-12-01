@@ -162,15 +162,20 @@ namespace SlimCs
                 var e = refs[ls[i].EnvSlot] as Env;
                 if (e == null) refs[ls[i].EnvSlot] = e = new Env(ls[i]);
                 else if (e.Closed) e.Open(s, refs);
-                if (same && !ReferenceEquals(lam!.Envs![i], e)) same = false;
+                if (same && !ReferenceEquals(lam!.Env(i), e)) same = false;
             }
             if (!same)
             {
                 var f = System.Runtime.CompilerServices.Unsafe.As<Frame>(refs[refs.Length - 1]!);
                 var d = li.Create(f.Program._codePtr, s, refs, pool);
                 lam = (Lam)d.Target!;
-                lam.Envs = new Env[ls.Length];
-                for (int i = 0; i < ls.Length; i++) lam.Envs[i] = (Env)refs[ls[i].EnvSlot]!;
+                if (ls.Length == 1) lam.Envs = refs[ls[0].EnvSlot];
+                else
+                {
+                    var es = new Env[ls.Length];
+                    for (int i = 0; i < ls.Length; i++) es[i] = (Env)refs[ls[i].EnvSlot]!;
+                    lam.Envs = es;
+                }
                 refs[cache] = d;
             }
             refs[dst] = refs[cache];

@@ -204,4 +204,18 @@ public class BugReportTests
         Assert.Equal(500f, r);
         Assert.Equal(0, bytes);
     }
+    [Fact]
+    public void ClosureAllocation()
+    {
+        // one escaping closure per call: the Env of the call, the Lam, the delegate (no Env[] for a single scope)
+        var p = new SlimScript().Parse("Func<int> Make(int s) { return () => s++; } int Run() { int t = 0; for (int i = 0; i < 1000; i++) t += Make(i)(); return t; }");
+        p.Run();
+        var run = p.Evaluate<Func<int>>("Run");
+        run();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var r = run();
+        long per = (GC.GetAllocatedBytesForCurrentThread() - before) / 1000;
+        Assert.Equal(499500, r);
+        Assert.True(per <= 264, per + " bytes per closure");
+    }
 }

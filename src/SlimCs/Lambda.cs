@@ -296,16 +296,23 @@ namespace SlimCs
             else RunSwapped();
         }
 
-        public Env[]? Envs; // the scope instances it captured (MkClosure)
+        public object? Envs; // the scope instances it captured (MkClosure): an Env, or an Env[] when there are several
+
+        internal Env Env(int i) => Envs is Env e ? e : ((Env[])Envs!)[i];
 
         /// <summary>Every Env is the one in its slot (reopened if closed there): the code reads the slots as they are.</summary>
         internal bool EnvsReady()
         {
-            foreach (var e in Envs!)
-            {
-                if (!ReferenceEquals(Refs[e.L.EnvSlot], e)) return false;
-                if (e.Closed) e.Open(S, Refs);
-            }
+            if (Envs is Env one) return Ready(one);
+            foreach (var e in (Env[])Envs!) if (!Ready(e)) return false;
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool Ready(Env e)
+        {
+            if (!ReferenceEquals(Refs[e.L.EnvSlot], e)) return false;
+            if (e.Closed) e.Open(S, Refs);
             return true;
         }
 
@@ -313,7 +320,7 @@ namespace SlimCs
         [MethodImpl(MethodImplOptions.NoInlining)]
         void RunSwapped()
         {
-            var envs = Envs!;
+            var envs = Envs as Env[] ?? new[] { (Env)Envs! };
             var prev = new object?[envs.Length];
             for (int i = 0; i < envs.Length; i++)
             {
