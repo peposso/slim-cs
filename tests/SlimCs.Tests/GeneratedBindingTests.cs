@@ -43,9 +43,8 @@ public class GeneratedBindingTests
     {
         var f = SlimScript.Compile<Vector3, int, Vector3>("v", "n", "var a = v; for (int i = 0; i < n; i++) a = a + v * 0.5f; a");
         f(Vector3.One, 10);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        var r = f(Vector3.One, 1000);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Vector3 r = default;
+        Assert.Equal(0, Alloc.Min(() => r = f(Vector3.One, 1000)));
         Assert.Equal(new Vector3(501), r);
     }
 }
@@ -86,9 +85,8 @@ public class DelegateInvokerTests
     {
         var f = WithoutGenerated(() => SlimScript.Compile<Vector3, int, Vector3>("v", "n", "var a = v; for (int i = 0; i < n; i++) a = a + v * 0.5f; a"));
         f(Vector3.One, 10);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        var r = f(Vector3.One, 1000);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Vector3 r = default;
+        Assert.Equal(0, Alloc.Min(() => r = f(Vector3.One, 1000)));
         Assert.Equal(new Vector3(501), r);
     }
 }

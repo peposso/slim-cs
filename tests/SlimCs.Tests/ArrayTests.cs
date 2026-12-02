@@ -74,8 +74,6 @@ public class ArrayTests
         var f = SlimScript.Compile<int[], int>("a", "int s = 0; foreach (var x in a) s += x; for (int i = 0; i < a.Length; i++) a[i] = a[i] + 1; s");
         var arr = new int[100];
         f(arr);
-        long before = System.GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) f(arr);
-        Assert.Equal(before, System.GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, Alloc.Min(() => { for (int i = 0; i < 100; i++) f(arr); }));
     }
 }

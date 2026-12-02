@@ -170,9 +170,7 @@ public class DelegateTests
         var f = SlimScript.Compile<int, int>("n", "10 / n");
         Assert.Throws<DivideByZeroException>(() => f(0));
         Assert.Equal(5, f(2));
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 1; i < 100; i++) f(i);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, Alloc.Min(() => { for (int i = 1; i < 100; i++) f(i); }));
     }
 
     [Fact]
@@ -180,9 +178,7 @@ public class DelegateTests
     {
         var f = SlimScript.Compile<int, int>("n", "int s = 0; for (int i = 0; i < n; i++) s += i & 7; s");
         f(10);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) f(1000);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, Alloc.Min(() => { for (int i = 0; i < 100; i++) f(1000); }));
     }
 }
 

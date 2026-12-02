@@ -149,9 +149,8 @@ public class BugReportTests
     {
         var f = SlimScript.Compile<V3, V3, float>("p", "d", "using SlimCs.Tests; float s = 0; for (int i = 0; i < 100; i++) s += V3.Distance(p, d); s");
         f(new V3(0, 0, 0), new V3(3, 4, 0));
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        var r = f(new V3(0, 0, 0), new V3(3, 4, 0));
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        float r = 0;
+        long bytes = Alloc.Min(() => r = f(new V3(0, 0, 0), new V3(3, 4, 0)));
         Assert.Equal(500f, r);
         Assert.Equal(0, bytes);
     }
@@ -164,9 +163,9 @@ public class BugReportTests
     {
         var p = new SlimScript().Parse(src);
         p.Run();
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        var r = Convert.ToDouble(p.Run());
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        object? o = null;
+        long bytes = Alloc.Min(() => o = p.Run());
+        var r = Convert.ToDouble(o);
         Assert.Equal(500.0, r);
         Assert.True(bytes <= 24, bytes + " bytes\n" + p.Disassemble());
     }
@@ -182,9 +181,7 @@ public class BugReportTests
             var f = SlimScript.Compile<System.Numerics.Vector3, System.Numerics.Vector3, float>("p", "d", "using System.Numerics; float s = 0; for (int i = 0; i < 1000; i++) s += Vector3.Distance(p, d); s");
             var p = System.Numerics.Vector3.Zero; var d = new System.Numerics.Vector3(3, 4, 0);
             f(p, d);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            f(p, d);
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            long bytes = Alloc.Min(() => f(p, d));
             Assert.True(bytes == 0, bytes + " bytes\n" + new SlimScript().Parse("using System.Numerics; var p = Vector3.Zero; var d = Vector3.One; Vector3.Distance(p, d)").Disassemble());
         }
         finally { SlimBindings.UseGeneratedWrappers = true; }
@@ -199,9 +196,8 @@ public class BugReportTests
         p.Run();
         var run = p.Evaluate<Func<float>>("Run");
         run();
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        var r = run();
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        float r = 0;
+        long bytes = Alloc.Min(() => r = run());
         Assert.Equal(500f, r);
         Assert.Equal(0, bytes);
     }

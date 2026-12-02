@@ -118,10 +118,9 @@ public class ClosureTests
         var fn = p.Evaluate<Func<int, Func<int>>>("F")!;
         var g = fn(1); var h = fn(2);
         g(); h();
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 1000; i++) g();
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.Equal(1002, g());
+        int n = 0;
+        long bytes = Alloc.Min(() => { for (int i = 0; i < 1000; i++) { g(); n++; } });
+        Assert.Equal(2 + n, g());
         Assert.Equal(0, bytes);
     }
 
@@ -148,9 +147,7 @@ public class ClosureTests
         var f = p.Evaluate<Func<List<int>, int, int>>("F")!;
         var xs = new List<int> { 1, 2, 3 };
         f(xs, 2);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) f(xs, 2);
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        long bytes = Alloc.Min(() => { for (int i = 0; i < 100; i++) f(xs, 2); });
         Assert.Equal(12 + 100 + 3, f(xs, 2));
         Assert.Equal(0, bytes);
     }

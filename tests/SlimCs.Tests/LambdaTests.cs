@@ -77,9 +77,7 @@ public class LambdaTests
     {
         var f = SlimScript.Compile<int, int>("n", U + "LamApi.Apply(i => i + 1, n)");
         f(10);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) f(10);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, Alloc.Min(() => { for (int i = 0; i < 100; i++) f(10); }));
     }
 
     [Fact]

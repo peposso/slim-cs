@@ -182,13 +182,10 @@ namespace SlimCs.Tests
             e.Namespaces.Add("SlimCs.Tests");
             var w = (RefWorker)e.Parse("class P : RefWorker { public override bool TryParse(string s, out int v) { v = 0; return false; } public override void Bump(ref int x) { x += 2; } } (RefWorker)new P()").Run()!;
             Assert.Equal(20, w.BumpMany(10)); // warm (the delegate found, the cell made)
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            int r = w.BumpMany(10000);
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            int r = 0;
+            long bytes = Alloc.Min(() => r = w.BumpMany(10000));
             Assert.Equal(20000, r);
-            // a new cell per call would be 24 bytes each (240000); a one-off runtime allocation during the loop (seen: 7608
-            // bytes, 1 run in 40 of tools/test_loop.sh) is not one
-            Assert.True(bytes < 24 * 10000 / 10, bytes + " bytes");
+            Assert.True(bytes == 0, bytes + " bytes"); // a new cell per call: 24 bytes each
         }
 
         [Fact]
