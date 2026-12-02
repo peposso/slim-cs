@@ -21,3 +21,4 @@ SlimCs.Unity/Assets/Plugins/SlimCsGenerator/*.dll
 SlimCs.Unity/Assets/Plugins/Wacs/
 SlimCs.Unity/Assets/Plugins/Wacs.meta
 SlimCs.Unity/.utmp/
+SlimCs.Unity/Assets/Tests/MiniScriptBench.g.cs.meta

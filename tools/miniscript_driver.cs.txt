@@ -1,0 +1,35 @@
+// runs every test of MiniScript's TestSuite.txt (the same split as its Program.cs); returns failures * 1000000 + output lines
+var lines = suite.Split('\n');
+long failures = 0, outs = 0;
+List<string> src = null;
+List<string> exp = null;
+for (int li = 0; li <= lines.Length; li++)
+{
+    string line = li < lines.Length ? lines[li].TrimEnd('\r') : "====";
+    if (line.StartsWith("===="))
+    {
+        if (src != null)
+        {
+            var ip = new Miniscript.Interpreter(src);
+            var act = new List<string>();
+            ip.standardOutput = (string s, bool eol) => act.Add(s);
+            ip.errorOutput = ip.standardOutput;
+            ip.implicitOutput = ip.standardOutput;
+            ip.RunUntilDone(60, false);
+            if (exp == null) exp = new List<string>();
+            if (act.Count != exp.Count) failures++;
+            else for (int i = 0; i < act.Count; i++) if (act[i] != exp[i]) { failures++; break; }
+            outs += act.Count;
+        }
+        src = null;
+        exp = null;
+    }
+    else if (line.StartsWith("----")) exp = new List<string>();
+    else if (exp != null) exp.Add(line);
+    else
+    {
+        if (src == null) src = new List<string>();
+        src.Add(line);
+    }
+}
+return failures * 1000000 + outs;

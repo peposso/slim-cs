@@ -1714,3 +1714,16 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - 対象外: スレッド static（offset < 0）、ジェネリック型、参照を含む struct。
   - Android ARM64（G127D、IL2CPP Release）でも static_fields の位置が見つかり、結果は一致: リフレクション経由 434.3 ms → 2.87 ms（151 倍）、Native 0.234 ms。
   - IL2CPP Win x64、10 万回の読み（struct のフィールド + float）と int の ++: リフレクション経由 90.3 ms / 17.6 MB 確保 → 0.66 ms / 0 B（136 倍）。Native は 0.059 ms。
+
+## MiniScript の統合テストを IL2CPP で（2026-12-03）
+
+- MiniScript-cs（約 6,600 行、書き換えなし）が自分の統合テスト（TestSuite.txt）を走らせる時間を、ネイティブと SlimCs で比べた。結果は両方とも失敗 0、出力 595 行で一致。
+- ワークロード `MiniScript.Native` / `MiniScript.SlimCs`。`tools/gen_miniscript_bench.py <miniscript のチェックアウト>` で `Assets/Tests/MiniScriptBench.g.cs` を作る（MiniScript をリポジトリに入れないので、生成物はコミットしない。なければ登録されない）。
+
+| | ネイティブ | SlimCs | 比 |
+|---|---|---|---|
+| .NET 10（Release） | 109 ms | 168 ms | 1.54 倍 |
+| IL2CPP Win x64 | 111 ms | 171 ms | 1.54 倍 |
+
+- 比は .NET と IL2CPP でほぼ同じで、IL2CPP だけで遅い経路（static フィールドのときのようなリフレクションへの落ち込み）は見つからなかった。足りない AotHint の警告も 0。
+- 普通の C# で書かれた大きめのプログラム（文字列・List・Dictionary・仮想呼び出し・例外が多い）では、ネイティブの 1.5 倍程度が今の水準。コンパイルは .NET で約 500 ms。

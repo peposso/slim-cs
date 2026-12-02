@@ -482,3 +482,6 @@ $RECYCLE.BIN/
 *.swp
 !package/*.meta
 !package/**/*.meta
+
+# MiniScript workload (tools/gen_miniscript_bench.py): MiniScript is not in this repository
+unity/SlimCs.Unity/Assets/Tests/MiniScriptBench.g.cs*

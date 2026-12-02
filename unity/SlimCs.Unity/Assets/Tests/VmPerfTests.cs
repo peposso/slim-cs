@@ -33,8 +33,11 @@ namespace SlimCs.PerfTests
     }
 
     /// <summary>Same workloads as bench/SlimCs.Benchmarks. Each pair: X.Native (baseline) vs X.SlimCs.</summary>
-    public static class Workloads
+    public static partial class Workloads
     {
+        /// <summary>MiniScriptBench.g.cs (tools/gen_miniscript_bench.py, not committed) adds MiniScript.Native / .SlimCs.</summary>
+        static partial void AddMiniScript(Dictionary<string, Func<Action>> map);
+
         const int N = 1_000_000;
         static int _sinkI;
         static long _sinkL;
@@ -245,6 +248,7 @@ namespace SlimCs.PerfTests
             SlimBindings.MissingAotHint = h => UnityEngine.Debug.LogWarning("[SlimCs] missing AotHint: " + h);
             UnityEngine.Debug.Log("[SlimCs] IL2CPP method pointers: " + SlimBindings.UseIl2CppMethodPointers);
             foreach (var kv in Engines.All(N, NativeLoop(N), NativeFloat(N))) Map.Add(kv.Key, kv.Value);
+            AddMiniScript(Map);
             // LINQ on int[1000] (Algorithms.cs LinqOps): the operators as called now vs the same written as loops
             foreach (var (name, src, native) in SlimCs.Workloads.LinqOps.All)
             {
