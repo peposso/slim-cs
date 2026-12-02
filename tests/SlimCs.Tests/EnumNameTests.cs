@@ -16,6 +16,9 @@ namespace SlimCs.Tests
         [InlineData("string F(Kind k) => \"<\" + k + \">\"; return F(Kind.Unknown);", "<Unknown>")]
         [InlineData("string H(Kind k) => k.ToString(); return H(Kind.EOL) + H((Kind)1);", "EOLNum")]
         [InlineData("object o = Kind.Num; return o.ToString();", "Num")]
+        [InlineData("Kind G(int i) { return i > 0 ? Kind.Num : Kind.EOL; } return G(1) + \",\" + G(0);", "Num,EOL")]
+        [InlineData("bool b = true; return \"\" + (b ? Kind.Num : Kind.Unknown);", "Num")]
+        [InlineData("class T { public static Kind Pick() => Kind.EOL; public Kind Get() { return Kind.Num; } } return T.Pick() + \",\" + new T().Get();", "EOL,Num")]
         [InlineData("Kind k = Kind.Num; return ((int)k + 1).ToString() + (k == Kind.Num);", "2True")]
         public void Names(string code, string expected) => Assert.Equal(expected, SlimScript.Run(Decl + code)!.ToString());
     }

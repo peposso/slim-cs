@@ -638,6 +638,7 @@ namespace SlimCs
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
             var local = Declare(fd.Name, dt, fd.Pos);
+            local.Enum = EnumTag(fd.ReturnTypeName); // (a function: the enum it returns)
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor, DeclIn = _curFn };
             fd.Info.SpanAt = SpanParams(lam);
             for (int i = 0; i + 1 < lam.Params.Count; i++)

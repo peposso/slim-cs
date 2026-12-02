@@ -132,6 +132,8 @@ namespace SlimCs
             NameExpr { Via: { } via } => EnumOf(via),
             NameExpr n => n.Local?.Enum,
             MemberExpr { M: { Kind: MemberKind.ScriptField } m } => m.SField!.Enum,
+            CallExpr { Callee: NameExpr { Local: { Func: not null } fl } } => fl.Enum, // a script function returning an enum
+            CondExpr c => EnumOf(c.Then) is string te && (EnumOf(c.Else) == te || c.Else is LitExpr { Value: int }) ? te : EnumOf(c.Else) is string ee && c.Then is LitExpr { Value: int } ? ee : null,
             _ => e.Enum,
         };
 
