@@ -251,7 +251,7 @@ namespace SlimCs
 
         /// <summary>
         /// The address of a static field's storage, or IntPtr.Zero (then reflection / a generated wrapper is used). A script
-        /// reads it in place (Op.LdSt*) and writes non-reference values in place (Op.StSt*). Default: on IL2CPP, from the
+        /// reads and writes it in place (Op.LdSt* / StSt*; a reference store goes through `ref object`, where IL2CPP puts its write barrier). Default: on IL2CPP, from the
         /// IL2CPP field / class data (<see cref="Il2CppStaticAddress"/>); null elsewhere. Set your own only for storage that
         /// never moves. Set before the first script is parsed.
         /// </summary>

@@ -14,7 +14,7 @@ EXT = {
     'U32ToF32', 'U32ToF64', 'U64ToF32', 'U64ToF64', 'F32ToU64', 'F64ToU64', 'F32ToU32', 'F64ToU32', 'ToStrU32', 'ToStrU64',
     'ChkAddI32', 'ChkSubI32', 'ChkMulI32', 'ChkAddI64', 'ChkSubI64', 'ChkMulI64', 'ChkAddU32', 'ChkSubU32', 'ChkMulU32', 'ChkAddU64', 'ChkSubU64', 'ChkMulU64',
     'ChkNegI32', 'ChkNegI64', 'ChkConv',
-    'StStS', 'Step', 'ClsMethod', 'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'CloneBox', 'LdElemBox', 'StElemBox', 'IsNotNull',
+    'StStS', 'StStRef', 'Step', 'ClsMethod', 'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'CloneBox', 'LdElemBox', 'StElemBox', 'IsNotNull',
 }
 def r(t, i): return f'*({t}*)(s + ip[{i}])'
 # A store into a reference slot goes through RefSlot[] (the same memory as the object?[]): IL2CPP puts an array covariance
@@ -231,8 +231,8 @@ for n, ld, st in [('4', '*(int*)(s + ip[1]) = ' + U + '.As<byte, int>(ref p);', 
     add('StFld' + n, 3, '{ ' + FLD.format(1, 2) + st + ' }')
 add('LdFldS', 4, '{ ' + FLD.format(2, 3) + U + '.CopyBlockUnaligned(ref *(s + ip[1]), ref p, (uint)ip[4]); }')
 add('StFldS', 4, '{ ' + FLD.format(1, 2) + U + '.CopyBlockUnaligned(ref p, ref *(s + ip[3]), (uint)ip[4]); }')
-# host static fields in place (SlimBindings.StaticFieldAddress): LdSt* dst lo hi, StSt* lo hi src (no reference stores:
-# IL2CPP's incremental GC needs a write barrier there); the S forms take the byte count last
+# host static fields in place (SlimBindings.StaticFieldAddress): LdSt* dst lo hi, StSt* lo hi src; the S forms take the
+# byte count last
 SA = '((byte*)((ulong)(uint)ip[{0}] | ((ulong)(uint)ip[{1}] << 32)))'
 for n, ld, st in [('4', '*(int*)(s + ip[1]) = *(int*)' + SA.format(2, 3) + ';', '*(int*)' + SA.format(1, 2) + ' = *(int*)(s + ip[3]);'),
                   ('8', '*(long*)(s + ip[1]) = *(long*)' + SA.format(2, 3) + ';', '*(long*)' + SA.format(1, 2) + ' = *(long*)(s + ip[3]);'),
@@ -241,6 +241,8 @@ for n, ld, st in [('4', '*(int*)(s + ip[1]) = *(int*)' + SA.format(2, 3) + ';', 
     add('LdSt' + n, 3, ld)
     add('StSt' + n, 3, st)
 add('LdStRef', 3, 'refs[ip[1]] = ' + U + '.Read<object?>(' + SA.format(2, 3) + ');')
+# a reference store through `ref object`: IL2CPP puts its write barrier there (Il2CppCodeGenWriteBarrier), as for StFldRef
+add('StStRef', 3, U + '.AsRef<object?>(' + SA.format(1, 2) + ') = refs[ip[3]];')
 add('LdStS', 4, U + '.CopyBlockUnaligned(s + ip[1], ' + SA.format(2, 3) + ', (uint)ip[4]);')
 add('StStS', 4, U + '.CopyBlockUnaligned(' + SA.format(1, 2) + ', s + ip[3], (uint)ip[4]);')
 # script classes (ScriptObject.cs): NewObj dst classPool; fields: value bytes at V[off], references at R[index]

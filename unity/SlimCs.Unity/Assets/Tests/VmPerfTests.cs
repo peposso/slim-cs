@@ -28,6 +28,8 @@ namespace SlimCs.PerfTests
         public static DlcVec V = new DlcVec(1, 2, 3);
         public static float K = 0.5f;
         public static int N;
+        public static string Name = "";
+        public static List<int> Items;
     }
 
     /// <summary>Same workloads as bench/SlimCs.Benchmarks. Each pair: X.Native (baseline) vs X.SlimCs.</summary>
@@ -55,6 +57,12 @@ namespace SlimCs.PerfTests
                 int n0 = PerfStatics.N;
                 Assert.AreEqual(StaticNative(), f());
                 Assert.AreEqual(n0 + 200000, PerfStatics.N);
+                // reference stores (write barrier through `ref object`), then a collection: the stored objects stay alive
+                var refs = SlimScript.Compile<string>("using SlimCs.PerfTests; using System.Collections.Generic; PerfStatics.Name = \"\"; for (int i = 0; i < 1000; i++) { PerfStatics.Name = \"n\" + i; PerfStatics.Items = new List<int> { i, i + 1 }; } PerfStatics.Name");
+                Assert.AreEqual("n999", refs());
+                GC.Collect(); GC.Collect();
+                Assert.AreEqual("n999", PerfStatics.Name);
+                Assert.AreEqual(1000, PerfStatics.Items[1]);
                 var addr = old?.Invoke(typeof(PerfStatics).GetField(nameof(PerfStatics.V))!) ?? IntPtr.Zero;
                 UnityEngine.Debug.Log($"[STATIC] inPlace={inPlace} address found={addr != IntPtr.Zero}");
                 return () => _sinkF = f();

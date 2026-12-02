@@ -14,6 +14,8 @@ namespace SlimCs.Tests
         public static short S = -3;
         public static byte U = 200;
         public static StaticPair P = new StaticPair { A = 7, B = 2.5f };
+        public static string Str = "a";
+        public static System.Collections.Generic.List<int>? List;
     }
 
     /// <summary>Host static fields read / written in place (Op.LdSt* / StSt*) through SlimBindings.StaticFieldAddress.</summary>
@@ -29,6 +31,8 @@ namespace SlimCs.Tests
             "S" => (IntPtr)System.Runtime.CompilerServices.Unsafe.AsPointer(ref StaticHolder.S),
             "U" => (IntPtr)System.Runtime.CompilerServices.Unsafe.AsPointer(ref StaticHolder.U),
             "P" => (IntPtr)System.Runtime.CompilerServices.Unsafe.AsPointer(ref StaticHolder.P),
+            "Str" => (IntPtr)System.Runtime.CompilerServices.Unsafe.AsPointer(ref StaticHolder.Str),
+            "List" => (IntPtr)System.Runtime.CompilerServices.Unsafe.AsPointer(ref StaticHolder.List),
             _ => IntPtr.Zero,
         };
 
@@ -53,6 +57,25 @@ return StaticHolder.I + ""|"" + StaticHolder.L + ""|"" + StaticHolder.D + ""|"" 
                 a = GC.GetAllocatedBytesForCurrentThread();
                 s2.Run();
                 Assert.True(GC.GetAllocatedBytesForCurrentThread() - a < 10000, "allocated per read");
+            }
+            finally { SlimBindings.StaticFieldAddress = saved; }
+        }
+
+        [Fact]
+        public void ReferenceFields()
+        {
+            var saved = SlimBindings.StaticFieldAddress;
+            SlimBindings.StaticFieldAddress = Addr;
+            try
+            {
+                var r = SlimScript.Run(@"using SlimCs.Tests; using System.Collections.Generic;
+for (int i = 0; i < 3; i++) StaticHolder.Str += i;
+StaticHolder.List = new List<int> { 4, 5 }; StaticHolder.List.Add(6);
+return StaticHolder.Str + ""|"" + StaticHolder.List.Count;");
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                Assert.Equal("a012|3", r);
+                Assert.Equal("a012", StaticHolder.Str);
+                Assert.Equal(new[] { 4, 5, 6 }, StaticHolder.List);
             }
             finally { SlimBindings.StaticFieldAddress = saved; }
         }
