@@ -12,6 +12,8 @@ EXT = {
     'ToI8', 'ToI16',
     'DivU64', 'RemU64', 'ShrU64', 'LtU64', 'LeU64',
     'U32ToF32', 'U32ToF64', 'U64ToF32', 'U64ToF64', 'F32ToU64', 'F64ToU64', 'F32ToU32', 'F64ToU32', 'ToStrU32', 'ToStrU64',
+    'ChkAddI32', 'ChkSubI32', 'ChkMulI32', 'ChkAddI64', 'ChkSubI64', 'ChkMulI64', 'ChkAddU32', 'ChkSubU32', 'ChkMulU32', 'ChkAddU64', 'ChkSubU64', 'ChkMulU64',
+    'ChkNegI32', 'ChkNegI64', 'ChkConv',
     'Step', 'ClsMethod', 'LdOF4X', 'LdOF8X', 'LdOFRefX', 'LdOFSX', 'StOF4X', 'StOF8X', 'StOFRefX', 'StOFSX', 'CloneBox', 'LdElemBox', 'StElemBox', 'IsNotNull',
 }
 def r(t, i): return f'*({t}*)(s + ip[{i}])'
@@ -317,6 +319,14 @@ add('AsyncAwait', 2, 'VmHelpers.AsyncAwait(refs, ip[1], ip[2]);')
 add('AsyncDone', 2, 'VmHelpers.AsyncDone(s, refs, ip[1], ip[2]);')
 # an await in a function whose return type has an AsyncMethodBuilder: `AsyncAwaitB it awaiter site resume` (then RetF)
 add('AsyncAwaitB', 4, 'VmHelpers.AsyncAwaitB(refs, pool, ip[1], ip[2], ip[3], ip[4]);')
+# `checked`: + - * that throw OverflowException (Compiler: BinaryExpr.Checked), -x, and numeric conversions
+# (`ChkConv dst src code`: code = from TypeCode * 32 + to TypeCode)
+for k, t in [('I32', 'int'), ('I64', 'long'), ('U32', 'uint'), ('U64', 'ulong')]:
+    for name, o in [('Add', '+'), ('Sub', '-'), ('Mul', '*')]:
+        add('Chk' + name + k, 3, f'{r(t,1)} = checked({r(t,2)} {o} {r(t,3)});')
+add('ChkNegI32', 2, f'{r("int",1)} = checked(-{r("int",2)});')
+add('ChkNegI64', 2, f'{r("long",1)} = checked(-{r("long",2)});')
+add('ChkConv', 3, 'VmHelpers.ChkConv(s, ip[1], ip[2], ip[3]);')
 ext = [o for o in ops if o[0] in EXT]
 ops = [o for o in ops if o[0] not in EXT]
 assert len(ext) == len(EXT), EXT - {o[0] for o in ext}

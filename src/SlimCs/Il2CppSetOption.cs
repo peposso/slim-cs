@@ -52,6 +52,60 @@ namespace SlimCs
     {
         public static string BoolToString(int v) => v != 0 ? "True" : "False";
 
+        /// <summary>
+        /// A conversion in a `checked` context (Op.ChkConv): code = from TypeCode * 32 + to TypeCode. Slots hold types up to 32
+        /// bits as an int (sign / zero extended), long / ulong / double in 8 bytes, float in 4. OverflowException when the
+        /// value does not fit (NaN too), like C#.
+        /// </summary>
+        public static unsafe void ChkConv(byte* s, int dst, int src, int code)
+        {
+            var from = (System.TypeCode)(code >> 5); var to = (System.TypeCode)(code & 31);
+            byte* a = s + src, d = s + dst;
+            switch (from)
+            {
+                case System.TypeCode.Single: case System.TypeCode.Double:
+                {
+                    double v = from == System.TypeCode.Single ? *(float*)a : *(double*)a;
+                    v = System.Math.Truncate(v);
+                    switch (to)
+                    {
+                        case System.TypeCode.UInt64: if (!(v > -1.0 && v < 18446744073709551616.0)) throw new System.OverflowException(); *(ulong*)d = (ulong)v; return;
+                        case System.TypeCode.Int64: if (!(v >= -9223372036854775808.0 && v < 9223372036854775808.0)) throw new System.OverflowException(); *(long*)d = (long)v; return;
+                        default: if (!(v >= -9223372036854775808.0 && v < 9223372036854775808.0)) throw new System.OverflowException(); Store(d, to, (long)v); return;
+                    }
+                }
+                case System.TypeCode.UInt64:
+                {
+                    ulong v = *(ulong*)a;
+                    if (to == System.TypeCode.UInt64) { *(ulong*)d = v; return; }
+                    if (v > long.MaxValue) throw new System.OverflowException();
+                    Store(d, to, (long)v);
+                    return;
+                }
+                case System.TypeCode.Int64: Store(d, to, *(long*)a); return;
+                case System.TypeCode.UInt32: Store(d, to, *(uint*)a); return;
+                default: Store(d, to, *(int*)a); return;
+            }
+        }
+
+        static unsafe void Store(byte* d, System.TypeCode to, long v)
+        {
+            switch (to)
+            {
+                case System.TypeCode.SByte: *(int*)d = checked((sbyte)v); return;
+                case System.TypeCode.Byte: *(int*)d = checked((byte)v); return;
+                case System.TypeCode.Int16: *(int*)d = checked((short)v); return;
+                case System.TypeCode.UInt16: *(int*)d = checked((ushort)v); return;
+                case System.TypeCode.Char: *(int*)d = checked((char)v); return;
+                case System.TypeCode.Int32: *(int*)d = checked((int)v); return;
+                case System.TypeCode.UInt32: *(uint*)d = checked((uint)v); return;
+                case System.TypeCode.Int64: *(long*)d = v; return;
+                case System.TypeCode.UInt64: *(ulong*)d = checked((ulong)v); return;
+                case System.TypeCode.Single: *(float*)d = v; return;
+                default: *(double*)d = v; return;
+            }
+        }
+
         // the VM runs without IL2CPP null/bounds checks: arrays are checked explicitly
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public static byte[] Arr(object? o) => o != null ? System.Runtime.CompilerServices.Unsafe.As<byte[]>(o) : throw new System.NullReferenceException();

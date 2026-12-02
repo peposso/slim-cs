@@ -227,7 +227,7 @@ for (int r = 0; r < n; r++) ";
             ("SelectToArray", Head + "s += a.Select(v => v + r).ToArray()[r & 511];\nreturn s;", n => Loop(n, (a, r) => a.Select(v => v + r).ToArray()[r & 511])),
             ("WhereToArray", Head + "s += a.Where(v => (v & 1) == (r & 1)).ToArray().Length;\nreturn s;", n => Loop(n, (a, r) => a.Where(v => (v & 1) == (r & 1)).ToArray().Length)),
             // the same by hand: what an expansion into a loop would run
-            ("SelectSumLoop", Head + @"{ int t = 0; foreach (var v in a) t = checked(t + (v * 2 + r)); s += t; }
+            ("SelectSumLoop", Head + @"{ int t = 0; foreach (var v in a) { int m = v * 2 + r; t = checked(t + m); } s += t; }
 return s;", n => Loop(n, (a, r) => a.Select(v => v * 2 + r).Sum())),
             ("WhereCountLoop", Head + @"{ int c = 0; foreach (var v in a) if ((v & 3) == (r & 3)) c++; s += c; }
 return s;", n => Loop(n, (a, r) => a.Where(v => (v & 3) == (r & 3)).Count())),

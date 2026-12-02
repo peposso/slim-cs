@@ -854,8 +854,9 @@ namespace SlimCs
             _inlineRet = (end, dst, ret, _lamDepth, _recycle);
             int savedRecycle = _recycle; _recycle = -1; // only the returned value may take the reusable box
             _inlineDepth++;
+            bool savedChecked = _checked; _checked = false; // (a function's body is not in its caller's checked context)
             try { Statement(body); }
-            finally { _inlineDepth--; _inlineRet = savedRet; _recycle = savedRecycle; }
+            finally { _inlineDepth--; _inlineRet = savedRet; _recycle = savedRecycle; _checked = savedChecked; }
             _recycle = -1;
             Mark(end);
             _lastInc = _lastMov = -1;
@@ -922,7 +923,8 @@ namespace SlimCs
                 var body = Parser.ReparseBody(il);
                 int mark = PushScope();
                 for (int i = 0; i < ps.Length; i++) Alias(il.Params[i].Name, info.SigParams?[i] ?? ps[i].ParameterType, srcs[i]);
-                IntoAs(body, dst, ret);
+                bool savedChecked = _checked; _checked = false;
+                try { IntoAs(body, dst, ret); } finally { _checked = savedChecked; }
                 PopAliases(mark);
                 return;
             }

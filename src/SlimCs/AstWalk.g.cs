@@ -39,6 +39,12 @@ namespace SlimCs
                 case CastExpr x:
                     if (x.Operand != null) into.Add(x.Operand);
                     break;
+                case CheckedExpr x:
+                    if (x.Operand != null) into.Add(x.Operand);
+                    break;
+                case CheckedStmt x:
+                    if (x.Body != null) into.Add(x.Body);
+                    break;
                 case ClassDeclStmt x:
                     if (x.Methods != null) foreach (var e in x.Methods) { if (e.Item2 != null) into.Add(e.Item2); }
                     break;

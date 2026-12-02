@@ -658,6 +658,21 @@ namespace SlimCs
                 case 43: VmHelpers.AsyncAwait(refs, ip[1], ip[2]); return ip + 3;
                 case 44: VmHelpers.AsyncDone(s, refs, ip[1], ip[2]); return ip + 3;
                 case 45: VmHelpers.AsyncAwaitB(refs, pool, ip[1], ip[2], ip[3], ip[4]); return ip + 5;
+                case 46: *(int*)(s + ip[1]) = checked(*(int*)(s + ip[2]) + *(int*)(s + ip[3])); return ip + 4;
+                case 47: *(int*)(s + ip[1]) = checked(*(int*)(s + ip[2]) - *(int*)(s + ip[3])); return ip + 4;
+                case 48: *(int*)(s + ip[1]) = checked(*(int*)(s + ip[2]) * *(int*)(s + ip[3])); return ip + 4;
+                case 49: *(long*)(s + ip[1]) = checked(*(long*)(s + ip[2]) + *(long*)(s + ip[3])); return ip + 4;
+                case 50: *(long*)(s + ip[1]) = checked(*(long*)(s + ip[2]) - *(long*)(s + ip[3])); return ip + 4;
+                case 51: *(long*)(s + ip[1]) = checked(*(long*)(s + ip[2]) * *(long*)(s + ip[3])); return ip + 4;
+                case 52: *(uint*)(s + ip[1]) = checked(*(uint*)(s + ip[2]) + *(uint*)(s + ip[3])); return ip + 4;
+                case 53: *(uint*)(s + ip[1]) = checked(*(uint*)(s + ip[2]) - *(uint*)(s + ip[3])); return ip + 4;
+                case 54: *(uint*)(s + ip[1]) = checked(*(uint*)(s + ip[2]) * *(uint*)(s + ip[3])); return ip + 4;
+                case 55: *(ulong*)(s + ip[1]) = checked(*(ulong*)(s + ip[2]) + *(ulong*)(s + ip[3])); return ip + 4;
+                case 56: *(ulong*)(s + ip[1]) = checked(*(ulong*)(s + ip[2]) - *(ulong*)(s + ip[3])); return ip + 4;
+                case 57: *(ulong*)(s + ip[1]) = checked(*(ulong*)(s + ip[2]) * *(ulong*)(s + ip[3])); return ip + 4;
+                case 58: *(int*)(s + ip[1]) = checked(-*(int*)(s + ip[2])); return ip + 3;
+                case 59: *(long*)(s + ip[1]) = checked(-*(long*)(s + ip[2])); return ip + 3;
+                case 60: VmHelpers.ChkConv(s, ip[1], ip[2], ip[3]); return ip + 4;
                 default: VmHelpers.BadOpcode(1000 + *ip); return ip;
             }
         }

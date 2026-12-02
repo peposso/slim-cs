@@ -1159,6 +1159,7 @@ namespace SlimCs
             if (e.Type != null) return e.Type;
             EnoughStack(e.Pos);
             if (Spine(e) is Expr inner && inner.Type == null && Spine(inner) != null) BindSpine(inner);
+            if (_checked) switch (e) { case BinaryExpr cb: cb.Checked = true; break; case UnaryExpr cu: cu.Checked = true; break; case CastExpr cc: cc.Checked = true; break; }
             switch (e)
             {
                 case NameExpr n:
@@ -1217,6 +1218,11 @@ namespace SlimCs
                     return BindOfNullCondExpr(nc);
                 case CastExpr ce:
                     return BindOfCastExpr(ce);
+                case CheckedExpr ck:
+                {
+                    bool was = _checked; _checked = ck.On;
+                    try { return ck.Type = Bind(ck.Operand); } finally { _checked = was; }
+                }
             }
             throw new InvalidOperationException(e.GetType().Name);
         }
@@ -1352,7 +1358,7 @@ namespace SlimCs
             }
             else
             {
-                var bin = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = a.Target, Right = a.Value };
+                var bin = new BinaryExpr { Pos = a.Pos, Op = a.Op.Substring(0, a.Op.Length - 1), Left = a.Target, Right = a.Value, Checked = _checked };
                 var bt = BindBinary(bin);
                 // C#: x op= y needs y to convert implicitly to x's type (int += double is an error), except shifts
                 var rt = Bind(a.Value);
@@ -1888,6 +1894,12 @@ namespace SlimCs
                 case CastExpr ce:
                     IntoOfCastExpr(ce, dst, type, e);
                     return;
+                case CheckedExpr ck:
+                {
+                    bool was = _checked; _checked = ck.On;
+                    try { Into(ck.Operand, dst); } finally { _checked = was; }
+                    return;
+                }
                 case IsExpr ie:
                     IntoIs(ie, dst);
                     return;
@@ -2041,8 +2053,18 @@ namespace SlimCs
                 if (!IsRef(ce.To)) { Emit(Op.Unbox, dst, Any(ce.Operand), PoolIndex(ScriptTypes.Erase(ce.To))); return; }
                 if (!ce.To.IsAssignableFrom(from)) { Emit(Op.CastRef, dst, Any(ce.Operand), PoolIndex(ce.To)); return; }
             }
+            if (ce.Checked && ChkConvCode(Under(from), Under(ce.To)) is int code && code >= 0) { Emit(Op.ChkConv, dst, AnyAs(ce.Operand, from), code); return; }
             IntoAs(ce.Operand, dst, ce.To);
             return;
+        }
+
+        /// <summary>Op.ChkConv's code for a numeric conversion that may overflow (to an integer type; not implicit), else -1.</summary>
+        static int ChkConvCode(Type from, Type to)
+        {
+            var f = Type.GetTypeCode(from); var t = Type.GetTypeCode(to);
+            bool num(TypeCode c) => c >= TypeCode.Char && c <= TypeCode.Double;
+            if (!from.IsPrimitive || !to.IsPrimitive || !num(f) || !num(t) || f == t || t == TypeCode.Single || t == TypeCode.Double || StdImplicit(from, to)) return -1;
+            return (int)f * 32 + (int)t;
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -2092,7 +2114,7 @@ namespace SlimCs
                 TryPlace(u.Operand, out int place);
                 int delta = u.Op == "++" ? 1 : -1;
                 if (u.Postfix && dst >= 0) EmitMove(dst, place, t);
-                Increment(place, t, delta);
+                Increment(place, t, delta, u.Checked);
                 if (!u.Postfix && dst >= 0) EmitMove(dst, place, t);
                 return;
             }
@@ -2105,6 +2127,7 @@ namespace SlimCs
                 case "-":
                 {
                     int s = AnyAs(u.Operand, t);
+                    if (u.Checked && (t == TInt || t == TLong)) { Emit(t == TInt ? Op.ChkNegI32 : Op.ChkNegI64, dst, s); return; }
                     Emit(KindOf(t) switch { Kind.I32 => Op.NegI32, Kind.I64 => Op.NegI64, Kind.F32 => Op.NegF32, _ => Op.NegF64 }, dst, s);
                     return;
                 }
@@ -2117,8 +2140,9 @@ namespace SlimCs
             }
         }
 
-        void Increment(int slot, Type t, int delta)
+        void Increment(int slot, Type t, int delta, bool chk = false)
         {
+            if (chk && ChkOp("+", t) >= 0) { Emit(ChkOp(delta > 0 ? "+" : "-", t), slot, slot, ConstSlot(ConvertConst(1, t))); return; }
             int nt = Num(t);
             if (nt <= 6)
             {
@@ -2162,6 +2186,16 @@ namespace SlimCs
             throw new InvalidOperationException(op);
         }
 
+        /// <summary>The `checked` instruction for + - * on int / uint / long / ulong (-1: none, the plain one).</summary>
+        static int ChkOp(string op, Type t)
+        {
+            int k = t == TInt ? 0 : t == TLong ? 1 : t == TUInt ? 2 : t == TULong ? 3 : -1;
+            int o = op == "+" ? 0 : op == "-" ? 1 : op == "*" ? 2 : -1;
+            if (k < 0 || o < 0) return -1;
+            return new[] { Op.ChkAddI32, Op.ChkSubI32, Op.ChkMulI32, Op.ChkAddI64, Op.ChkSubI64, Op.ChkMulI64, Op.ChkAddU32, Op.ChkSubU32, Op.ChkMulU32, Op.ChkAddU64, Op.ChkSubU64, Op.ChkMulU64 }[k * 3 + o];
+        }
+        bool _checked; // binding inside checked(...) / checked { } (CheckedExpr / CheckedStmt): the nodes get Checked
+
         static bool IsIntConst(Expr e, out int v)
         {
             if (e is LitExpr { Value: int i }) { v = i; return true; }
@@ -2178,6 +2212,7 @@ namespace SlimCs
             var ot = b.OpType;
             if (b.Op == "??") { Coalesce(b, dst, t, ot); return; }
             if (b.OpMethod != null) { EmitCall(b.OpMethod, null, new[] { b.Left, b.Right }, dst); return; }
+            if (b.Checked && ChkOp(b.Op, ot) is int chk && chk >= 0) { int cl = AnyAs(b.Left, ot), cr = AnyAs(b.Right, ot); Emit(chk, dst, cl, cr); return; }
             if (ot == typeof(object) && (b.Op == "==" || b.Op == "!=")) { Emit(b.Op == "==" ? Op.RefEq : Op.RefNe, dst, Any(b.Left), Any(b.Right)); return; }
             switch (b.Op)
             {
@@ -2664,6 +2699,12 @@ namespace SlimCs
                 case ForeachStmt fe:
                     Foreach(fe);
                     return;
+                case CheckedStmt cks:
+                {
+                    bool was = _checked; _checked = cks.On;
+                    try { Statement(cks.Body); } finally { _checked = was; }
+                    return;
+                }
                 case BreakStmt br:
                     if (_loops.Count == 0) throw new SlimCsException("ループの外で break は使えません", br.Pos);
                     LeaveFinallies(_loops[_loops.Count - 1].Fin);

@@ -752,7 +752,7 @@ Language support added:
 - overloads that differ only by script class types (compared unerased)
 - `out` / `ref` parameters of script functions: a `SlimCs.Ref<T>` cell per call, copied back after the call
 - throw expressions, static constructors, object initializers on script classes, bare `default`, local `const`
-- `unchecked` / `checked` (no-ops), attributes (skipped), `override` (a plain method)
+- `unchecked` / `checked` (no-ops at the time; supported since 2026-12-02, see `checked` below), attributes (skipped), `override` (a plain method)
 - interfaces as stub classes: usable only as null, with no dispatch
 - `HasFlag` on script enums, `long` array lengths, functions with up to 12 parameters
 
@@ -1691,4 +1691,13 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - Aggregate、Select+ToArray、First では、ネイティブの LINQ より速い。
 - int の `Sum` は long で足して最後に範囲を確かめるので、int のまま足す手書きループより少し遅い（0.99 vs 0.65）。
 - 外側のループの変数（ベンチの `r`）は、以前はラムダに読まれるのでクロージャ用の変数になり、繰り返しのたびに `EnvClose` が走っていた。展開したラムダをクロージャの解析から外したので、今は走らない（`CompilerClosures.ExpandedAt`）。
-- int の `Sum` を手書きループと同じ速さにするには、「long に int を足す」か「足してあふれたら投げる」VM 命令を 1 つ増やす必要がある。ホットな switch に case を増やすとほかの命令の速度に響くので（EH_ONLY の注記を参照）、見送った。
+
+## `checked`（2026-12-02）
+
+- `checked(e)` / `checked { }` の中では、次の演算があふれると OverflowException を投げる。
+  - int / uint / long / ulong の `+ - *`、`-x`、`++` / `--`、複合代入
+  - 整数への明示的な数値変換（浮動小数点数からも。NaN もあふれ扱い）
+- `unchecked` で元に戻せる。関数の本体は呼び出し側の checked を引き継がない（インライン展開しても同じ）。
+- 命令は Ext に置いた（`ChkAddI32` ... `ChkConv`）。ホットな switch は変わらない。
+- Ext 経由でも、LINQ の int `Sum`（checked な足し算）は IL2CPP で 0.84 ms になり、以前の long で足す方式（0.92〜0.99）より速い。手書きの checked ループ（0.85）と同じ。checked でない int の足し算は 0.65。
+- 未対応：byte / short への複合代入の暗黙の縮小（`b += 1`）、定数式のコンパイル時エラー。

@@ -643,7 +643,11 @@ namespace SlimCs
                 while (Peek(dk).Kind == Tk.Ident && TypeModifiers.Contains(Peek(dk).Text)) dk++;
                 if (Peek(dk).Text == "delegate" && !IsPunct(dk + 1, "(") && !IsPunct(dk + 1, "{")) { _p += dk; return DelegateDecl(); }
             }
-            if ((Cur.Text == "unchecked" || Cur.Text == "checked") && Cur.Kind != Tk.Literal && IsPunct(1, "{")) Next();
+            if ((Cur.Text == "unchecked" || Cur.Text == "checked") && Cur.Kind != Tk.Literal && IsPunct(1, "{"))
+            {
+                var ck = Next();
+                return new CheckedStmt { Pos = ck.Pos, On = ck.Text == "checked", Body = Statement() };
+            }
             if (Cur.Kind == Tk.Keyword && Cur.Text == "ref" && !IsPunct(1, "(")) return RefLocal();
             if (Cur.Kind == Tk.Ident && _refs != null && _refs.Contains(Cur.Text) && IsPunct(1, "=") && Peek(2).Kind == Tk.Keyword && Peek(2).Text == "ref")
             {
@@ -2475,7 +2479,7 @@ namespace SlimCs
                     Next();
                     var e = Expression();
                     Expect(")");
-                    return e;
+                    return e is LitExpr ? e : new CheckedExpr { Pos = tok.Pos, Operand = e, On = tok.Text == "checked" };
                 }
                 case Tk.Ident when _cells != null && _cells.ContainsKey(tok.Text) && !(_spans != null && _spans.Contains(tok.Text)):
                     return CellUse(tok.Text, tok.Pos);

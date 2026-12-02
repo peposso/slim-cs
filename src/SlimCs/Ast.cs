@@ -11,8 +11,9 @@ namespace SlimCs
 
     internal sealed class LitExpr : Expr { public object? Value; }
     internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; internal MemberExpr? Via; /* a host base's member through the relay (Compiler.RelayName) */ }
-    internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; public AssignExpr? Compound; }
+    internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; public AssignExpr? Compound; public bool Checked; /* ++ / -- / - in a checked context */ }
     internal sealed class BinaryExpr : Expr { public CallExpr? ScriptOp; /* a script class's operator: Class.op_Addition(l, r) */ public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
+        public bool Checked; // + - * in a checked context (bound inside checked(...) / checked { }): Op.ChkAddI32 ...
         public Expr? Lifted; // an operand is a Nullable<T>: the expression that does the same on the values (null when one is null)
     }
     internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; public CallExpr? ScriptSet; /* x[i] = v of a script indexer: set_Item(x, i, v) */ }
@@ -87,7 +88,9 @@ namespace SlimCs
         public int BlockStart = -1, BlockEnd = -1; // `{ ... }` body: its tokens (a fresh copy for inlining: Parser.ReparseBlock)
         public int BodyStart = -1; // `=> expr` body: its first token (a fresh copy of the expression for inlining: Parser.ReparseBody)
     }
-    internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; }
+    internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; public bool Checked; /* a numeric conversion in a checked context: Op.ChkConv */ }
+    /// <summary>`checked(e)` / `unchecked(e)`: e's + - *, -x, ++ / -- and numeric casts throw OverflowException (On) or wrap.</summary>
+    internal sealed class CheckedExpr : Expr { public Expr Operand = null!; public bool On; }
     /// <summary>`e is T`, `e is T name`, `e is not T`, `e as T`.</summary>
     internal sealed class IsExpr : Expr
     {
@@ -172,6 +175,8 @@ namespace SlimCs
     }
     internal sealed class ThrowStmt : Stmt { public Expr? Value; }
     internal sealed class BreakStmt : Stmt { }
+    /// <summary>`checked { ... }` / `unchecked { ... }` (CheckedExpr for the statements in Body).</summary>
+    internal sealed class CheckedStmt : Stmt { public Stmt Body = null!; public bool On; }
     internal sealed class ContinueStmt : Stmt { }
     internal sealed class ReturnStmt : Stmt { public Expr? Value; }
     internal sealed class EmptyStmt : Stmt { }

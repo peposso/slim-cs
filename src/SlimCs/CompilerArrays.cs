@@ -256,7 +256,7 @@ namespace SlimCs
             bool step = a.Compound == null && dst < 0 && ix.Elem != null && !(a.Value is IndexExpr) && ix.Args[0] is UnaryExpr { Operand: NameExpr pn } && ReadsNot(a.Value, pn.Name) && ReadsNot(ix.Target, pn.Name);
             if (ix.Elem != null) { (arr, idx) = step ? ArrIdx(ix, -1) : ArrIdx(ix); ix.CachedArr = arr; ix.CachedIdx = idx; }
             int pendingStep = _indexStep, pendingBy = _indexStepBy; _indexStep = -1; // the value may index arrays too
-            if (a.Compound is { OpMethod: null, Lifted: null } cb && dst < 0 && ix.Elem != null && ix.Off == 0 && cb.Type == et && cb.OpType == et
+            if (a.Compound is { OpMethod: null, Lifted: null, Checked: false } cb && dst < 0 && ix.Elem != null && ix.Off == 0 && cb.Type == et && cb.OpType == et
                 && (cb.Op == "+" || cb.Op == "-") && (et == TInt || et == TFloat || et == TDouble) && NoEffects(cb.Right))
             {
                 // a[i] += v / a[i] -= x*y: one checked read-modify-write of the element
@@ -323,7 +323,7 @@ namespace SlimCs
             int tmp = Temp(t);
             IntoIndex(ix, tmp);
             if (u.Postfix && dst >= 0) EmitMove(dst, tmp, t);
-            Increment(tmp, t, u.Op == "++" ? 1 : -1);
+            Increment(tmp, t, u.Op == "++" ? 1 : -1, u.Checked);
             StoreIndex(ix, arr, idx, tmp);
             ix.CachedArr = ix.CachedIdx = -1;
             if (!u.Postfix && dst >= 0) EmitMove(dst, tmp, t);

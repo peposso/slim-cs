@@ -24,6 +24,7 @@ namespace SlimCs.Tests
         [InlineData("a.Select(x => x * 0.5).Sum()", "14")]
         [InlineData("a.Select(x => (float)x).Sum()", "28")]
         [InlineData("a.Select(x => (long)x << 40).Sum() >> 40", "28")]
+        [InlineData("a.Sum(x => x * 1000000000 / 1000000000)", "2")] // (the lambda wraps as unchecked C#: only the sum is checked)
         [InlineData("a.Min(x => -x)", "-9")]
         [InlineData("a.Where(x => x < 9).Max()", "8")]
         [InlineData("a.Aggregate(100, (s, x) => s - x)", "72")]

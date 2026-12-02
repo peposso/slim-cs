@@ -12,8 +12,6 @@ namespace SlimCs
         /// with `x => e` lambdas) run as one foreach with the lambda bodies in place: no delegates, no calls back into the
         /// script per element (IL2CPP: 2-8x, docs/PERF_NOTES.md). Anything else (deferred results, other overloads, lambdas
         /// with blocks or nested lambdas, script types as elements) calls Enumerable as before.
-        /// Differences from Enumerable: int Sum adds in a long and throws OverflowException only when the total does not fit;
-        /// long Sum does not check.
         /// </summary>
         bool TryLinqLoop(CallExpr call, int dst)
         {
@@ -122,13 +120,14 @@ namespace SlimCs
                     break;
                 case "Sum":
                 {
-                    acc = rt == TInt ? typeof(long) : rt == typeof(float) ? TDouble : rt; // (Enumerable adds floats in a double too)
+                    // int / long: checked adds, as Enumerable (floats add in a double, as Enumerable too)
+                    acc = rt == typeof(float) ? TDouble : rt;
                     before.Add(Set(r, new CastExpr { Pos = pos, To = acc, Operand = Lit(0) }));
-                    body.Add(Set(r, new BinaryExpr { Pos = pos, Op = "+", Left = Nm(r), Right = tl == null ? Nm(cur) : Inline(tl, cur) }));
-                    if (rt == TInt)
-                        after.Add(If(new BinaryExpr { Pos = pos, Op = "||", Left = new BinaryExpr { Pos = pos, Op = "<", Left = Nm(r), Right = Lit((long)int.MinValue) },
-                                                       Right = new BinaryExpr { Pos = pos, Op = ">", Left = Nm(r), Right = Lit((long)int.MaxValue) } },
-                                     Throw("System.OverflowException", "Arithmetic operation resulted in an overflow.")));
+                    string item = cur;
+                    if (tl != null) { item = N("v"); Declare(item, rt, pos); body.Add(Set(item, Inline(tl, cur))); } // (the lambda's own arithmetic is not checked)
+                    Expr add = new BinaryExpr { Pos = pos, Op = "+", Left = Nm(r), Right = Nm(item) };
+                    if (rt == TInt || rt == typeof(long)) add = new CheckedExpr { Pos = pos, Operand = add, On = true };
+                    body.Add(Set(r, add));
                     break;
                 }
                 case "Min": case "Max":
