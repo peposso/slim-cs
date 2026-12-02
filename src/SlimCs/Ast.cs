@@ -18,7 +18,7 @@ namespace SlimCs
         public Expr? Lifted; // an operand is a Nullable<T>: the expression that does the same on the values (null when one is null)
     }
     internal sealed class AssignExpr : Expr { public string Op = ""; public Expr Target = null!; public Expr Value = null!; public BinaryExpr? Compound; public CallExpr? ScriptSet; /* x[i] = v of a script indexer: set_Item(x, i, v) */ }
-    internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
+    internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; public bool Decon; /* ItemK of a deconstruction (Parser.Deconstruction): Key / Value of a KeyValuePair */ }
     internal sealed class CallExpr : Expr
     {
         public bool EnumStr; // x.ToString() of a script enum value (Expr.Enum): its member's name (Compiler.EmitEnumName)

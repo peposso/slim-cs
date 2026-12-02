@@ -605,6 +605,76 @@ namespace SlimCs
             return tn[0] == 'R' && inner == "char" ? "string" : inner + "[]";
         }
         static NameExpr Nm(string n, int pos) => new NameExpr { Pos = pos, Name = n };
+
+        /// <summary>At "(": a parenthesized list of names / `Type name` / `var name` / `_` followed by a single "=".</summary>
+        bool IsDeconstruction()
+        {
+            int depth = 0, k = 0;
+            for (; ; k++)
+            {
+                var t = Peek(k);
+                if (t.Kind == Tk.Eof) return false;
+                if (t.Kind == Tk.Punct && t.Text == "(") depth++;
+                else if (t.Kind == Tk.Punct && t.Text == ")") { if (--depth == 0) break; }
+                else if (t.Kind == Tk.Punct && t.Text is ";" or "{" or "}" or "=") return false;
+            }
+            // (only names, keywords, dots, commas, generic brackets and array suffixes inside: no calls or operators; a comma:
+            // `(x) = 4` is an assignment)
+            bool comma = false;
+            for (int i = 1; i < k; i++)
+            {
+                var t = Peek(i);
+                if (IsPunct(i, ",")) comma = true;
+                if (t.Kind == Tk.Ident || t.Kind == Tk.Keyword) continue;
+                if (t.Kind == Tk.Punct && t.Text is "," or "." or "<" or ">" or "[" or "]" or "?") continue;
+                return false;
+            }
+            return comma && IsPunct(k + 1, "=");
+        }
+
+        /// <summary>The targets of a deconstruction at "(": a name (an existing variable when not allVar), `var name`,
+        /// `Type name` (both declared), or `_`; Type is "var" for `var name` / allVar.</summary>
+        List<(Token Name, string? TypeName, Type? Type, bool Decl)> DeconTargets(bool allVar)
+        {
+            Expect("(");
+            var r = new List<(Token, string?, Type?, bool)>();
+            do
+            {
+                if (Cur.Kind == Tk.Ident && (IsPunct(1, ",") || IsPunct(1, ")"))) { r.Add((Next(), null, null, allVar)); continue; }
+                if (Cur.Kind == Tk.Keyword && Cur.Text == "var") { Next(); r.Add((Next(), null, null, true)); continue; }
+                TypeRef(out var type, out var name);
+                var id = Next();
+                if (id.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", id.Pos);
+                r.Add((id, name, type, true));
+            } while (Accept(","));
+            Expect(")");
+            return r;
+        }
+
+        /// <summary>`targets = e`: `dN = e, then each target from `dN.ItemK (a KeyValuePair: Key / Value, MemberExpr.Decon).</summary>
+        Stmt Deconstruction(List<(Token Name, string? TypeName, Type? Type, bool Decl)> targets, Expr src, int pos)
+        {
+            string tmp = "`d" + _spanTemps++;
+            var sp = new SpliceStmt { Pos = pos };
+            var td = new DeclStmt { Pos = pos };
+            td.Vars.Add((tmp, src, pos));
+            sp.Body.Add(td);
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var (name, typeName, type, decl) = targets[i];
+                if (name.Text == "_") continue;
+                var elem = new MemberExpr { Pos = name.Pos, Target = Nm(tmp, pos), Name = "Item" + (i + 1), Decon = true };
+                if (decl)
+                {
+                    var d = new DeclStmt { Pos = name.Pos, DeclTypeName = typeName, DeclType = type };
+                    d.Vars.Add((name.Text, elem, name.Pos));
+                    Declared(name.Text);
+                    sp.Body.Add(d);
+                }
+                else sp.Body.Add(new ExprStmt { Pos = name.Pos, E = new AssignExpr { Pos = name.Pos, Op = "=", Target = Nm(name.Text, name.Pos), Value = elem } });
+            }
+            return sp;
+        }
         static LitExpr IntLit(int v, int pos) => new LitExpr { Pos = pos, Value = v, Type = typeof(int) };
         static SpanExpr SpanVar(string name, int pos) => new SpanExpr { Pos = pos, Arr = Nm(name + "`a", pos), Off = Nm(name + "`o", pos), Len = Nm(name + "`n", pos) };
         static Expr SpanLen(SpanExpr s) => s.Len ?? new BinaryExpr { Pos = s.Pos, Op = "-", Left = new MemberExpr { Pos = s.Pos, Target = s.Arr, Name = "Length" }, Right = s.Off };
@@ -843,6 +913,21 @@ namespace SlimCs
                     {
                         Next(); Expect("(");
                         var fe = new ForeachStmt { Pos = pos };
+                        bool varTuple = Cur.Kind == Tk.Keyword && Cur.Text == "var" && IsPunct(1, "(");
+                        if (varTuple || IsPunct(0, "("))
+                        {
+                            // foreach (var (k, v) in c) body  =>  foreach (var `fN in c) { var (k, v) = `fN; body }
+                            if (varTuple) Next();
+                            var targets = DeconTargets(allVar: varTuple);
+                            fe.Name = "`f" + _spanTemps++;
+                            Expect("in");
+                            fe.Coll = Expression(); Expect(")");
+                            var fb = new BlockStmt { Pos = pos };
+                            fb.Body.AddRange(((SpliceStmt)Deconstruction(targets, Nm(fe.Name, pos), pos)).Body);
+                            fb.Body.Add(Statement());
+                            fe.Body = fb;
+                            return fe;
+                        }
                         if (Cur.Kind == Tk.Keyword && Cur.Text == "var") Next();
                         else if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); fe.DeclType = ArraySuffix(kt); }
                         else fe.DeclTypeName = GenericName(nested: true) + ArraySuffixName();
@@ -974,23 +1059,22 @@ namespace SlimCs
             if (IsFuncDecl()) return FuncDecl();
             if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && IsPunct(1, "(") && Peek(2).Kind == Tk.Ident && (IsPunct(3, ",") || IsPunct(3, ")")))
             {
-                // var (a, b) = e;  =>  var `dN = e, a = `dN.Item1, b = `dN.Item2;
-                Next(); Next();
-                var names = new List<Token>();
-                do names.Add(Next()); while (Accept(","));
-                Expect(")");
+                // var (a, b) = e;  =>  var `dN = e; var a = `dN.Item1; var b = `dN.Item2;
+                Next();
+                var targets = DeconTargets(allVar: true);
                 Expect("=");
-                string tmp = "`d" + _spanTemps++;
-                var d = new DeclStmt { Pos = pos };
-                d.Vars.Add((tmp, Expression(), pos));
-                for (int i = 0; i < names.Count; i++)
-                {
-                    if (names[i].Text == "_") continue;
-                    d.Vars.Add((names[i].Text, new MemberExpr { Pos = names[i].Pos, Target = Nm(tmp, pos), Name = "Item" + (i + 1) }, names[i].Pos));
-                    Declared(names[i].Text);
-                }
+                var ds = Deconstruction(targets, Expression(), pos);
                 EndStatement(topLevel);
-                return d;
+                return ds;
+            }
+            if (IsPunct(0, "(") && IsDeconstruction())
+            {
+                // (int a, string b) = e; / (a, b) = (b, a);  (declared and existing variables may mix)
+                var targets = DeconTargets(allVar: false);
+                Expect("=");
+                var ds = Deconstruction(targets, Expression(), pos);
+                EndStatement(topLevel);
+                return ds;
             }
             if (IsDeclStart())
             {
@@ -1640,6 +1724,25 @@ namespace SlimCs
         {
             if (Cur.Kind == Tk.Keyword)
                 return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipBrackets(SkipNullable(1))).Kind == Tk.Ident;
+            if (IsPunct(0, "("))
+            {
+                // a tuple type: (int, (string, int))[] name = / ; / ,
+                int depth = 0, q = 0;
+                bool comma = false; // ((int)a is a cast)
+                for (; ; q++)
+                {
+                    var t = Peek(q);
+                    if (t.Kind == Tk.Eof || t.Kind == Tk.Punct && t.Text is ";" or "{" or "}" or "=") return false;
+                    if (t.Kind == Tk.Punct && t.Text == "(") depth++;
+                    else if (t.Kind == Tk.Punct && t.Text == ")" && --depth == 0) break;
+                    else if (depth == 1 && t.Kind == Tk.Punct && t.Text == ",") comma = true;
+                }
+                if (!comma) return false;
+                q = SkipBrackets(SkipNullable(q + 1));
+                if (Peek(q).Kind != Tk.Ident) return false;
+                var after2 = Peek(q + 1);
+                return after2.Kind == Tk.Eof || (after2.Kind == Tk.Punct && (after2.Text == "=" || after2.Text == ";" || after2.Text == ","));
+            }
             if (Cur.Kind != Tk.Ident) return false;
             if (_inAsync && Cur.Text == "await") return false; // `await x;` in an async function: an await, not a declaration
             // TypeName(.Ident)*(<args>)?([])* Ident ( '=' | ';' | ',' )
@@ -1996,7 +2099,7 @@ namespace SlimCs
                 var kw = Next();
                 d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(AcceptNullable() ? NullableOf(TypeKeyword(kw.Text)!) : TypeKeyword(kw.Text)!) };
             }
-            else d = new DeclStmt { Pos = pos, DeclTypeName = GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
+            else d = new DeclStmt { Pos = pos, DeclTypeName = (Is("(") ? TupleTypeName() : GenericName(nested: true)) + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
             if (SpanArr(d.DeclTypeName) != null || (d.DeclType == null && d.DeclTypeName == null && IsSpanVarInit()))
             {
                 // span variables: `var s`a = ..., s`o = ..., s`n = ...`

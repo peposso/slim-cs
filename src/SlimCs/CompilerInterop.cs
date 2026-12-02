@@ -451,6 +451,10 @@ namespace SlimCs
         Type BindMember(MemberExpr m)
         {
             var tt = Bind(m.Target);
+            if (m.Decon && ScriptTypes.Erase(tt) is { IsGenericType: true } kvt && kvt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+                m.Name = m.Name == "Item1" ? "Key" : m.Name == "Item2" ? "Value" : m.Name; // var (k, v) = kv
+            else if (m.Decon && ScriptTypes.Erase(tt) is var dt && dt.GetField(m.Name) == null && dt.GetProperty(m.Name) == null)
+                throw new SlimCsException($"{Name(tt)} は分解できません (分解できるのはタプルと KeyValuePair です。Deconstruct メソッドには対応していません)", m.Pos);
             // t.x of a tuple (int x, int y): Item1
             if (tt.IsGenericType && tt.FullName!.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) && _tupleNames.TryGetValue(m.Name, out int ti))
             {
