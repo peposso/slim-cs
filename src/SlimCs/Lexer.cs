@@ -378,6 +378,10 @@ namespace SlimCs
                 if (i >= n)
                 {
                     list.Add(new Token(Tk.Eof, "<eof>", null, i));
+                    // `var` is a keyword only before a name or a deconstruction (`var x`, `var (a, b)`): elsewhere a name (`T var = ...`)
+                    for (int k = first; k + 1 < list.Count; k++)
+                        if (list[k].Kind == Tk.Keyword && list[k].Text == "var" && list[k + 1].Kind != Tk.Ident && !(list[k + 1].Kind == Tk.Punct && list[k + 1].Text == "("))
+                            list[k] = new Token(Tk.Ident, list[k].Text, null, list[k].Pos);
                     if (at != 0)
                         for (int k = first; k < list.Count; k++)
                         {

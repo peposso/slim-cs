@@ -378,6 +378,7 @@ namespace SlimCs
 
         // static members / nested classes found inside a class: they go to the top level, before the statement being parsed
         readonly List<Stmt> _hoisted = new List<Stmt>();
+        int _lockCount; // (lock statements: their hidden locals)
         // static fields: declared at the top of the script (a class above, or a function, may use them), assigned where the class is
         readonly List<Stmt> _staticDecls = new List<Stmt>();
 
@@ -651,7 +652,13 @@ namespace SlimCs
             Expect("(");
             var ps = new List<string>();
             if (!Is(")"))
-                do { TypeRef(out var pt, out var ptn); ps.Add(ptn ?? TypeKeywordName(pt!)); Next(); } while (Accept(","));
+                do
+                {
+                    bool cell = Cur.Text == "out" || Cur.Text == "ref"; // (a cell, as script functions take them: Compiler.ExpandRefArgs)
+                    if (cell) Next();
+                    TypeRef(out var pt, out var ptn); var ptName = ptn ?? TypeKeywordName(pt!); ps.Add(cell ? "SlimCs.Ref<" + ptName + ">" : ptName); Next();
+                    if (Accept("=")) Conditional(); // (a default value: callers pass every argument)
+                } while (Accept(","));
             Expect(")");
             Expect(";");
             if (ret != null) ps.Add(ret);
@@ -662,6 +669,22 @@ namespace SlimCs
         Stmt Statement2(bool topLevel)
         {
             if (Is("[") && Peek(1).Kind == Tk.Ident) SkipAttributes();
+            if (Cur.Kind == Tk.Ident && Cur.Text == "lock" && IsPunct(1, "("))
+            {
+                // lock (x) body: { var $lk = x; Monitor.Enter($lk); try { body } finally { Monitor.Exit($lk); } }
+                int lpos = Next().Pos; Expect("(");
+                var target = Expression();
+                Expect(")");
+                var body = Statement();
+                string lk = "$lk" + _lockCount++;
+                NameExpr L() => new NameExpr { Pos = lpos, Name = lk };
+                CallExpr Mon(string m) => new CallExpr { Pos = lpos, Callee = new MemberExpr { Pos = lpos, Target = new NameExpr { Pos = lpos, Name = "System.Threading.Monitor" }, Name = m }, Args = { L() } };
+                var decl = new DeclStmt { Pos = lpos, DeclType = typeof(object) };
+                decl.Vars.Add((lk, target, lpos));
+                var tryBody = body as BlockStmt ?? new BlockStmt { Pos = body.Pos, Body = { body } };
+                var ts = new TryStmt { Pos = lpos, Try = tryBody, Finally = new BlockStmt { Pos = lpos, Body = { new ExprStmt { Pos = lpos, E = Mon("Exit") } } } };
+                return new BlockStmt { Pos = lpos, Body = { decl, new ExprStmt { Pos = lpos, E = Mon("Enter") }, ts } };
+            }
             if (Cur.Kind == Tk.Ident && Cur.Text == "yield" && Peek(1).Kind == Tk.Keyword && (Peek(1).Text == "return" || Peek(1).Text == "break"))
             {
                 // `yield return e;` / `yield break;`: calls of $yield / $yieldbreak (Compiler.Iterators): every walker of the tree
@@ -1390,6 +1413,13 @@ namespace SlimCs
                     _members = collectOnly ? null : members;
                     _declared = collectOnly ? null : new ScopedSet { "this" };
                     if (isStatic) { StaticMember(cd, collectOnly, isConst); continue; }
+                    if (Cur.Text == "delegate" && !IsPunct(1, "(") && !IsPunct(1, "{"))
+                    {
+                        // a delegate type declared in the class: Func / Action as at the top level (its name is global)
+                        var dd = DelegateDecl();
+                        if (!collectOnly) _hoisted.Add(dd);
+                        continue;
+                    }
                     if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "("))
                     {
                         // constructor
@@ -2580,6 +2610,20 @@ namespace SlimCs
                 }
                 case Tk.Keyword when tok.Text == "throw":
                     return new ThrowExpr { Pos = tok.Pos, Value = Conditional() };
+                case Tk.Ident when tok.Text == "sizeof" && Is("("):
+                {
+                    // sizeof(int) ...: a constant for the built-in value types
+                    Next();
+                    TypeRef(out var st, out var stn);
+                    Expect(")");
+                    int size = st == null ? -1 : Type.GetTypeCode(st) switch
+                    {
+                        TypeCode.Boolean or TypeCode.Byte or TypeCode.SByte => 1, TypeCode.Char or TypeCode.Int16 or TypeCode.UInt16 => 2,
+                        TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Single => 4, TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Double => 8, TypeCode.Decimal => 16, _ => -1,
+                    };
+                    if (size < 0) throw new SlimCsException($"sizeof は組み込みの値型だけに使えます ({stn ?? st?.Name})", tok.Pos);
+                    return new LitExpr { Pos = tok.Pos, Value = size, Type = typeof(int) };
+                }
                 case Tk.Ident or Tk.Keyword when (tok.Text == "unchecked" || tok.Text == "checked") && Is("("):
                 {
                     Next();

@@ -927,6 +927,15 @@ namespace SlimCs
                 if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
                     throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
                 var inv = InvokeOf(dt)!;
+                if (c.Before == null)
+                {
+                    // `delegate bool D(K k, out V v)` is Func<K, Ref<V>, bool> (Parser.DelegateDecl): `d(k, out v)` passes a cell, as to a script function
+                    var dps = Params(inv); Type?[]? cells = null;
+                    for (int i = 0; i < c.Args.Count && i < dps.Length; i++)
+                        if (c.Args[i] is RefArgExpr { Mod: "out" or "ref" } && dps[i].ParameterType.IsGenericType && dps[i].ParameterType.GetGenericTypeDefinition() == typeof(Ref<>))
+                            (cells ??= new Type?[dps.Length])[i] = dps[i].ParameterType.GetGenericArguments()[0];
+                    if (cells != null) ExpandRefArgs(c, cells);
+                }
                 if (PickOverload(new[] { inv }, c.Args) == null)
                     throw new SlimCsException(Params(inv).Length != c.Args.Count ? $"ラムダの引数は {Params(inv).Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
                 if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"戻り値の型 '{inv.ReturnType}' は使えません", c.Pos);
