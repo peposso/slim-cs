@@ -87,10 +87,6 @@ public class ReviewFixTests
     }
 }
 
-/// <summary>Tests that count process-wide state (ScriptRelays.Factories): any other test may add to it, so they run alone.</summary>
-[CollectionDefinition("serial", DisableParallelization = true)]
-public class SerialCollection { }
-
 [Collection("serial")]
 public class GlobalStateTests
 {
