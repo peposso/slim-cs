@@ -1376,6 +1376,13 @@ namespace SlimCs
                     else EmitMove(dst, StructAddr(m.Target) + mm.Offset, m.Type!);
                     return;
                 case MemberKind.Field:
+                    // a host static readonly field (TimeSpan.Zero, Vector3 statics): fixed once its class is initialized, so
+                    // read now and kept as a constant. Through CallR every read boxed a value type (24 B per read).
+                    if (mm.IsStatic && mm.Field!.IsInitOnly && !IsBoxed(mm.Field.FieldType) && !mm.Field.FieldType.IsPointer && !mm.Field.FieldType.IsByRefLike)
+                    {
+                        if (dst >= 0) EmitConst(dst, ConstOf(mm.Field.GetValue(null), m.Type!), m.Type!);
+                        return;
+                    }
                     EmitMemberAccess(SiteKind.FieldGet, mm.Field!, null, mm.IsStatic ? null : m.Target, null, dst < 0 ? Temp(m.Type!) : dst, m.Type!);
                     return;
                 case MemberKind.ScriptProperty:

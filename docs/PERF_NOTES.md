@@ -1702,3 +1702,9 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - Ext 経由でも、LINQ の int `Sum`（checked な足し算）は IL2CPP で 0.84 ms になり、以前の long で足す方式（0.92〜0.99）より速い。手書きの checked ループ（0.85）と同じ。checked でない int の足し算は 0.65。
 - byte / sbyte / short / ushort / char への複合代入（`b += 10`、配列の要素、フィールド）と `++` / `--` も、元の型に戻すところで確かめる（`ChkConv`）。
 - 未対応：定数式のあふれをコンパイル時のエラーにすること。
+
+## ホストの static フィールドの読み取りで GC（2026-12-02）
+
+- ホストの型の static フィールド（`TimeSpan.Zero`、`DateTime.MinValue` など）は、生成ラッパーがなければ `CallR`（`FieldInfo.GetValue`）で読む。値型はそのたびにボクシングされ、1 回 24 B を確保していた（CoreCLR で 10 万回読むと 2.4 MB）。参照型（`string.Empty`）は確保しない。スクリプトのクラスの static フィールドは、top-level の変数なので確保しない。
+- 対応: `static readonly` は、コンパイル時に 1 回読んで定数にする。プリミティブは `Const`、struct はプールの箱から `Unbox` でコピーするので、確保は出ない。代わりに、その型の初期化がコンパイル時に走る。
+- 残り: readonly でない値型の static フィールドは、生成ラッパーがなければ今もボクシングする。値型の static フィールドを毎フレーム読むなら、ラッパーを生成しておく。
