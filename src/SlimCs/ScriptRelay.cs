@@ -54,6 +54,12 @@ namespace SlimCs
             return make((ScriptObject)self, args);
         }
 
+        /// <summary>`x.GetType()` in a script: a script object's class (its Name is the class name), else x.GetType().</summary>
+        public static Type TypeOf(object o) => o is ScriptObject so ? so.Type.StaticType : o.GetType();
+        /// <summary>`x.GetHashCode()` / `x.Equals(y)` of a script object whose class does not declare them (object's: the reference).</summary>
+        public static int HashOf(object o) => o.GetHashCode();
+        public static bool EqualsOf(object o, object? other) => o.Equals(other);
+
         /// <summary>A relay's script object (a cast from the host type back to the script class); others as they are.</summary>
         public static object? Unwrap(object? o) => o is IScriptRelay r ? r.Script : o;
 

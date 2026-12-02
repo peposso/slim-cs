@@ -248,15 +248,16 @@ namespace SlimCs
             var renames = new List<(int From, int To, string Name, string Outer, string New)>();
             foreach (var d in decls)
             {
-                if (d.Parent < 0 || count[t[d.At].Text] < 2) continue;
+                if (d.Parent < 0) continue;
                 var par = decls[d.Parent];
                 string name = t[d.At].Text, outer = t[par.At].Text;
-                renames.Add((par.Open, par.Close, name, outer, outer + "+" + name));
+                renames.Add((par.Open, par.Close, name, outer, count[name] < 2 ? name : outer + "+" + name)); // (a unique name stays: only Outer.Name changes)
             }
             if (renames.Count == 0) return;
             // inside the outer class: Name (not after a dot); anywhere: Outer.Name
             var rn = new Token?[t.Count];
             foreach (var (from, to, name, _, nw) in renames)
+                if (nw != name)
                 for (int k = from; k <= to && k < t.Count; k++)
                     if (t[k].Kind == Tk.Ident && t[k].Text == name && !(k > 0 && t[k - 1].Text == ".")) rn[k] = new Token(Tk.Ident, nw, null, t[k].Pos);
             for (int k = 0; k < t.Count; k++) if (rn[k] is Token r) t[k] = r;
@@ -651,19 +652,20 @@ namespace SlimCs
             var name = Next();
             Expect("(");
             var ps = new List<string>();
+            List<Expr?>? defaults = null;
             if (!Is(")"))
                 do
                 {
                     bool cell = Cur.Text == "out" || Cur.Text == "ref"; // (a cell, as script functions take them: Compiler.ExpandRefArgs)
                     if (cell) Next();
                     TypeRef(out var pt, out var ptn); var ptName = ptn ?? TypeKeywordName(pt!); ps.Add(cell ? "SlimCs.Ref<" + ptName + ">" : ptName); Next();
-                    if (Accept("=")) Conditional(); // (a default value: callers pass every argument)
+                    if (Accept("=")) { defaults ??= new List<Expr?>(); while (defaults.Count < ps.Count - 1) defaults.Add(null); defaults.Add(Conditional()); } // (a call may leave them out: Compiler._delegateDefaults)
                 } while (Accept(","));
             Expect(")");
             Expect(";");
             if (ret != null) ps.Add(ret);
             string alias = ps.Count == 0 ? "System.Action" : (ret != null ? "System.Func<" : "System.Action<") + string.Join(",", ps) + ">";
-            return new EnumDeclStmt { Pos = pos, Name = name.Text, AliasOf = alias };
+            return new EnumDeclStmt { Pos = pos, Name = name.Text, AliasOf = alias, Defaults = defaults };
         }
 
         Stmt Statement2(bool topLevel)

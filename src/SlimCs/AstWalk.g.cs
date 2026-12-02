@@ -56,6 +56,9 @@ namespace SlimCs
                 case DeclStmt x:
                     if (x.Vars != null) foreach (var e in x.Vars) { if (e.Item2 != null) into.Add(e.Item2); }
                     break;
+                case EnumDeclStmt x:
+                    if (x.Defaults != null) foreach (var e in x.Defaults) if (e != null) into.Add(e);
+                    break;
                 case ExprStmt x:
                     if (x.E != null) into.Add(x.E);
                     break;

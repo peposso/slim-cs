@@ -997,6 +997,7 @@ namespace SlimCs
         {
             foreach (var s in stmts) if (s is TupleNamesStmt tn) foreach (var kv in tn.Names) _tupleNames[kv.Key] = kv.Value;
             foreach (var s in stmts) if (s is EnumDeclStmt ed) { if (ed.AliasOf != null) _typeAliases[ed.Name] = ed.AliasOf; else _enumNames.Add(ed.Name); }
+            foreach (var s in stmts) if (s is EnumDeclStmt { Defaults: { } dd } ed2) _delegateDefaultsByName.Add((ed2.AliasOf!, dd)); // (resolved at the first call: the script's classes are not known yet)
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
                 {

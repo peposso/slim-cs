@@ -122,7 +122,11 @@ namespace SlimCs
         /// </summary>
         static Type Unerase(Type actual, Type? owner, MethodInfo? m, int param = -1)
         {
-            if (!(owner is ScriptGenericType sg) || m == null) return actual;
+            if (m == null) return actual;
+            Type[] sargs, ownerArgs;
+            if (owner is ScriptGenericType sg) { sargs = sg.Args; ownerArgs = sg.UnderlyingSystemType.GetGenericArguments(); }
+            else if (owner is ScriptArrayType sa && m.IsGenericMethod) { sargs = new[] { sa.GetElementType() }; ownerArgs = new[] { ScriptTypes.Erase(sa.GetElementType()) }; } // Enemy[] as IEnumerable<Enemy> (arr.OrderBy(e => e.Hp))
+            else return actual;
             Type open;
             try
             {
@@ -134,14 +138,22 @@ namespace SlimCs
             }
             catch (Exception) { return actual; }
             var margs = m.IsGenericMethod ? m.GetGenericArguments() : Type.EmptyTypes;
-            var ownerArgs = sg.UnderlyingSystemType.GetGenericArguments();
+            // an array receiver: only the method's parameter its elements bind (TSource of IEnumerable<TSource>; TKey erases alike)
+            Type? srcParam = null;
+            if (owner is ScriptArrayType)
+            {
+                var p0 = Params(m.GetGenericMethodDefinition())[0].ParameterType;
+                srcParam = p0.IsArray ? p0.GetElementType() : p0.IsGenericType ? p0.GetGenericArguments()[0] : null;
+                if (srcParam == null || !srcParam.IsGenericParameter) return actual;
+            }
             Type Map(Type o, Type a)
             {
                 if (o.IsGenericParameter)
                 {
-                    if (o.DeclaringMethod == null) return o.GenericParameterPosition < sg.Args.Length && ScriptTypes.Erase(sg.Args[o.GenericParameterPosition]) == a ? sg.Args[o.GenericParameterPosition] : a;
+                    if (o.DeclaringMethod == null) return owner is ScriptGenericType && o.GenericParameterPosition < sargs.Length && ScriptTypes.Erase(sargs[o.GenericParameterPosition]) == a ? sargs[o.GenericParameterPosition] : a;
                     var v = margs[o.GenericParameterPosition];
-                    for (int j = 0; j < ownerArgs.Length; j++) if (ownerArgs[j] == v && j < sg.Args.Length) return sg.Args[j];
+                    if (srcParam != null && o != srcParam) return a;
+                    for (int j = 0; j < ownerArgs.Length; j++) if (ownerArgs[j] == v && j < sargs.Length) return sargs[j];
                     return a;
                 }
                 if (o.IsArray && a.IsArray) { var e = Map(o.GetElementType()!, a.GetElementType()!); return ReferenceEquals(e, a.GetElementType()) ? a : e.MakeArrayType(); }
@@ -224,6 +236,14 @@ namespace SlimCs
                 if (name[i] == '<') depth++;
                 else if (name[i] == '>' && --depth == 0 && i + 1 < name.Length && name[i + 1] == '.' && name.IndexOf('<', i) < 0) return i + 1;
             }
+            return null;
+        }
+
+        // delegate types declared with default values: by their Func / Action type (two of one signature share it)
+        readonly List<(string Alias, List<Expr?> Defaults)> _delegateDefaultsByName = new List<(string, List<Expr?>)>();
+        List<Expr?>? DelegateDefaults(Type dt)
+        {
+            foreach (var (alias, defs) in _delegateDefaultsByName) if (ResolveType(alias) is Type t && (t == dt || ScriptTypes.Erase(t) == ScriptTypes.Erase(dt))) return defs;
             return null;
         }
 
@@ -867,6 +887,14 @@ namespace SlimCs
                 c.Args.Insert(0, em.Target);
                 c.Callee = new NameExpr { Pos = em.Pos, Name = extFn };
             }
+            if (c.Callee is MemberExpr { Name: "GetType" or "GetHashCode" or "Equals" } gt && c.Args.Count == (gt.Name == "Equals" ? 1 : 0)
+                && Bind(gt.Target) is ScriptClassType gsc && gsc.Class.MethodOwner(gt.Name) == null)
+            {
+                // object's methods on a script object the class does not declare: ScriptRelays.TypeOf / HashOf / EqualsOf (x, ...)
+                Snap(c);
+                c.Args.Insert(0, gt.Target);
+                c.Callee = new MemberExpr { Pos = gt.Pos, Target = new NameExpr { Pos = gt.Pos, Name = "SlimCs.ScriptRelays" }, Name = gt.Name == "GetType" ? "TypeOf" : gt.Name == "GetHashCode" ? "HashOf" : "EqualsOf" };
+            }
             if (c.Callee is MemberExpr { Name: "HasFlag" } hf && c.Args.Count == 1 && Bind(hf.Target) == TInt)
             {
                 // a script enum is an int: ScriptRanges.HasFlag(e, f)
@@ -914,6 +942,9 @@ namespace SlimCs
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
                 c.Callee = new NameExpr { Pos = sm.Pos, Name = owner.Name + "." + sm.Name };
+                // default arguments before the branches copy them (each override gets every argument)
+                if (!_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var vl) && vl.Func?.Defaults is Expr?[] vdefs)
+                    for (int i = c.Args.Count; i < vdefs.Length && vdefs[i] != null; i++) c.Args.Add(vdefs[i]!);
                 VirtualCall(c, smt.Class, owner, sm.Name);
             }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
@@ -951,6 +982,8 @@ namespace SlimCs
                 if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
                     throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
                 var inv = InvokeOf(dt)!;
+                if (c.Args.Count < Params(inv).Length && DelegateDefaults(dt) is { } dds)
+                    for (int i = c.Args.Count; i < dds.Count && dds[i] != null; i++) { Snap(c); c.Args.Add(dds[i]!); } // a delegate type's default values
                 if (c.Before == null)
                 {
                     // `delegate bool D(K k, out V v)` is Func<K, Ref<V>, bool> (Parser.DelegateDecl): `d(k, out v)` passes a cell, as to a script function
@@ -1021,8 +1054,11 @@ namespace SlimCs
         Type ScriptArgFor(Type v, List<Expr> args)
         {
             foreach (var a in args)
+            {
                 if (!(a is LambdaExpr) && a.Type is ScriptGenericType sg)
                     foreach (var x in sg.Args) if (!ReferenceEquals(x, v) && ScriptTypes.Erase(x) == v) return x;
+                if (!(a is LambdaExpr) && a.Type is ScriptArrayType sa && sa.GetElementType() is Type se && !ReferenceEquals(se, v) && ScriptTypes.Erase(se) == v) return se; // (Enemy[]: x is an Enemy)
+            }
             return v;
         }
 

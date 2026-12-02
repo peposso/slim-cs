@@ -2537,8 +2537,9 @@ namespace SlimCs
                     return;
                 case DeclStmt d:
                     if (d.DeclTypeName != null && d.DeclType == null) d.DeclType = ResolveTypeOrThrow(d.DeclTypeName, d.Pos);
-                    foreach (var (name, init, pos) in d.Vars)
+                    foreach (var (name, init0, pos) in d.Vars)
                     {
+                        var init = init0;
                         Type t;
                         if (d.DeclType == null)
                         {
@@ -2559,6 +2560,7 @@ namespace SlimCs
                             t = d.DeclType;
                             if (init != null)
                             {
+                                if (init is MemberExpr && ScriptMethodGroup(init, t) is LambdaExpr mgl) init = mgl; // D d = obj.M; (each pass makes its own lambda)
                                 TargetLambda(init, t);
                                 var it = Bind(init);
                                 if (!ImplicitlyConvertible(it, t) && !ConstFits(init, t)) throw new SlimCsException($"{Name(it)} を {Name(t)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)", pos);

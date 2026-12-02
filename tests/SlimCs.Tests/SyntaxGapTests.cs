@@ -19,6 +19,18 @@ namespace SlimCs.Tests
         // a type nested in a generic type: fields, properties, locals
         [InlineData("using System.Collections.Generic; class M { Dictionary<string, int> d = new Dictionary<string, int> { [\"a\"] = 1, [\"bb\"] = 2 }; public Dictionary<string, int>.KeyCollection Keys { get { return d.Keys; } } } int n = 0; foreach (var k in new M().Keys) n += k.Length; Dictionary<string, int>.KeyCollection ks = new M().Keys; return n * 10 + ks.Count;", 32)]
         [InlineData("using System.Collections.Generic; var l = new List<int> { 4, 5 }; List<int>.Enumerator e = l.GetEnumerator(); e.MoveNext(); return e.Current;", 4)]
+        // nested types used as Outer.Name
+        [InlineData("class TAC { public class Machine { public int N = 7; } public enum Kind { A, B } } TAC.Machine m = new TAC.Machine(); return m.N * 10 + (int)TAC.Kind.B;", 71)]
+        // object's methods on a script object
+        [InlineData("class A { } var a = new A(); var b = a; return (a.GetType().Name == \"A\" ? 100 : 0) + (a.Equals(b) ? 10 : 0) + (a.GetHashCode() == b.GetHashCode() ? 1 : 0);", 111)]
+        // LINQ over an array of script objects: the lambda sees the script type (TKey stays its own)
+        [InlineData("using System.Linq; class KV { public int k; public string s; } KV[] arr = { new KV { k = 3, s = \"c\" }, new KV { k = 1, s = \"a\" } }; return arr.OrderBy(a => a.k).First().k * 10 + arr.Where(a => a.k > 1).Count();", 11)]
+        [InlineData("using System.Linq; using System.Collections.Generic; class Key { public int v; } class KV { public Key key; } class Cmp : IComparer<Key> { public int Compare(Key a, Key b) => a.v - b.v; } var arr = new KV[] { new KV { key = new Key { v = 5 } }, new KV { key = new Key { v = 2 } } }; return arr.OrderBy(a => a.key, new Cmp()).First().key.v;", 2)]
+        // a script method as a delegate value in a declaration
+        [InlineData("class P { delegate int Lv(int x); int Twice(int x) => x * 2; public int Run() { Lv f = Twice; return f(4); } } return new P().Run();", 8)]
+        // default values: of a delegate type, and of a virtual method called through the base
+        [InlineData("class P { delegate int Lv(int x, int y = 10); int Add(int x, int y) => x + y; public int Run() { Lv f = Add; return f(1) + f(1, 2); } } return new P().Run();", 14)]
+        [InlineData("class V { public virtual string Code(int vm, int lim = -1) { return \"v\"; } } class N : V { public override string Code(int vm, int lim = -1) { return vm + \":\" + lim; } } V d = new N(); return d.Code(3).Length;", 4)]
         public void Works(string code, int expected) => Assert.Equal(expected, SlimScript.Run(code));
     }
 }
