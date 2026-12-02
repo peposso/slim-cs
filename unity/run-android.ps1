@@ -79,8 +79,14 @@ if (-not $SkipBuild) {
 $activity = (adb shell cmd package resolve-activity --brief $pkg | Select-Object -Last 1).Trim()
 if ($activity -notmatch '/') { throw "launcher activity of $pkg not found (installed?)" }
 
+# a sleeping device never runs the app (the round only times out): keep it awake while plugged in, for this run
+adb shell svc power stayon usb | Out-Null
+
 $samples = @{}
+try {
 for ($round = 0; $round -lt $Rounds; $round++) {
+    adb shell input keyevent KEYCODE_WAKEUP | Out-Null
+    adb shell wm dismiss-keyguard 2>$null | Out-Null
     adb shell am force-stop $pkg | Out-Null
     adb logcat -c | Out-Null
     adb shell am start -n $activity --es perfFilter $Only | Out-Null
@@ -104,6 +110,7 @@ for ($round = 0; $round -lt $Rounds; $round++) {
     }
     Write-Host "round $($round + 1)/$Rounds done ($([int]((Get-Date) - $t0).TotalSeconds) s)"
 }
+} finally { adb shell svc power stayon false | Out-Null }
 adb shell am force-stop $pkg | Out-Null
 
 function Get-Median([double[]] $xs) { $s = @($xs | Sort-Object); return $s[[int][math]::Floor($s.Count / 2)] }
