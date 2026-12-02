@@ -198,6 +198,7 @@ return s * 10000 + d.Count;
         const string Head = @"
 using System.Linq;
 using System.Collections.Generic;
+using System.Buffers;
 int[] a = new int[1000];
 uint x = 7;
 for (int i = 0; i < a.Length; i++) { x = x * 1664525 + 1013904223; a[i] = (int)((x >> 8) & 1023); }
@@ -234,6 +235,8 @@ return s;", n => Loop(n, (a, r) => a.Where(v => (v & 3) == (r & 3)).Count())),
 return s;", n => Loop(n, (a, r) => a.Aggregate(r, (acc, v) => acc ^ (v * 31)))),
             ("SelectToArrayLoop", Head + @"{ var b = new int[a.Length]; for (int i = 0; i < a.Length; i++) b[i] = a[i] + r; s += b[r & 511]; }
 return s;", n => Loop(n, (a, r) => a.Select(v => v + r).ToArray()[r & 511])),
+            ("WhereToArrayPool", Head + @"{ var buf = ArrayPool<int>.Shared.Rent(a.Length); int c = 0; foreach (var v in a) if ((v & 1) == (r & 1)) buf[c++] = v; var res = new int[c]; Array.Copy(buf, res, c); ArrayPool<int>.Shared.Return(buf); s += res.Length; }
+return s;", n => Loop(n, (a, r) => a.Where(v => (v & 1) == (r & 1)).ToArray().Length)),
             ("WhereToArrayList", Head + @"{ var l = new List<int>(); foreach (var v in a) if ((v & 1) == (r & 1)) l.Add(v); s += l.ToArray().Length; }
 return s;", n => Loop(n, (a, r) => a.Where(v => (v & 1) == (r & 1)).ToArray().Length)),
         };

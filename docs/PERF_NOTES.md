@@ -1660,3 +1660,17 @@ call 先は pdb の publics から正確に引いた（`il2cpp+0x…` のよう�
 - 要素数の変わる `Where+ToArray` も List 経由で 3.59 → 2.10 と速くなった。int の場合、本家の集め方より、要素ごとのコールバックのコストのほうが効いている。
 - ラムダのない `Sum` と、早く抜ける `First` は、展開しても得るものがない。
 - .NET (JIT) でも同じ傾向だった（Aggregate 15.3 → 7.9、Select+ToArray 13.0 → 6.5、Where+ToArray 21.8 → 17.7、単位は `quick` の ms）。
+
+Where+ToArray の集め方を比べた（同じ条件、IL2CPP、ms）。
+
+| 集め方 | SlimCs |
+|---|---|
+| 本家 `Where().ToArray()` | 3.98 |
+| `List` に Add して `ToArray` | 2.23 |
+| `ArrayPool.Shared.Rent(元の長さ)` に添字で詰める → `new T[c]` + `Array.Copy` → `Return` | 1.56 |
+
+- 元の要素数がわかる（配列 / `ICollection`）なら、ArrayPool 版がいちばん速い。
+  - スクリプトから見ると、要素ごとの処理が `List.Add` の呼び出しではなく添字への書き込みになるのが効いている。
+  - 元の要素数がわからない `IEnumerable` では List 版を使う。
+- 参照型を詰めたバッファは、`Return(buf, clearArray: true)` で消さないと、プールの中に参照が残る。
+- スクリプトでは `System.Buffers.ArrayPool<int>.Shared` のように、名前空間から書いたジェネリック型を式の中で使えない（構文解析で「式が必要です」）。`using System.Buffers;` を書けば通る。
