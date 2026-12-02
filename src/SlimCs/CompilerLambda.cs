@@ -1054,6 +1054,7 @@ namespace SlimCs
                 Type? ht = null;
                 try { ht = ResolveType(b); } catch (SlimCsException) { }
                 if (ht != null && _engine != null && _engine.RelayOf(ht) is { } rel) own.Add((rel.Relay, "`relay" + own.Count, rel.Id)); // (the field: the relay's type)
+                else if (ht == typeof(Exception)) own.Add((typeof(ScriptExceptionRelay), "`relay" + own.Count, ScriptExceptionRelay.Id)); // (built in: no engine needed)
             }
             if (own.Count == 0)
             {

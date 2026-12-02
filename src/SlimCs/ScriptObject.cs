@@ -257,6 +257,14 @@ namespace SlimCs
 
         ScriptObject() { Type = null!; }
 
+        /// <summary>The relay this object passes as (a script exception's ScriptExceptionRelay: `throw;` in its catch), or null.</summary>
+        internal IScriptRelay? OwnRelay()
+        {
+            for (int i = 0; i < InlineRefs; i++) if (Unsafe.Add(ref R0, i) is IScriptRelay r && ReferenceEquals(r.Script, this)) return r;
+            if (RX != null) foreach (var x in RX) if (x.V is IScriptRelay r && ReferenceEquals(r.Script, this)) return r;
+            return null;
+        }
+
         internal object? GetRef(ScriptField f) => f.Inline ? Unsafe.Add(ref R0, f.Offset) : RX![f.Offset].V;
         internal void SetRef(ScriptField f, object? v) { if (f.Inline) Unsafe.Add(ref R0, f.Offset) = v; else RX![f.Offset].V = v; }
 
@@ -359,6 +367,7 @@ namespace SlimCs
         public override bool IsInstanceOfType(object? o)
         {
             if (o is ScriptObject so) return so.Type.Is(Class);
+            if (o is IScriptRelay r) return r.Script.Type.Is(Class); // (a script exception caught: its relay)
             return Class.Value != null && o != null && o.GetType() == Class.Value; // a boxed value struct
         }
         public override string ToString() => Class.Name;

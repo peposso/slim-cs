@@ -1113,7 +1113,7 @@ namespace SlimCs
                     cd.Bases.Add(b);
                 } while (Accept(","));
             if (cd.Bases.Count > 0 && ScanOf.Classes.Contains(cd.Bases[0]) && !ScanOf.Interfaces.Contains(cd.Bases[0])) cd.BaseClass = cd.Bases[0];
-            if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception", System.StringComparison.Ordinal) && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd);
+            if (cd.Bases.Count == 1 && cd.Bases[0].EndsWith("Exception", System.StringComparison.Ordinal) && cd.Bases[0] != "Exception" && cd.Bases[0] != "System.Exception" && !ScanOf.Classes.Contains(cd.Bases[0])) return ExceptionAlias(cd); // (Exception itself: a script class over ScriptExceptionRelay)
             Expect("{");
             int start = _p;
             var outerStatics = _statics;

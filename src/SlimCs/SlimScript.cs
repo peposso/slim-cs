@@ -27,7 +27,7 @@ namespace SlimCs
             }
         }
 
-        public SlimScript() { foreach (var r in _auto) r(this); }
+        public SlimScript() { Relays[typeof(Exception)] = (ScriptExceptionRelay.Id, typeof(ScriptExceptionRelay)); foreach (var r in _auto) r(this); }
 
         // values the host passes in (SetGlobal). Scripts read them and cannot assign them
         internal readonly Dictionary<string, Global> Globals = new Dictionary<string, Global>();

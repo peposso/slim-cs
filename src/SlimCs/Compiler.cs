@@ -2698,8 +2698,9 @@ namespace SlimCs
                     else
                     {
                         var tt = Bind(th.Value);
-                        if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", th.Value.Pos);
-                        Emit(Op.Throw, Any(th.Value));
+                        bool scriptEx = tt is ScriptClassType tsc && tsc.Class.RelayFor(typeof(Exception)) != null; // (its relay is thrown)
+                        if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull && !scriptEx) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", th.Value.Pos);
+                        Emit(Op.Throw, scriptEx ? AnyAs(th.Value, typeof(Exception)) : Any(th.Value));
                         MarkPos(th.Pos);
                         _ehOps = true;
                     }

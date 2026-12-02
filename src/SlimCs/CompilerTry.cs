@@ -53,7 +53,7 @@ namespace SlimCs
             foreach (var (typeName, var, body, pos) in ts.Catches)
             {
                 var ct = typeName == null ? typeof(Exception) : ResolveTypeOrThrow(typeName, pos);
-                if (!typeof(Exception).IsAssignableFrom(ct)) throw new SlimCsException($"'{ct.Name}' は例外の型ではありません", pos);
+                if (!typeof(Exception).IsAssignableFrom(ct) && !(ct is ScriptClassType sct && sct.Class.RelayFor(typeof(Exception)) != null)) throw new SlimCsException($"'{ct.Name}' は例外の型ではありません", pos);
                 int cm = PushScope();
                 int exSlot = var != null ? Declare(var, ct, pos).Slot : Declare("$ex" + _hidden++, ct, pos).Slot;
                 EndStatement();

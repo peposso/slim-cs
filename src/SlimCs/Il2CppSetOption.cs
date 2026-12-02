@@ -121,7 +121,7 @@ namespace SlimCs
         public static void SetMethod(object? type, int index, object? d) => ((ScriptType)type!).Methods[index] = (System.Delegate?)d;
         public static object? CastRef(object? o, System.Type t) => o == null || t.IsInstanceOfType(o) ? o : throw new System.InvalidCastException();
         public static void Throw(object? e) => throw (e as System.Exception ?? new System.NullReferenceException());
-        public static void Rethrow(object? e) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture((System.Exception)e!).Throw();
+        public static void Rethrow(object? e) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture((System.Exception)(e is ScriptObject so ? so.OwnRelay() : e)!).Throw(); // (catch (ScriptError e): its relay)
 
         /// <summary>
         /// An exception in ExecEh at code offset ip: the handler of the function running there (the callee of the newest call
@@ -139,7 +139,7 @@ namespace SlimCs
                 int owner = inCall ? f.TopEntry(pool) : entry;
                 int h = FindHandler(eh, owner, ip, ex);
                 if (f.Program.Loops != null) LoopCleanup.Run(f.Program, refs, pool, owner, ip, h >= 0 ? eh[h].Handler : -1);
-                if (h >= 0) { refs[eh[h].ExRef] = ex; return eh[h].Handler; }
+                if (h >= 0) { refs[eh[h].ExRef] = eh[h].CatchType is ScriptClassType ? ScriptRelays.Unwrap(ex) : ex; return eh[h].Handler; } // (catch (ScriptError e): the script object)
                 if (!inCall) return -1;
                 ip = f.PopOne() - 1; // inside the call instruction of the caller
             }
