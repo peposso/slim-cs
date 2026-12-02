@@ -32,19 +32,6 @@ public class ReviewFixTests
         Assert.Equal(3, l.Column);
     }
 
-    [Fact]
-    public void RelayFactoriesDoNotGrowPerEngine()
-    {
-        var f = typeof(ScriptRelays).GetField("Factories", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-        var list = (System.Collections.IList)f.GetValue(null)!;
-        void Make() { var e = new SlimScript(); e.Namespaces.Add("SlimCs.Tests"); e.AddRelay<Shape, ShapeRelay>(o => new ShapeRelay(o)); }
-        Make();
-        int n;
-        lock (list) n = list.Count;
-        for (int i = 0; i < 50; i++) Make();
-        lock (list) Assert.Equal(n, list.Count);
-    }
-
     [Theory]
     [InlineData("1 + 2")]
     [InlineData("class Enemy { public int Hp; } var e = new Enemy { Hp = 3 }; e.Hp")]
@@ -97,5 +84,26 @@ public class ReviewFixTests
         var e = Assert.Throws<SlimCsException>(() => prog.Run()); // (host exceptions come wrapped, with the script's position)
         Assert.IsType<InvalidOperationException>(e.InnerException);
         prog.Dispose(); // after the run: fine
+    }
+}
+
+/// <summary>Tests that count process-wide state (ScriptRelays.Factories): any other test may add to it, so they run alone.</summary>
+[CollectionDefinition("serial", DisableParallelization = true)]
+public class SerialCollection { }
+
+[Collection("serial")]
+public class GlobalStateTests
+{
+    [Fact]
+    public void RelayFactoriesDoNotGrowPerEngine()
+    {
+        var f = typeof(ScriptRelays).GetField("Factories", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var list = (System.Collections.IList)f.GetValue(null)!;
+        void Make() { var e = new SlimScript(); e.Namespaces.Add("SlimCs.Tests"); e.AddRelay<Shape, ShapeRelay>(o => new ShapeRelay(o)); }
+        Make();
+        int n;
+        lock (list) n = list.Count;
+        for (int i = 0; i < 50; i++) Make();
+        lock (list) Assert.Equal(n, list.Count);
     }
 }
