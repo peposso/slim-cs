@@ -46,6 +46,8 @@ namespace SlimCs.Tests
         [InlineData("var b = new StrongBox<P>(new P { X = 3 }); return b.Value.X;", 3)]
         [InlineData("var h = new Holder<P>(); h.Item = new P { X = 5 }; return h.Item.X + h.Get().X + h.Prop.X;", 15)]
         [InlineData("return HolderOps.Of(new P { X = 2 }).Items[0].X + Task.FromResult(new P { X = 4 }).Result.X;", 6)]
+        [InlineData("var d = new Dictionary<string, E> { [\"a\"] = new E() }; return System.Linq.Enumerable.First(d).Value.Hp;", 7)]
+        [InlineData("var d = new Dictionary<string, E> { [\"a\"] = new E() }; foreach (var kv in System.Linq.Enumerable.ToList(d)) return kv.Value.Hit(); return 0;", 8)]
         public void ScriptTypeComesBack(string code, int expected) => Assert.Equal(expected, SlimScript.Run(Head + code));
     }
 }

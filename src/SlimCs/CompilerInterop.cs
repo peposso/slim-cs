@@ -244,6 +244,7 @@ namespace SlimCs
                     // the same definition: argument by argument; an interface it implements with one argument (IEnumerable<T>
                     // of List<Enemy>): that argument (a wrong guess is dropped by Unerase: its erasure must match)
                     if (sg.UnderlyingSystemType.GetGenericTypeDefinition() == o.GetGenericTypeDefinition()) { for (int k = 0; k < oa.Length && k < sg.Args.Length; k++) Collect(oa[k], sg.Args[k]); }
+                    else if (AsScriptBase(sg, o.GetGenericTypeDefinition()) is ScriptGenericType sb) Collect(o, sb); // Dictionary<string, E> as IEnumerable<KeyValuePair<string, E>>
                     else if (oa.Length == 1 && sg.Args.Length == 1) Collect(oa[0], sg.Args[0]);
                 }
             }
@@ -266,6 +267,37 @@ namespace SlimCs
                 Collect(ps[i].ParameterType, a.Type);
             }
             return map;
+        }
+
+        /// <summary>
+        /// The base type / interface of sg's runtime type with definition def, its arguments in the script's types:
+        /// Dictionary&lt;string, E&gt; and IEnumerable&lt;&gt; give IEnumerable&lt;KeyValuePair&lt;string, E&gt;&gt;. Null when there is none.
+        /// </summary>
+        static Type? AsScriptBase(ScriptGenericType sg, Type def)
+        {
+            var real = sg.UnderlyingSystemType;
+            if (!real.IsConstructedGenericType) return null;
+            var rdef = real.GetGenericTypeDefinition();
+            var rparams = rdef.GetGenericArguments();
+            Type? openBase = null;
+            for (var b = rdef.BaseType; b != null && openBase == null; b = b.BaseType) if (b.IsGenericType && b.GetGenericTypeDefinition() == def) openBase = b;
+            if (openBase == null) foreach (var i in rdef.GetInterfaces()) if (i.IsGenericType && i.GetGenericTypeDefinition() == def) { openBase = i; break; }
+            if (openBase == null) return null;
+            // the open base in terms of rdef's parameters -> the script's arguments (constructions of them: ScriptGenericType)
+            Type? Close(Type t)
+            {
+                if (t.IsGenericParameter) { int k = Array.IndexOf(rparams, t); return k >= 0 && k < sg.Args.Length ? sg.Args[k] : null; }
+                if (!t.ContainsGenericParameters) return t;
+                if (t.IsArray) return Close(t.GetElementType()!)?.MakeArrayType();
+                if (!t.IsGenericType) return null;
+                var ta = t.GetGenericArguments();
+                var sa = new Type[ta.Length]; var ea = new Type[ta.Length];
+                for (int k = 0; k < ta.Length; k++) { if (Close(ta[k]) is not Type c) return null; sa[k] = c; ea[k] = ScriptTypes.Erase(c); }
+                Type erased;
+                try { erased = t.GetGenericTypeDefinition().MakeGenericType(ea); } catch (ArgumentException) { return null; }
+                return ScriptGenericType.Of(erased, sa);
+            }
+            return Close(openBase);
         }
 
         /// <summary>A field of a host generic type read on owner (StrongBox&lt;Enemy&gt;.Value): the script's type for its T.</summary>
