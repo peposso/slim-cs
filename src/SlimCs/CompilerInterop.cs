@@ -1887,7 +1887,7 @@ namespace SlimCs
                 int tmp = Temp(bt);
                 Into(a.Compound, tmp);
                 if (bt == tt) src = tmp;
-                else { src = Temp(tt); EmitConvert(src, tmp, bt, tt); }
+                else { src = Temp(tt); CompoundConvert(a.Compound, src, tmp, tt); }
             }
             StoreToMember(target, src);
             if (dst >= 0) EmitMove(dst, src, tt);

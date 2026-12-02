@@ -1803,7 +1803,7 @@ namespace SlimCs
             {
                 if (a.Compound == null) IntoAs(a.Value, t, lt);
                 else if (a.Compound.Type == lt) Binary(a.Compound, t);
-                else { int c2 = Temp(a.Compound.Type!); Binary(a.Compound, c2); EmitConvert(t, c2, a.Compound.Type!, lt); }
+                else { int c2 = Temp(a.Compound.Type!); Binary(a.Compound, c2); CompoundConvert(a.Compound, t, c2, lt); }
             }
             finally { _recycle = saved; }
             RecycleSwap(rl, sr, t);
@@ -1992,7 +1992,7 @@ namespace SlimCs
                 {
                     int tmp = Temp(bt);
                     Binary(a.Compound, tmp);
-                    EmitConvert(slot, tmp, bt, lt);
+                    CompoundConvert(a.Compound, slot, tmp, lt);
                 }
             }
             if (dst >= 0) EmitMove(dst, slot, type);
@@ -2056,6 +2056,14 @@ namespace SlimCs
             if (ce.Checked && ChkConvCode(Under(from), Under(ce.To)) is int code && code >= 0) { Emit(Op.ChkConv, dst, AnyAs(ce.Operand, from), code); return; }
             IntoAs(ce.Operand, dst, ce.To);
             return;
+        }
+
+        /// <summary>A compound assignment's result (computed as int / long ...) back to the variable's type: checked like C# when cb is.</summary>
+        void CompoundConvert(BinaryExpr cb, int dst, int src, Type to)
+        {
+            var from = cb.Type!;
+            if (cb.Checked && ChkConvCode(Under(from), Under(to)) is int code && code >= 0) Emit(Op.ChkConv, dst, src, code);
+            else EmitConvert(dst, src, from, to);
         }
 
         /// <summary>Op.ChkConv's code for a numeric conversion that may overflow (to an integer type; not implicit), else -1.</summary>
@@ -2143,6 +2151,7 @@ namespace SlimCs
         void Increment(int slot, Type t, int delta, bool chk = false)
         {
             if (chk && ChkOp("+", t) >= 0) { Emit(ChkOp(delta > 0 ? "+" : "-", t), slot, slot, ConstSlot(ConvertConst(1, t))); return; }
+            if (chk && ChkConvCode(TInt, Under(t)) is int cc && cc >= 0) { Emit(Op.AddI32Imm, slot, slot, delta); Emit(Op.ChkConv, slot, slot, cc); return; } // byte / short / char: back in range or OverflowException
             int nt = Num(t);
             if (nt <= 6)
             {

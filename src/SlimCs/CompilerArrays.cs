@@ -307,7 +307,7 @@ namespace SlimCs
                 int tmp = Temp(bt);
                 Binary(a.Compound, tmp);
                 if (bt == et) src = tmp;
-                else { src = Temp(et); EmitConvert(src, tmp, bt, et); }
+                else { src = Temp(et); CompoundConvert(a.Compound, src, tmp, et); }
             }
             StoreIndex(ix, arr, idx, src);
             if (pendingStep >= 0) Increment(pendingStep, TInt, pendingBy);
