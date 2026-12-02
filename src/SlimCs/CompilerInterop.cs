@@ -123,37 +123,151 @@ namespace SlimCs
             return r;
         }
 
-        /// <summary>The enum name of a declared type name (a bare script enum), else null.</summary>
-        /// (E[], List&lt;E&gt;, IList / IReadOnlyList / IEnumerable of E: "E[]", a collection of the enum's values.)
+        /// <summary>The enum tag of a declared type name: a bare script enum's name; a collection of one (E[], List&lt;E&gt;,
+        /// IList / IReadOnlyList / IEnumerable of E): "E[]"; another generic type with an enum among its arguments (at any
+        /// depth): its text with the arguments' tags ("Dictionary&lt;string,E&gt;", "KeyValuePair&lt;string,E[]&gt;"); else null.
+        /// Reading a member of a generic tag maps the member's declared type through the host type's definition (MapTag).</summary>
         string? EnumTag(string? typeName)
         {
             if (typeName == null) return null;
+            typeName = typeName.Trim();
+            if (_enumTables.Count == 0) return null;
             if (_enumTables.ContainsKey(typeName)) return typeName;
-            string? elem = null;
-            if (typeName.EndsWith("[]", StringComparison.Ordinal)) elem = typeName.Substring(0, typeName.Length - 2);
-            else
-            {
-                int lt = typeName.IndexOf('<');
-                if (lt > 0 && typeName.EndsWith(">", StringComparison.Ordinal) && typeName.Substring(0, lt) is "List" or "IList" or "IReadOnlyList" or "IEnumerable" or "System.Collections.Generic.List")
-                    elem = typeName.Substring(lt + 1, typeName.Length - lt - 2).Trim();
-            }
-            return elem != null && _enumTables.ContainsKey(elem) ? elem + "[]" : null;
+            if (typeName.EndsWith("[]", StringComparison.Ordinal))
+                return EnumTag(typeName.Substring(0, typeName.Length - 2)) is string et ? et + "[]" : null;
+            int lt = typeName.IndexOf('<');
+            if (lt <= 0 || !typeName.EndsWith(">", StringComparison.Ordinal)) return null;
+            string gen = typeName.Substring(0, lt).Trim();
+            var args = SplitTypeArgs(typeName.Substring(lt + 1, typeName.Length - lt - 2));
+            if (args.Count == 1 && gen is "List" or "IList" or "IReadOnlyList" or "IEnumerable" or "ICollection" or "IReadOnlyCollection"
+                or "System.Collections.Generic.List" or "System.Collections.Generic.IEnumerable")
+                return EnumTag(args[0]) is string et1 ? et1 + "[]" : null;
+            bool any = false;
+            for (int i = 0; i < args.Count; i++) if (EnumTag(args[i]) is string at) { args[i] = at; any = true; }
+            return any ? gen + "<" + string.Join(",", args) + ">" : null;
         }
 
-        /// <summary>The enum of the elements of a collection expression (EnumOf gives "E[]"), else null.</summary>
-        static string? ElemEnum(Expr coll) => Tag(coll) is string t && t.EndsWith("[]", StringComparison.Ordinal) ? t.Substring(0, t.Length - 2) : null;
+        /// <summary>
+        /// The tag of a member read on a value tagged with a generic type text (tag "Dictionary&lt;string,E&gt;" on a
+        /// Dictionary&lt;string, int&gt;): the member's type in the generic definition (TValue, KeyValuePair&lt;TKey, TValue&gt;,
+        /// ValueCollection) with the definition's parameters replaced by the tag's arguments; null when no enum is left.
+        /// </summary>
+        string? MapTag(string tag, Type owner, Func<Type, Type?> openMember)
+        {
+            int lt = tag.IndexOf('<');
+            if (lt <= 0 || !owner.IsGenericType || owner.IsGenericTypeDefinition) return null;
+            var args = SplitTypeArgs(tag.Substring(lt + 1, tag.Length - lt - 2));
+            var def = owner.GetGenericTypeDefinition();
+            if (def.GetGenericArguments().Length != args.Count) return null;
+            Type? open;
+            try { open = openMember(def); } catch (System.Reflection.AmbiguousMatchException) { return null; }
+            if (open == null) return null;
+            string Sub(Type t)
+            {
+                if (t.IsGenericParameter) return t.DeclaringMethod == null && t.GenericParameterPosition < args.Count ? args[t.GenericParameterPosition] : "`?";
+                if (t.IsArray) return Sub(t.GetElementType()!) + "[]";
+                if (t.IsGenericType)
+                {
+                    int q = t.Name.IndexOf('`');
+                    return (q < 0 ? t.Name : t.Name.Substring(0, q)) + "<" + string.Join(",", t.GetGenericArguments().Select(Sub)) + ">";
+                }
+                return "`" + t.Name; // a host type: never a script enum's name
+            }
+            return EnumTag(Sub(open));
+        }
+
+        /// <summary>
+        /// The tag of a host method's return (param -1) or of its param-th parameter (out var): the receiver's generic tag
+        /// gives the type's parameters, the arguments' tags the method's own (T: the argument's tag; IEnumerable&lt;T&gt; / T[]:
+        /// its elements': l.First(), d.First().Value, l.Where(...).Last()).
+        /// </summary>
+        string? MethodTag(MethodInfo mi, Expr? recv, List<Expr> args, int param)
+        {
+            List<string>? cargs = null;
+            MethodInfo open = mi;
+            if (recv != null)
+            {
+                if (Tag(recv) is not string rt || rt.IndexOf('<') <= 0) return null;
+                var owner = ScriptTypes.Erase(Bind(recv));
+                if (!owner.IsGenericType) return null;
+                var def = owner.GetGenericTypeDefinition();
+                cargs = SplitTypeArgs(rt.Substring(rt.IndexOf('<') + 1, rt.Length - rt.IndexOf('<') - 2));
+                if (def.GetGenericArguments().Length != cargs.Count || OpenOf(def, mi) is not MethodInfo om) return null;
+                open = om;
+            }
+            Dictionary<Type, string>? margs = null;
+            if (open.IsGenericMethod)
+            {
+                open = open.IsGenericMethodDefinition ? open : open.GetGenericMethodDefinition();
+                var ps = open.GetParameters();
+                if (ps.Length != args.Count) return null;
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    var pt = ps[i].ParameterType;
+                    if (pt.IsByRef) pt = pt.GetElementType()!;
+                    Type? tp = null; string? at = null;
+                    if (pt.IsGenericParameter) { tp = pt; at = Tag(args[i]); }
+                    else if (pt.IsArray && pt.GetElementType()!.IsGenericParameter) { tp = pt.GetElementType(); at = ElemEnum(args[i]); }
+                    else if (pt.IsGenericType && pt.GetGenericTypeDefinition() == typeof(IEnumerable<>) && pt.GetGenericArguments()[0].IsGenericParameter) { tp = pt.GetGenericArguments()[0]; at = ElemEnum(args[i]); }
+                    if (tp != null && at != null) (margs ??= new Dictionary<Type, string>()).TryAdd(tp, at);
+                }
+                if (margs == null && cargs == null) return null;
+            }
+            else if (cargs == null) return null;
+            Type t;
+            if (param < 0) t = open.ReturnType;
+            else { var ps = open.GetParameters(); if (param >= ps.Length) return null; t = ps[param].ParameterType; if (t.IsByRef) t = t.GetElementType()!; }
+            string Sub(Type x)
+            {
+                if (x.IsGenericParameter)
+                    return x.DeclaringMethod != null ? (margs != null && margs.TryGetValue(x, out var mt) ? mt : "`?")
+                        : cargs != null && x.GenericParameterPosition < cargs.Count ? cargs[x.GenericParameterPosition] : "`?";
+                if (x.IsArray) return Sub(x.GetElementType()!) + "[]";
+                if (x.IsGenericType)
+                {
+                    int q = x.Name.IndexOf('`');
+                    return (q < 0 ? x.Name : x.Name.Substring(0, q)) + "<" + string.Join(",", x.GetGenericArguments().Select(Sub)) + ">";
+                }
+                return "`" + x.Name;
+            }
+            return EnumTag(Sub(t));
+        }
+
+        /// <summary>The same member of a generic type's definition (by metadata token).</summary>
+        static T? OpenOf<T>(Type def, T? m) where T : System.Reflection.MemberInfo
+        {
+            if (m == null) return null;
+            foreach (var x in def.GetMembers(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static))
+                if (x.MetadataToken == m.MetadataToken && x.Module == m.Module && x is T t) return t;
+            return null;
+        }
+
+        /// <summary>The tag of the elements of a collection expression: "E[]" gives E, a generic tag maps the type's
+        /// IEnumerable&lt;T&gt; (Dictionary&lt;string,E&gt;: KeyValuePair&lt;string,E&gt;); else null.</summary>
+        string? ElemEnum(Expr coll)
+        {
+            if (Tag(coll) is not string t) return null;
+            if (t.EndsWith("[]", StringComparison.Ordinal)) return t.Substring(0, t.Length - 2);
+            return MapTag(t, ScriptTypes.Erase(Bind(coll)), def => def.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GetGenericArguments()[0]);
+        }
 
         /// <summary>The script enum of a bound int expression (a literal / cast, a variable or field declared as one), else null.</summary>
-        static string? EnumOf(Expr e) => Tag(e) is string t && !t.EndsWith("[]", StringComparison.Ordinal) ? t : null;
+        string? EnumOf(Expr e) => Tag(e) is string t && _enumTables.ContainsKey(t) ? t : null;
 
-        /// <summary>EnumOf, with collections of an enum as "E[]".</summary>
-        static string? Tag(Expr e) => e switch
+        /// <summary>EnumOf, with collections of an enum as "E[]" and other generic types as their tagged text.</summary>
+        string? Tag(Expr e) => e switch
         {
-            IndexExpr ix => ElemEnum(ix.Target),
+            IndexExpr { Indexer: { } ip } ix when Tag(ix.Target) is string t && t.IndexOf('<') > 0 =>
+                MapTag(t, ScriptTypes.Erase(Bind(ix.Target)), def => OpenOf(def, ip)?.PropertyType),
+            IndexExpr ix => Tag(ix.Target) is string t && t.EndsWith("[]", StringComparison.Ordinal) ? t.Substring(0, t.Length - 2) : null,
             NameExpr { Via: { } via } => Tag(via),
             NameExpr n => n.Local?.Enum,
             MemberExpr { M: { Kind: MemberKind.ScriptField } m } => m.SField!.Enum,
+            MemberExpr me when e.Enum == null && Tag(me.Target) is string t && t.IndexOf('<') > 0 =>
+                MapTag(t, ScriptTypes.Erase(Bind(me.Target)), def => def.GetProperty(me.Name)?.PropertyType ?? def.GetField(me.Name)?.FieldType),
             CallExpr { Callee: NameExpr { Local: { Func: not null } fl } } => fl.Enum, // a script function returning an enum
+            CallExpr { Callee: MemberExpr cm, Method: System.Reflection.MethodInfo mi } c when _enumTables.Count > 0 => MethodTag(mi, mi.IsStatic ? null : cm.Target, c.Args, -1),
+            NewExpr ne => e.Enum ?? EnumTag(ne.TypeName),
             CondExpr c => Tag(c.Then) is string te && (Tag(c.Else) == te || c.Else is LitExpr { Value: int }) ? te : Tag(c.Else) is string ee && c.Then is LitExpr { Value: int } ? ee : null,
             _ => e.Enum,
         };
@@ -1195,7 +1309,7 @@ namespace SlimCs
             if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? MethodsNamed(g.DeclaringType!, flags, callee.Name) : g.Extensions), c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
                 throw new SlimCsException($"戻り値の型 '{method.ReturnType}' は使えません", c.Pos);
-            FinalizeRefArgs(method, c.Args, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type);
+            FinalizeRefArgs(method, c.Args, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type, viaExtension || g.IsStatic ? null : callee.Target);
             c.Method = method;
             c.Receiver = g.IsStatic || viaExtension ? null : callee.Target;
             return c.Type = Unerase(method.ReturnType, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type, method, -1, ScriptMethodArgs(method, c.Args));
@@ -1411,7 +1525,7 @@ namespace SlimCs
         }
 
         /// <summary>Declares `out var` locals and checks that ref/out/in operands are variables.</summary>
-        void FinalizeRefArgs(MethodBase m, List<Expr> args, Type? owner = null)
+        void FinalizeRefArgs(MethodBase m, List<Expr> args, Type? owner = null, Expr? recv = null)
         {
             var ps = Params(m);
             var byArgs = m is MethodInfo bm ? ScriptMethodArgs(bm, args) : null; // (Array.Find(enemies, x => ...): x is an Enemy)
@@ -1426,7 +1540,8 @@ namespace SlimCs
                 {
                     // locals live below the temps: a declaration after temps were taken would overlap them
                     if (_val != _localVal || _ref != _localRef) throw new SlimCsException("ここでは out の変数は宣言できません (先に変数を宣言します)", ra.Pos);
-                    Declare(ra.DeclName!, et, ra.Pos);
+                    var ol = Declare(ra.DeclName!, et, ra.Pos);
+                    if (_enumTables.Count > 0 && m is MethodInfo emi) ol.Enum = MethodTag(emi, recv, args, i); // d.TryGetValue(k, out var e): e is an E
                     ra.Operand = new NameExpr { Pos = ra.Pos, Name = ra.DeclName! };
                 }
                 Bind(ra.Operand);
