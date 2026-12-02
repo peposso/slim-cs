@@ -46,5 +46,18 @@ namespace SlimCs.Tests
         [InlineData("new int[0].Where(x => x > 0).Max()", typeof(InvalidOperationException))]
         [InlineData("new int[] { int.MaxValue, 1 }.Sum(x => x)", typeof(OverflowException))]
         public void Throws(string code, Type ex) { var e = Record.Exception(() => Run(code)); while (e != null && e.GetType() != ex && e.InnerException != null) e = e.InnerException; Assert.IsType(ex, e); }
+
+        [Theory]
+        [InlineData("a.Where(x => x > 2).Select(x => x * 2).Sum()")]
+        [InlineData("a.Count(x => x > 2) + a.Aggregate(0, (s, x) => s + x)")]
+        [InlineData("a.Where(x => x > 2).ToArray().Length + l.Select(x => x).ToList().Count")]
+        [InlineData("int t = 0; for (int i = 0; i < 3; i++) t += a.Count(x => x > i); t")]
+        public void NoDelegates(string code)
+        {
+            var dis = new SlimScript().Parse("using System; using System.Linq; using System.Collections.Generic; int[] a = { 5, 3, 8 }; var l = new List<int>(a); " + code).Disassemble();
+            Assert.DoesNotContain("MkLambda", dis);
+            Assert.DoesNotContain("MkClosure", dis);
+            Assert.DoesNotContain("EnvClose", dis); // (nothing captured: CompilerClosures.ExpandedAt)
+        }
     }
 }

@@ -32,12 +32,21 @@ namespace SlimCs
         {
             public HashSet<string> Escaping = new HashSet<string>();
             public HashSet<string> CallOnly = new HashSet<string>(); // `Func<..> g = x => ..;` locals only called: g(..)
+            public List<LambdaExpr>? Lambdas; // the lambdas it counted (one written as a loop since: analyzed again)
         }
+
+        /// <summary>
+        /// Source positions of the lambdas whose bodies a LINQ loop took in place (CompilerLinq): no delegate, nothing captured.
+        /// Pass 1 marks them, pass 2's analysis leaves them out (by position: SLIMCS_VERIFY_REUSE compiles a fresh tree too).
+        /// </summary>
+        [System.ThreadStatic] static HashSet<int>? ExpandedAt;
+        static bool IsExpanded(LambdaExpr l) => ExpandedAt != null && ExpandedAt.Contains(l.Pos);
+        internal static void MarkExpanded(LambdaExpr l) => (ExpandedAt ??= new HashSet<int>()).Add(l.Pos);
         static readonly ConditionalWeakTable<object, BodyInfo> BodyCache = new ConditionalWeakTable<object, BodyInfo>();
 
         static BodyInfo Analyze(object body)
         {
-            if (BodyCache.TryGetValue(body, out var cached)) return cached;
+            if (BodyCache.TryGetValue(body, out var cached) && !(cached.Lambdas != null && cached.Lambdas.Exists(IsExpanded))) return cached;
             var r = new BodyInfo();
             var callees = new HashSet<NameExpr>();
             var funcs = new Dictionary<string, LambdaExpr>();
@@ -51,7 +60,7 @@ namespace SlimCs
                 {
                     case CallExpr { Callee: NameExpr cn }: callees.Add(cn); break;
                     case FuncDeclStmt fd: funcs[Bare(fd.Name)] = fd.Lambda; break;
-                    case LambdaExpr le: lambdas.Add(le); break;
+                    case LambdaExpr le: if (!IsExpanded(le)) lambdas.Add(le); break;
                     case NameExpr ne: nameUses.Add(ne); break;
                     case AssignExpr { Target: NameExpr an }: assigned.Add(an.Name); break;
                     case DeclStmt ds: foreach (var v in ds.Vars) if (v.Init is LambdaExpr { IsAsync: false } vl) lamLocals[v.Name] = vl; break; // (an async lambda goes on after the call returns: never call-only)
@@ -77,6 +86,7 @@ namespace SlimCs
                 foreach (var le in lambdas) if (!notEscaping.Contains(le)) LambdaNames(le, r.Escaping);
                 Expand(r.Escaping, funcs);
             }
+            if (lambdas.Count > 0) r.Lambdas = lambdas;
             BodyCache.AddOrUpdate(body, r);
             return r;
         }

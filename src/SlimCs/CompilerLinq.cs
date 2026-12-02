@@ -207,6 +207,8 @@ namespace SlimCs
             block.Body.Add(new ForeachStmt { Pos = pos, Name = e, Coll = Nm(srcL.Name), Body = loopBody });
             block.Body.AddRange(after);
             Statement(block);
+            if (tl != null) MarkExpanded(tl);
+            foreach (var sg in stages) MarkExpanded(sg.Lam);
             if (dst >= 0)
             {
                 if (acc != rt) EmitConvert(dst, rl.Slot, acc, rt);

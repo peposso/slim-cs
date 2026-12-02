@@ -282,8 +282,9 @@ namespace SlimCs
             byte here;
             bool outer = StackTop == 0;
             if (outer) StackTop = (long)&here; // (a compile inside a compile measures from the outer one)
+            var savedExp = ExpandedAt; ExpandedAt = null; // (this compile's LINQ loops: CompilerClosures)
             try { return Compile3Body(engine, map, sourceEnd, pre, used, paramNames, paramTypes, result, isVoid, hints); }
-            finally { if (outer) StackTop = 0; }
+            finally { if (outer) StackTop = 0; ExpandedAt = savedExp; }
         }
 
         static ScriptProgram Compile3Body(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
