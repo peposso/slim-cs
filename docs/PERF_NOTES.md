@@ -1673,3 +1673,21 @@ Where+ToArray の集め方を比べた（同じ条件、IL2CPP、ms）。
   - スクリプトから見ると、要素ごとの処理が `List.Add` の呼び出しではなく添字への書き込みになるのが効いている。
   - 元の要素数がわからない `IEnumerable` では List 版を使う。
 - 参照型を詰めたバッファは、`Return(buf, clearArray: true)` で消さないと、プールの中に参照が残る。
+
+### LINQ をループに展開した（Compiler.TryLinqLoop、CompilerLinq.cs）
+
+IL2CPP、ms。「前」はこれまでの呼び出し。
+
+| 演算 | 前 | 展開後 | 手書きループ |
+|---|---|---|---|
+| Aggregate | 4.34 | 0.59 | 0.52 |
+| Select+Sum | 2.83 | 0.99 | 0.65 |
+| Select+ToArray | 3.07 | 0.85 | 0.75 |
+| Where+Count | 2.37 | 1.38 | 1.27 |
+| Where+ToArray (ArrayPool) | 3.55 | 1.65 | 1.47 |
+| Where+ToList | 3.84 | 2.01 | - |
+| First(pred) | 0.23 | 0.06 | - |
+
+- Aggregate、Select+ToArray、First では、ネイティブの LINQ より速い。
+- int の `Sum` は long で足して最後に範囲を確かめるので、int のまま足す手書きループより少し遅い（0.99 vs 0.65）。
+- 外側のループで、ラムダが読む変数（ベンチの `r`）は、展開した後もクロージャ用の変数のまま残る。そのため繰り返しのたびに `EnvClose` が 1 回走る。ラムダはもうないので、クロージャの解析から外せば消せる。

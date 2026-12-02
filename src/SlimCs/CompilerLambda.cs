@@ -250,7 +250,7 @@ namespace SlimCs
             int baseVal = pass2 ? _lamVal : _maxVal, baseRef = pass2 ? _lamRef : _maxRef;
             if (pass2)
             {
-                var own = _lamSizesIn![index];
+                var own = index < _lamSizesIn!.Count ? _lamSizesIn[index] : default; // (none: a lambda only inferred, never compiled in pass 1: LINQ written as a loop, CompilerLinq)
                 _lamVal = baseVal + own.Val + capNeed.Val; _lamRef = baseRef + own.Ref + capNeed.Ref; // nested lambdas go after this one's own slots (and its captured region)
             }
             _lamDepth++;

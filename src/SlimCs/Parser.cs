@@ -1907,7 +1907,7 @@ namespace SlimCs
             }
             Expect("=>");
             if (Is("{")) lam.Block = Statement();
-            else lam.Body = Expression();
+            else { lam.BodyStart = _p; lam.Body = Expression(); }
             return lam;
         }
 

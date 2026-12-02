@@ -1943,6 +1943,7 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfCallExpr(CallExpr call, int dst, Type type, Expr e)
         {
+            if (call.Func == null && call.Method?.DeclaringType == typeof(System.Linq.Enumerable) && TryLinqLoop(call, dst)) return;
             if (call.Before != null) foreach (var b in call.Before) Into(b, -1);
             if (call.After != null && dst >= 0 && call.Type != TVoid)
             {
