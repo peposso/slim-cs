@@ -294,7 +294,7 @@ namespace SlimCs
             for (int i = 0; i < pts.Length; i++)
             {
                 var pl = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
-                pl.Enum = EnumTag(lam.Params[i].TypeName);
+                pl.Enum ??= EnumTag(lam.Params[i].TypeName);
                 slots[i] = pl.Slot;
                 if (recycleSlots.ContainsKey(pl.Name)) _recycleParams.Add(pl);
             }
@@ -310,7 +310,7 @@ namespace SlimCs
                         if (env.Names.Contains(lam.Params[i].Name))
                         {
                             var copy = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
-                            copy.Enum = EnumTag(lam.Params[i].TypeName);
+                            copy.Enum ??= EnumTag(lam.Params[i].TypeName);
                             EmitMove(copy.Slot, slots[i], pts[i]);
                         }
                 EndStatement();
@@ -638,7 +638,7 @@ namespace SlimCs
                 ovs.Add(fd.Name += "`" + ovs.Count);
             }
             var local = Declare(fd.Name, dt, fd.Pos);
-            local.Enum = EnumTag(fd.ReturnTypeName); // (a function: the enum it returns)
+            local.Enum ??= EnumTag(fd.ReturnTypeName); // (a function: the enum it returns)
             fd.Info = local.Func = new LambdaInfo { DelegateType = dt, MaxDepth = _engine?.MaxDepth ?? 100000, MaxSteps = _engine?.MaxSteps ?? 0, InlineCtor = fd.InlineCtor, DeclIn = _curFn };
             fd.Info.SpanAt = SpanParams(lam);
             for (int i = 0; i + 1 < lam.Params.Count; i++)
@@ -849,7 +849,7 @@ namespace SlimCs
                 var pt = info.SigParams?[i] ?? ps[i].ParameterType;
                 if (!written.Contains(lam.Params[i].Name) && !(inPlace.Contains(lam.Params[i].Name) && pt is ScriptClassType { Class: { Value: { } } })) { Alias(lam.Params[i].Name, pt, srcs[i], EnumTag(lam.Params[i].TypeName)); continue; }
                 var l = Declare(lam.Params[i].Name, pt, call.Pos);
-                l.Enum = EnumTag(lam.Params[i].TypeName);
+                l.Enum ??= EnumTag(lam.Params[i].TypeName);
                 EmitMove(l.Slot, srcs[i], pt);
             }
             EndStatement();

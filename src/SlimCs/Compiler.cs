@@ -274,7 +274,7 @@ namespace SlimCs
                 case RefArgExpr x: if (x.DeclName != null) x.Operand = null; x.Finalized = false; break;
                 case FuncDeclStmt x: x.Info = null; break;
             }
-            if (n is Expr e && !(e is LitExpr) && !(e is HoleExpr)) e.Type = null; // literals and holes are typed where they are made
+            if (n is Expr e && !(e is LitExpr) && !(e is HoleExpr)) { e.Type = null; e.Enum = null; } // literals and holes are typed where they are made (Enum: set by Bind, but a literal's `E.A` by the parser)
         }
 
         static unsafe ScriptProgram Compile3(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
@@ -810,7 +810,9 @@ namespace SlimCs
         {
             // declaring a name again hides the earlier variable until the scope ends (CsLite allowed it)
             if (_locals.TryGetValue(name, out var hidden)) { _shadowed.Add(hidden); _locals.Remove(name); }
-            var l = new Local { Name = name, Type = t, LamDepth = _lamDepth };
+            string? en = null;
+            if (t is ScriptEnumType se) { en = se.Name; t = TInt; } // (a foreach / lambda / out variable of a script enum: an int with its name)
+            var l = new Local { Name = name, Type = t, LamDepth = _lamDepth, Enum = en };
             bool inCap = false;
             if (hidden == null && _inlineDepth == 0 && _recycleSlots != null && _recycleSlots.TryGetValue(name, out var rs) && rs.X >= 0 && IsScriptStruct(t)) { l.Slot = rs.X; l.Fixed = true; }
             else if (CapturedDecl(name) && CapSlot(IsRef(t), IsRef(t) ? 0 : SlotBytes(t)) is int cs && cs >= 0) { l.Slot = cs; if (!IsRef(t)) l.Size = SlotBytes(t); inCap = l.InCap = true; } // (CompilerClosures)
@@ -831,6 +833,7 @@ namespace SlimCs
         /// <summary>name for an existing slot (an inlined call's parameter); hides an earlier variable until the scope ends.</summary>
         void Alias(string name, Type t, int slot, string? enumName = null)
         {
+            if (t is ScriptEnumType se) { enumName ??= se.Name; t = TInt; }
             if (_locals.TryGetValue(name, out var hidden)) { _shadowed.Add(hidden); _locals.Remove(name); }
             _locals.Add(name, new Local { Name = name, Type = t, Slot = slot, Alias = true, LamDepth = _lamDepth, Enum = enumName });
             _scopeNames.Add(name);
@@ -1157,6 +1160,13 @@ namespace SlimCs
         Type Bind(Expr e)
         {
             if (e.Type != null) return e.Type;
+            var t = BindRaw(e);
+            if (t is ScriptEnumType se) { e.Enum ??= se.Name; e.Type = t = TInt; } // a value of a script enum (List<Kind>'s element): an int with the enum's name
+            return t;
+        }
+
+        Type BindRaw(Expr e)
+        {
             EnoughStack(e.Pos);
             if (Spine(e) is Expr inner && inner.Type == null && Spine(inner) != null) BindSpine(inner);
             if (_checked) switch (e) { case BinaryExpr cb: cb.Checked = true; break; case UnaryExpr cu: cu.Checked = true; break; case CastExpr cc: cc.Checked = true; break; }
@@ -1406,7 +1416,7 @@ namespace SlimCs
         Type BindOfCastExpr(CastExpr ce)
         {
             if (ce.To == null) ce.To = ResolveTypeOrThrow(ce.ToName!, ce.Pos);
-            ce.Enum = EnumTag(ce.ToName);
+            ce.Enum ??= EnumTag(ce.ToName);
             TargetLambda(ce.Operand, ce.To); // (Func<int, int>)(x => x + 1)
             var t = Bind(ce.Operand);
             // (Enemy)goblin of a class with a relay for Enemy: its relay (EmitConvert)
@@ -2575,7 +2585,7 @@ namespace SlimCs
                             }
                         }
                         var local = Declare(name, t, pos);
-                        local.Enum = EnumTag(d.DeclTypeName);
+                        local.Enum ??= EnumTag(d.DeclTypeName);
                         if (init is LambdaExpr && typeof(Delegate).IsAssignableFrom(t))
                         {
                             // Func<int, int> g = x => ...: only g(...) may read it (NoteRead), then the lambda stays in the run
@@ -2587,7 +2597,7 @@ namespace SlimCs
                         {
                             var iv = StructValue(init, t, name);
                             if (!Recycle(local, iv, d.Pos, t)) IntoAs(iv, local.Slot, t);
-                            if (d.DeclTypeName == null) local.Enum ??= Tag(init); // var k = Kind.A / arr[i] / F()
+                            if (d.DeclTypeName == null) local.Enum ??= EnumOf(init); // var k = Kind.A / arr[i] / F()
                         }
                         else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
                         else if (t is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, local.Slot, SlotBytes(t)); // a value struct: zero bytes

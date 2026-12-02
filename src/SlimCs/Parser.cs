@@ -2122,7 +2122,7 @@ namespace SlimCs
             else
             {
                 name = GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName();
-                if (EnumType(name) is Type et) { type = et; name = ScanOf.Enums.ContainsKey(name) ? name : null; } // (a bare enum keeps its name: Expr.Enum)
+                if (name.IndexOf('[') < 0 && EnumType(name) is Type et) { type = et; name = ScanOf.Enums.ContainsKey(name) ? name : null; } // (a bare enum keeps its name: Expr.Enum; Kind[] is resolved by the compiler: ScriptEnumType)
             }
         }
 

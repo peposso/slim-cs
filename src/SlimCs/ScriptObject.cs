@@ -416,17 +416,45 @@ namespace SlimCs
         public override bool Equals(object? o) => ReferenceEquals(this, o);
         public override bool Equals(Type? o) => ReferenceEquals(this, o);
         public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
-        public override bool IsAssignableFrom(Type? c) => ReferenceEquals(this, c);
+        public override bool IsAssignableFrom(Type? c) => ReferenceEquals(this, c) || ScriptTypes.IsEnumOnly(_elem) && c == UnderlyingSystemType; // (Kind[] from int[]: the same at run time)
         public override string ToString() => Name;
+    }
+
+    /// <summary>
+    /// A script enum where a type argument or an array element remembers it (List&lt;Kind&gt;, Kind[], Dictionary&lt;string, Kind&gt;):
+    /// an int at run time. A value of it (an element read, a lambda parameter) becomes an int tagged with the enum's name
+    /// (Compiler.Bind / Declare: Expr.Enum, Local.Enum), so only types carry it.
+    /// </summary>
+    internal sealed class ScriptEnumType : TypeDelegator
+    {
+        readonly string _name;
+        ScriptArrayType? _array;
+        ScriptEnumType(string name) : base(typeof(int)) { _name = name; }
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ScriptEnumType> All = new System.Collections.Concurrent.ConcurrentDictionary<string, ScriptEnumType>();
+        /// <summary>One per name for every compile (an int at run time; the names table is the compile's own): a tree reused
+        /// by the next pass (its resolved DeclType) still compares equal.</summary>
+        public static ScriptEnumType Of(string name) => All.GetOrAdd(name, n => new ScriptEnumType(n));
+        public override string Name => _name;
+        public override string? FullName => _name;
+        public override string? Namespace => null;
+        public override bool Equals(object? o) => ReferenceEquals(this, o);
+        public override bool Equals(Type? o) => ReferenceEquals(this, o);
+        public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
+        public override bool IsAssignableFrom(Type? c) => ReferenceEquals(this, c) || c == typeof(int);
+        public override string ToString() => _name;
+        public override Type MakeArrayType() => _array ??= new ScriptArrayType(this, typeof(int[]));
     }
 
     internal static class ScriptTypes
     {
         /// <summary>A type of a script (a class, its array, a construction with one): static caches do not keep these (they keep the program).</summary>
-        public static bool IsScript(Type t) => t is ScriptClassType || t is ScriptArrayType || t is ScriptGenericType;
+        /// <summary>t only carries script enums (Kind, Kind[], Kind[][]): its runtime type is the same int type.</summary>
+        public static bool IsEnumOnly(Type t) => t is ScriptEnumType || t is ScriptArrayType && IsEnumOnly(t.GetElementType()!);
+
+        public static bool IsScript(Type t) => t is ScriptClassType || t is ScriptArrayType || t is ScriptGenericType || t is ScriptEnumType;
 
         /// <summary>The runtime type of t (script classes and their arrays → ScriptObject / ScriptObject[]).</summary>
-        public static Type Erase(Type t) => t is ScriptClassType sc ? sc.Class.Value ?? typeof(ScriptObject) : t is ScriptArrayType sa ? sa.UnderlyingSystemType : t is ScriptGenericType sg ? sg.UnderlyingSystemType : t;
+        public static Type Erase(Type t) => t is ScriptClassType sc ? sc.Class.Value ?? typeof(ScriptObject) : t is ScriptArrayType sa ? sa.UnderlyingSystemType : t is ScriptGenericType sg ? sg.UnderlyingSystemType : t is ScriptEnumType ? typeof(int) : t;
     }
 
     /// <summary>A field of a value-held script struct, for the struct field paths (MemberKind.StructField): its type and name.</summary>
@@ -465,12 +493,12 @@ namespace SlimCs
         public static Type Of(Type real, Type[] args)
         {
             Type? owner = null;
-            foreach (var a in args) if (a is ScriptClassType || a is ScriptArrayType || a is ScriptGenericType) { owner = a; break; }
+            foreach (var a in args) if (ScriptTypes.IsScript(a)) { owner = a; break; }
             if (owner == null) return real;
             lock (Cache)
             {
                 // (ids, not hash codes: two script types may share a hash code)
-                var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => a is ScriptClassType || a is ScriptGenericType || a is ScriptArrayType ? "S" + Id(a) : a.AssemblyQualifiedName));
+                var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => ScriptTypes.IsScript(a) ? "S" + Id(a) : a.AssemblyQualifiedName));
                 var map = Cache.GetValue(owner, _ => new Dictionary<string, ScriptGenericType>());
                 if (!map.TryGetValue(key, out var t)) map[key] = t = new ScriptGenericType(real, args);
                 return t;
