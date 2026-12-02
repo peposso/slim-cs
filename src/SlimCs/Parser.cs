@@ -68,6 +68,12 @@ namespace SlimCs
                 var s = p.Statement(topLevel: true);
                 p.AddTop(list, s);
             }
+            if (p._staticDecls.Count > 0)
+            {
+                int at = 0;
+                while (at < list.Count && list[at] is UsingStmt) at++;
+                list.InsertRange(at, p._staticDecls); // (the names, for code above the class; the values are set where it is)
+            }
             FoldUsings(list);
             if (p._tupleNames is { Names: { Count: > 0 } } tn) list.Insert(0, tn);
             return list;
@@ -81,6 +87,7 @@ namespace SlimCs
             public Dictionary<string, string> Base = new Dictionary<string, string>(); // class -> its first base type name
             // per class: its member names (instance / static), read off the tokens (a derived class sees its base's)
             public Dictionary<string, (HashSet<string> Inst, HashSet<string> Static)> Members = new Dictionary<string, (HashSet<string>, HashSet<string>)>();
+            public HashSet<string> StaticGetters = new HashSet<string>(); // "Class.Name" of static properties with a getter body (uses call Class.get_Name)
             public HashSet<string> Interfaces = new HashSet<string>(); // interfaces (rewritten to classes of abstract members)
             public HashSet<string> Namespaces = new HashSet<string>(); // every part of a declared namespace (N.Json is Json)
             public Dictionary<string, Dictionary<string, int>> Enums = new Dictionary<string, Dictionary<string, int>>();
@@ -120,7 +127,21 @@ namespace SlimCs
                     || pv.Kind == Tk.Punct && (pv.Text == ">" || pv.Text == "]" || pv.Text == "?" || pv.Text == ",");
                 if (!typeBefore || x.Text == t[i + 1].Text) continue; // (a constructor)
                 (isStatic ? stat : inst).Add(x.Text);
+                if (isStatic && (nx.Text == "=>" || nx.Text == "{" && GetterBody(t, k + 1))) s.StaticGetters.Add(t[i + 1].Text + "." + x.Text);
             }
+        }
+
+        /// <summary>Whether the accessor list opening at t[open] ("{") has `get {` or `get =>`.</summary>
+        static bool GetterBody(List<Token> t, int open)
+        {
+            int depth = 0;
+            for (int k = open; k + 1 < t.Count; k++)
+            {
+                if (t[k].Text == "{" && t[k].Kind == Tk.Punct) depth++;
+                else if (t[k].Text == "}" && t[k].Kind == Tk.Punct) { if (--depth == 0) return false; }
+                else if (depth == 1 && t[k].Text == "get" && (t[k + 1].Text == "{" || t[k + 1].Text == "=>")) return true;
+            }
+            return false;
         }
 
         internal static string? OperatorName(string op, int args) => (op, args) switch
@@ -357,6 +378,21 @@ namespace SlimCs
 
         // static members / nested classes found inside a class: they go to the top level, before the statement being parsed
         readonly List<Stmt> _hoisted = new List<Stmt>();
+        // static fields: declared at the top of the script (a class above, or a function, may use them), assigned where the class is
+        readonly List<Stmt> _staticDecls = new List<Stmt>();
+
+        void StaticField(DeclStmt decl)
+        {
+            var top = new DeclStmt { Pos = decl.Pos, DeclType = decl.DeclType, DeclTypeName = decl.DeclTypeName };
+            var block = new SpliceStmt { Pos = decl.Pos };
+            foreach (var (name, init, pos) in decl.Vars)
+            {
+                top.Vars.Add((name, null, pos));
+                if (init != null) block.Body.Add(new ExprStmt { Pos = pos, E = new AssignExpr { Pos = pos, Op = "=", Target = new NameExpr { Pos = pos, Name = name }, Value = init } });
+            }
+            _staticDecls.Add(top);
+            _hoisted.AddRange(block.Body);
+        }
 
         void AddTop(List<Stmt> list, Stmt s)
         {
@@ -1729,7 +1765,7 @@ namespace SlimCs
                 return;
             }
             TypeRef(out var ft, out var ftn);
-            if (Cur.Kind == Tk.Ident && (IsPunct(1, "{") || IsPunct(1, "=>"))) throw new SlimCsException("static プロパティはまだ使えません", Cur.Pos);
+            if (Cur.Kind == Tk.Ident && (IsPunct(1, "{") || IsPunct(1, "=>"))) { StaticProperty(cd, ft, ftn, collectOnly); return; }
             var decl = new DeclStmt { Pos = Cur.Pos, DeclType = ft, DeclTypeName = ftn };
             do
             {
@@ -1742,7 +1778,77 @@ namespace SlimCs
                 decl.Vars.Add((cd.Name + "." + id.Text, init, id.Pos));
             } while (Accept(","));
             Expect(";");
-            if (!collectOnly) _hoisted.Add(decl);
+            if (!collectOnly) StaticField(decl);
+        }
+
+        /// <summary>Static properties with a getter body ("Class.Name"): their uses are calls of the function "Class.get_Name".</summary>
+        readonly HashSet<string> _staticGetters = new HashSet<string>();
+
+        /// <summary>A use of static member full: a static property's getter call, a const's literal, else the variable.</summary>
+        Expr StaticUse(string full, int pos)
+        {
+            if (_staticGetters.Contains(full) || ScanOf.StaticGetters.Contains(full))
+            {
+                int dot = full.LastIndexOf('.');
+                return new CallExpr { Pos = pos, Callee = new NameExpr { Pos = pos, Name = full.Substring(0, dot) + ".get_" + full.Substring(dot + 1) } };
+            }
+            return ConstUse(full, pos) ?? new NameExpr { Pos = pos, Name = full };
+        }
+
+        /// <summary>
+        /// `static T Name { get; set; } [= init;]`: a static field. `static T Name => e;` / `{ get { ... } }` / `{ get => e; }`:
+        /// the function "Class.get_Name" (reads call it). A set with a body is not supported.
+        /// </summary>
+        void StaticProperty(ClassDeclStmt cd, Type? ft, string? ftn, bool collectOnly)
+        {
+            var id = Next();
+            string full = cd.Name + "." + id.Text;
+            _statics![id.Text] = full;
+            FuncDeclStmt Getter(int pos)
+            {
+                var fd = new FuncDeclStmt { Pos = pos, Name = cd.Name + ".get_" + id.Text, ReturnType = ft, ReturnTypeName = ftn };
+                fd.Lambda = new LambdaExpr { Pos = pos, Tokens = _t, TokenStart = _p };
+                var om = _members; var od = _declared;
+                _members = null; _declared = null; // (no `this`)
+                try
+                {
+                    if (Accept("=>")) { fd.Lambda.BodyStart = _p; fd.Lambda.Body = Expression(); Expect(";"); }
+                    else { int bs = _p; fd.Lambda.Block = Block(); SingleReturn(fd.Lambda, bs); if (fd.Lambda.Block != null) { fd.Lambda.BlockStart = bs; fd.Lambda.BlockEnd = _p; } }
+                }
+                finally { _members = om; _declared = od; }
+                return fd;
+            }
+            if (Is("=>"))
+            {
+                _staticGetters.Add(full);
+                var g = Getter(id.Pos);
+                if (!collectOnly) _hoisted.Add(g);
+                return;
+            }
+            Expect("{");
+            FuncDeclStmt? getter = null; bool auto = true;
+            while (!Accept("}"))
+            {
+                while (Cur.Kind == Tk.Ident && Modifiers.Contains(Cur.Text)) Next();
+                var acc = Next();
+                if (acc.Text != "get" && acc.Text != "set" && acc.Text != "init") throw new SlimCsException("get か set が必要です", acc.Pos);
+                if (Accept(";")) continue;
+                auto = false;
+                if (acc.Text != "get") throw new SlimCsException("static プロパティの set に本体はまだ書けません (自動実装の { get; set; } は使えます)", acc.Pos);
+                _staticGetters.Add(full);
+                getter = Getter(acc.Pos);
+            }
+            if (!auto)
+            {
+                if (getter != null && !collectOnly) _hoisted.Add(getter);
+                return;
+            }
+            // { get; set; } [= init;]: a static field
+            Expr? init = null;
+            if (Accept("=")) { init = VarInit(ft, ftn); Expect(";"); }
+            var decl = new DeclStmt { Pos = id.Pos, DeclType = ft, DeclTypeName = ftn };
+            decl.Vars.Add((full, init, id.Pos));
+            if (!collectOnly) StaticField(decl);
         }
 
         string TypeArg()
@@ -2498,9 +2604,9 @@ namespace SlimCs
                 }
                 case Tk.Ident when ScanOf.Classes.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)) && !(_members != null && _members.Contains(tok.Text)):
                     Next();
-                    { var mn = Next(); return ConstUse(tok.Text + "." + mn.Text, tok.Pos) ?? new NameExpr { Pos = tok.Pos, Name = tok.Text + "." + mn.Text }; } // a static member
+                    { var mn = Next(); return StaticUse(tok.Text + "." + mn.Text, tok.Pos); } // a static member
                 case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)):
-                    return ConstUse(sname, tok.Pos) ?? new NameExpr { Pos = tok.Pos, Name = sname };
+                    return StaticUse(sname, tok.Pos);
                 case Tk.Ident when tok.Text == "ReferenceEquals" && Is("(") && !(_declared != null && _declared.Contains(tok.Text)) && !(_statics != null && _statics.ContainsKey(tok.Text)):
                     return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "System.Object" }, Name = tok.Text }; // object's, inside a class
                 case Tk.Ident when (Is("<") || Is(".")) && GenericTypeDot(): // also System.Buffers.ArrayPool<int>.Shared
