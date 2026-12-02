@@ -1673,4 +1673,3 @@ Where+ToArray の集め方を比べた（同じ条件、IL2CPP、ms）。
   - スクリプトから見ると、要素ごとの処理が `List.Add` の呼び出しではなく添字への書き込みになるのが効いている。
   - 元の要素数がわからない `IEnumerable` では List 版を使う。
 - 参照型を詰めたバッファは、`Return(buf, clearArray: true)` で消さないと、プールの中に参照が残る。
-- スクリプトでは `System.Buffers.ArrayPool<int>.Shared` のように、名前空間から書いたジェネリック型を式の中で使えない（構文解析で「式が必要です」）。`using System.Buffers;` を書けば通る。

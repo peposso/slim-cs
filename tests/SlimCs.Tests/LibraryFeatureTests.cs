@@ -32,6 +32,7 @@ namespace SlimCs.Tests
 
         [Theory]
         [InlineData("var m = new Memory<byte>(new byte[] { 1, 2, 3 }, 1, 2); m.Span[1] + Memory<byte>.Empty.Length", 3)]
+        [InlineData("var b = System.Buffers.ArrayPool<int>.Shared.Rent(4); b[0] = 7; int r = b[0] + System.Collections.Generic.EqualityComparer<int>.Default.GetHashCode(1); System.Buffers.ArrayPool<int>.Shared.Return(b); r", 8)]
         [InlineData("class A { public long? G { get; set; } } var a = new A(); a.G = 3; (int)(a.G ?? 0)", 3)]
         [InlineData("class C { public long? P => null; public long Q => P ?? throw new InvalidOperationException(); } int r; try { r = (int)new C().Q; } catch (InvalidOperationException) { r = -1; } r", -1)]
         [InlineData("int F(int a) => a > 0 ? a : throw new ArgumentException(); class K { public long G() => throw new NotSupportedException(); } F(2)", 2)]

@@ -2499,7 +2499,7 @@ namespace SlimCs
                     return ConstUse(sname, tok.Pos) ?? new NameExpr { Pos = tok.Pos, Name = sname };
                 case Tk.Ident when tok.Text == "ReferenceEquals" && Is("(") && !(_declared != null && _declared.Contains(tok.Text)) && !(_statics != null && _statics.ContainsKey(tok.Text)):
                     return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "System.Object" }, Name = tok.Text }; // object's, inside a class
-                case Tk.Ident when Is("<") && GenericTypeDot():
+                case Tk.Ident when (Is("<") || Is(".")) && GenericTypeDot(): // also System.Buffers.ArrayPool<int>.Shared
                     _p--;
                     return new NameExpr { Pos = tok.Pos, Name = GenericName() }; // Memory<byte>.Empty, EqualityComparer<int>.Default: the type
                 case Tk.Ident:
