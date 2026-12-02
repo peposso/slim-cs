@@ -829,10 +829,10 @@ namespace SlimCs
         void EndStatement() { _val = _localVal; _ref = _localRef; }
 
         /// <summary>name for an existing slot (an inlined call's parameter); hides an earlier variable until the scope ends.</summary>
-        void Alias(string name, Type t, int slot)
+        void Alias(string name, Type t, int slot, string? enumName = null)
         {
             if (_locals.TryGetValue(name, out var hidden)) { _shadowed.Add(hidden); _locals.Remove(name); }
-            _locals.Add(name, new Local { Name = name, Type = t, Slot = slot, Alias = true, LamDepth = _lamDepth });
+            _locals.Add(name, new Local { Name = name, Type = t, Slot = slot, Alias = true, LamDepth = _lamDepth, Enum = enumName });
             _scopeNames.Add(name);
         }
 
@@ -1168,6 +1168,9 @@ namespace SlimCs
                     return BindMember(me);
                 case CallExpr aw when IsAwait(aw): // (CompilerAsync)
                     return BindAwait(aw);
+                case CallExpr { Callee: MemberExpr { Name: "ToString" } tsm, Args: { Count: 0 } } ets when Bind(tsm.Target) == TInt && EnumOf(tsm.Target) != null:
+                    ets.EnumStr = true; // E.A.ToString(): the member's name
+                    return ets.Type = TString;
                 case CallExpr ce2:
                     return BindOfCallExpr(ce2);
                 case StructCopyExpr sce:
@@ -1403,6 +1406,7 @@ namespace SlimCs
         Type BindOfCastExpr(CastExpr ce)
         {
             if (ce.To == null) ce.To = ResolveTypeOrThrow(ce.ToName!, ce.Pos);
+            ce.Enum = EnumTag(ce.ToName);
             TargetLambda(ce.Operand, ce.To); // (Func<int, int>)(x => x + 1)
             var t = Bind(ce.Operand);
             // (Enemy)goblin of a class with a relay for Enemy: its relay (EmitConvert)
@@ -1760,6 +1764,7 @@ namespace SlimCs
         void IntoAs(Expr e, int dst, Type t)
         {
             var et = Bind(e);
+            if (et == TInt && (t == TString || t == typeof(object)) && EnumOf(e) != null && (t == TString || t == typeof(object))) { EmitEnumName(e, dst); return; } // a script enum as a string / object: its name
             if (t == TLong && _widen != null && e is NameExpr { Local: { } wl } && _widen.TryGetValue(wl, out int ws)) { EmitMove(dst, ws, TLong); return; }
             if (et == t || NumConvIsMove(et, t)) { Into(e, dst); return; }
             if (e is TupleExpr te && t.IsGenericType && t.FullName?.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) == true && et.IsGenericType && t.GetGenericArguments().Length == te.Elems.Count)
@@ -1857,6 +1862,9 @@ namespace SlimCs
                     return;
                 case CallExpr aw when IsAwait(aw):
                     IntoAwait(aw, dst);
+                    return;
+                case CallExpr { EnumStr: true, Callee: MemberExpr esm }:
+                    if (dst >= 0) EmitEnumName(esm.Target, dst); else Into(esm.Target, -1);
                     return;
                 case CallExpr call when call.Branches != null:
                     EmitVirtualCall(call, dst);
@@ -2567,6 +2575,7 @@ namespace SlimCs
                             }
                         }
                         var local = Declare(name, t, pos);
+                        local.Enum = EnumTag(d.DeclTypeName);
                         if (init is LambdaExpr && typeof(Delegate).IsAssignableFrom(t))
                         {
                             // Func<int, int> g = x => ...: only g(...) may read it (NoteRead), then the lambda stays in the run

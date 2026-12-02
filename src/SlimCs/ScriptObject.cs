@@ -240,6 +240,7 @@ namespace SlimCs
         public string Name = "";
         public Type Type = null!;      // the static type (may be a script class)
         public Type Runtime = null!;   // the runtime type (script classes erased to ScriptObject)
+        public string? Enum;           // declared as a script enum (Expr.Enum)
         public bool IsRef;
         public bool Inline;            // in the object itself (R0..R3 / V0..V3), else in RX / VX
         public int Offset;             // reference: slot index; value: byte offset (of its region)

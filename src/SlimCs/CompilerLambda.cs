@@ -294,6 +294,7 @@ namespace SlimCs
             for (int i = 0; i < pts.Length; i++)
             {
                 var pl = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
+                pl.Enum = EnumTag(lam.Params[i].TypeName);
                 slots[i] = pl.Slot;
                 if (recycleSlots.ContainsKey(pl.Name)) _recycleParams.Add(pl);
             }
@@ -309,6 +310,7 @@ namespace SlimCs
                         if (env.Names.Contains(lam.Params[i].Name))
                         {
                             var copy = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
+                            copy.Enum = EnumTag(lam.Params[i].TypeName);
                             EmitMove(copy.Slot, slots[i], pts[i]);
                         }
                 EndStatement();
@@ -844,8 +846,9 @@ namespace SlimCs
             for (int i = 0; i < ps.Length; i++)
             {
                 var pt = info.SigParams?[i] ?? ps[i].ParameterType;
-                if (!written.Contains(lam.Params[i].Name) && !(inPlace.Contains(lam.Params[i].Name) && pt is ScriptClassType { Class: { Value: { } } })) { Alias(lam.Params[i].Name, pt, srcs[i]); continue; }
+                if (!written.Contains(lam.Params[i].Name) && !(inPlace.Contains(lam.Params[i].Name) && pt is ScriptClassType { Class: { Value: { } } })) { Alias(lam.Params[i].Name, pt, srcs[i], EnumTag(lam.Params[i].TypeName)); continue; }
                 var l = Declare(lam.Params[i].Name, pt, call.Pos);
+                l.Enum = EnumTag(lam.Params[i].TypeName);
                 EmitMove(l.Slot, srcs[i], pt);
             }
             EndStatement();
@@ -922,7 +925,7 @@ namespace SlimCs
                 // the body in place: the parameters are other names for the argument slots (the body only reads them)
                 var body = Parser.ReparseBody(il);
                 int mark = PushScope();
-                for (int i = 0; i < ps.Length; i++) Alias(il.Params[i].Name, info.SigParams?[i] ?? ps[i].ParameterType, srcs[i]);
+                for (int i = 0; i < ps.Length; i++) Alias(il.Params[i].Name, info.SigParams?[i] ?? ps[i].ParameterType, srcs[i], EnumTag(il.Params[i].TypeName));
                 bool savedChecked = _checked; _checked = false;
                 try { IntoAs(body, dst, ret); } finally { _checked = savedChecked; }
                 PopAliases(mark);
@@ -996,7 +999,7 @@ namespace SlimCs
         void DeclareClasses(List<Stmt> stmts)
         {
             foreach (var s in stmts) if (s is TupleNamesStmt tn) foreach (var kv in tn.Names) _tupleNames[kv.Key] = kv.Value;
-            foreach (var s in stmts) if (s is EnumDeclStmt ed) { if (ed.AliasOf != null) _typeAliases[ed.Name] = ed.AliasOf; else _enumNames.Add(ed.Name); }
+            foreach (var s in stmts) if (s is EnumDeclStmt ed) { if (ed.AliasOf != null) _typeAliases[ed.Name] = ed.AliasOf; else { _enumNames.Add(ed.Name); if (ed.Values != null) _enumTables[ed.Name] = EnumTable(ed.Values); } }
             foreach (var s in stmts) if (s is EnumDeclStmt { Defaults: { } dd } ed2) _delegateDefaultsByName.Add((ed2.AliasOf!, dd)); // (resolved at the first call: the script's classes are not known yet)
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
@@ -1187,7 +1190,7 @@ namespace SlimCs
                             throw new SlimCsException($"フィールド '{name}' は既にあります", pos);
                         var rt = ScriptTypes.Erase(t);
                         if (!IsSupported(rt)) throw new SlimCsException($"型 '{t}' は使えません", pos);
-                        var f = new ScriptField { Name = name, Type = t, Runtime = rt, IsRef = IsRef(t) };
+                        var f = new ScriptField { Name = name, Type = t, Runtime = rt, IsRef = IsRef(t), Enum = EnumTag(tn) };
                         if (t is ScriptClassType fst && fst.Class.IsStruct && fst.Class.Value == null) (st.StructFields ??= new List<(ScriptField, ScriptType)>()).Add((f, fst.Class));
                         if (f.IsRef)
                         {

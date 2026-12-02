@@ -1024,7 +1024,7 @@ namespace SlimCs
             Expect("{");
             while (!Accept("}")) Next();
             Accept(";");
-            return new EnumDeclStmt { Pos = pos, Name = name.Text };
+            return new EnumDeclStmt { Pos = pos, Name = name.Text, Values = ScanOf.Enums.TryGetValue(name.Text, out var vals) ? vals : null };
         }
 
         internal static Stmt UsingOf(UsingDeclStmt u) => MakeUsing(u.Decl, new BlockStmt { Pos = u.Pos }, u.Pos);
@@ -2122,7 +2122,7 @@ namespace SlimCs
             else
             {
                 name = GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName();
-                if (EnumType(name) is Type et) { type = et; name = null; }
+                if (EnumType(name) is Type et) { type = et; name = ScanOf.Enums.ContainsKey(name) ? name : null; } // (a bare enum keeps its name: Expr.Enum)
             }
         }
 
@@ -2706,7 +2706,7 @@ namespace SlimCs
                 {
                     Next(); var m = Next();
                     if (!en.TryGetValue(m.Text, out int ev)) throw new SlimCsException($"{tok.Text} に {m.Text} はありません", m.Pos);
-                    return new LitExpr { Pos = tok.Pos, Value = ev, Type = typeof(int) };
+                    return new LitExpr { Pos = tok.Pos, Value = ev, Type = typeof(int), Enum = tok.Text };
                 }
                 case Tk.Ident when ScanOf.Classes.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)) && !(_members != null && _members.Contains(tok.Text)):
                     Next();

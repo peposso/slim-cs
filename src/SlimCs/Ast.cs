@@ -7,6 +7,7 @@ namespace SlimCs
     {
         public int Pos;
         public Type? Type; // set by the binder
+        public string? Enum; // an int of this script enum (set by the parser / binder): ToString / string / object give its name
     }
 
     internal sealed class LitExpr : Expr { public object? Value; }
@@ -20,6 +21,7 @@ namespace SlimCs
     internal sealed class MemberExpr : Expr { public Expr Target = null!; public string Name = ""; public Member? M; public List<string>? TypeArgs; }
     internal sealed class CallExpr : Expr
     {
+        public bool EnumStr; // x.ToString() of a script enum value (Expr.Enum): its member's name (Compiler.EmitEnumName)
         // a virtual call: by the receiver's class (Op.JTypeEq) to each override (Branches), the declared method for the
         // classes known to use it (Known), else Fallback (the method table of a class this compile does not know)
         public List<(ScriptType Class, CallExpr Call)>? Branches; public List<ScriptType>? Known; public CallExpr? Fallback; public HoleExpr? Recv;
@@ -120,7 +122,7 @@ namespace SlimCs
     /// <summary>`enum E { ... }`: E is int (the parser turned E.A into constants).</summary>
     /// <summary>Tuple element names of the script ((int x, int y)): x is Item1 on every ValueTuple (Index -1: ambiguous).</summary>
     internal sealed class TupleNamesStmt : Stmt { public Dictionary<string, int> Names = new Dictionary<string, int>(); }
-    internal sealed class EnumDeclStmt : Stmt { public string Name = ""; public string? AliasOf; public List<Expr?>? Defaults; /* a delegate type's parameter default values (Parser.DelegateDecl) */ /* `class E : SomeException { E(m) : base(m) { } }`: E is that host type */ }
+    internal sealed class EnumDeclStmt : Stmt { public string Name = ""; public Dictionary<string, int>? Values; /* a script enum's members */ public string? AliasOf; public List<Expr?>? Defaults; /* a delegate type's parameter default values (Parser.DelegateDecl) */ /* `class E : SomeException { E(m) : base(m) { } }`: E is that host type */ }
     internal sealed class SpliceStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     internal sealed class ExprStmt : Stmt { public Expr E = null!; public bool IsResult; /* may be the last one a run evaluates: its value is the script's result */ }
     internal sealed class UsingStmt : Stmt { public string Namespace = ""; }
@@ -186,6 +188,7 @@ namespace SlimCs
         public bool InCap; // in the captured region (CompilerClosures): a scope's end does not give its slot back
         public string Name = "";
         public Type Type = null!;
+        public string? Enum; // declared as a script enum (Expr.Enum)
         public int Slot;
         public int Size; // bytes reserved in the value area (0 for ref locals)
         public LambdaInfo? Func; // a declared function: the local always holds this lambda (it cannot be assigned)

@@ -1,0 +1,22 @@
+namespace SlimCs.Tests
+{
+    /// <summary>Script enums are ints that print their member names (Expr.Enum).</summary>
+    public class EnumNameTests
+    {
+        const string Decl = "enum Kind { Unknown, Num, EOL = 35 } ";
+
+        [Theory]
+        [InlineData("return Kind.Num.ToString();", "Num")]
+        [InlineData("Kind k = Kind.EOL; return \"\" + k;", "EOL")]
+        [InlineData("Kind k = Kind.EOL; return $\"[{k}]\";", "[EOL]")]
+        [InlineData("return string.Format(\"{0}\", Kind.Num);", "Num")]
+        [InlineData("int r = 7; return ((Kind)r).ToString();", "7")]
+        [InlineData("int r = 1; return ((Kind)r).ToString();", "Num")]
+        [InlineData("class T { public Kind K = Kind.EOL; public override string ToString() => K.ToString(); } return new T().ToString();", "EOL")]
+        [InlineData("string F(Kind k) => \"<\" + k + \">\"; return F(Kind.Unknown);", "<Unknown>")]
+        [InlineData("string H(Kind k) => k.ToString(); return H(Kind.EOL) + H((Kind)1);", "EOLNum")]
+        [InlineData("object o = Kind.Num; return o.ToString();", "Num")]
+        [InlineData("Kind k = Kind.Num; return ((int)k + 1).ToString() + (k == Kind.Num);", "2True")]
+        public void Names(string code, string expected) => Assert.Equal(expected, SlimScript.Run(Decl + code)!.ToString());
+    }
+}

@@ -113,6 +113,36 @@ namespace SlimCs
         }
 
         readonly HashSet<string> _enumNames = new HashSet<string>();
+        // script enums: value -> member name (the first member of a value, as C# prints it)
+        readonly Dictionary<string, Dictionary<int, string>> _enumTables = new Dictionary<string, Dictionary<int, string>>();
+
+        static Dictionary<int, string> EnumTable(Dictionary<string, int> values)
+        {
+            var r = new Dictionary<int, string>();
+            foreach (var kv in values) if (!r.ContainsKey(kv.Value)) r[kv.Value] = kv.Key;
+            return r;
+        }
+
+        /// <summary>The enum name of a declared type name (a bare script enum), else null.</summary>
+        string? EnumTag(string? typeName) => typeName != null && _enumTables.ContainsKey(typeName) ? typeName : null;
+
+        /// <summary>The script enum of a bound int expression (a literal / cast, a variable or field declared as one), else null.</summary>
+        static string? EnumOf(Expr e) => e switch
+        {
+            NameExpr { Via: { } via } => EnumOf(via),
+            NameExpr n => n.Local?.Enum,
+            MemberExpr { M: { Kind: MemberKind.ScriptField } m } => m.SField!.Enum,
+            _ => e.Enum,
+        };
+
+        /// <summary>The name of the int value of e (a script enum's, Expr.Enum) into dst: ScriptEnums.Name.</summary>
+        void EmitEnumName(Expr e, int dst)
+        {
+            int v = AnyAs(e, TInt);
+            int tbl = Temp(typeof(Dictionary<int, string>));
+            EmitConst(tbl, _enumTables[EnumOf(e)!], typeof(Dictionary<int, string>));
+            EmitCallRaw(typeof(ScriptEnums).GetMethod(nameof(ScriptEnums.Name))!, null, new[] { tbl, v }, dst);
+        }
         readonly Dictionary<string, string> _typeAliases = new Dictionary<string, string>();
 
         /// <summary>
@@ -1145,7 +1175,7 @@ namespace SlimCs
             int mark = PushScope();
             try
             {
-                for (int i = 0; i < paramTypes.Length; i++) Declare(copy.Params[i].Name, paramTypes[i], copy.Params[i].Pos);
+                for (int i = 0; i < paramTypes.Length; i++) Declare(copy.Params[i].Name, paramTypes[i], copy.Params[i].Pos).Enum = EnumTag(copy.Params[i].TypeName);
                 return Bind(copy.Body!);
             }
             catch (SlimCsException) { return null; }
