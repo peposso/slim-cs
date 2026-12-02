@@ -2587,6 +2587,7 @@ namespace SlimCs
                         {
                             var iv = StructValue(init, t, name);
                             if (!Recycle(local, iv, d.Pos, t)) IntoAs(iv, local.Slot, t);
+                            if (d.DeclTypeName == null) local.Enum ??= Tag(init); // var k = Kind.A / arr[i] / F()
                         }
                         else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
                         else if (t is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, local.Slot, SlotBytes(t)); // a value struct: zero bytes

@@ -124,16 +124,37 @@ namespace SlimCs
         }
 
         /// <summary>The enum name of a declared type name (a bare script enum), else null.</summary>
-        string? EnumTag(string? typeName) => typeName != null && _enumTables.ContainsKey(typeName) ? typeName : null;
+        /// (E[], List&lt;E&gt;, IList / IReadOnlyList / IEnumerable of E: "E[]", a collection of the enum's values.)
+        string? EnumTag(string? typeName)
+        {
+            if (typeName == null) return null;
+            if (_enumTables.ContainsKey(typeName)) return typeName;
+            string? elem = null;
+            if (typeName.EndsWith("[]", StringComparison.Ordinal)) elem = typeName.Substring(0, typeName.Length - 2);
+            else
+            {
+                int lt = typeName.IndexOf('<');
+                if (lt > 0 && typeName.EndsWith(">", StringComparison.Ordinal) && typeName.Substring(0, lt) is "List" or "IList" or "IReadOnlyList" or "IEnumerable" or "System.Collections.Generic.List")
+                    elem = typeName.Substring(lt + 1, typeName.Length - lt - 2).Trim();
+            }
+            return elem != null && _enumTables.ContainsKey(elem) ? elem + "[]" : null;
+        }
+
+        /// <summary>The enum of the elements of a collection expression (EnumOf gives "E[]"), else null.</summary>
+        static string? ElemEnum(Expr coll) => Tag(coll) is string t && t.EndsWith("[]", StringComparison.Ordinal) ? t.Substring(0, t.Length - 2) : null;
 
         /// <summary>The script enum of a bound int expression (a literal / cast, a variable or field declared as one), else null.</summary>
-        static string? EnumOf(Expr e) => e switch
+        static string? EnumOf(Expr e) => Tag(e) is string t && !t.EndsWith("[]", StringComparison.Ordinal) ? t : null;
+
+        /// <summary>EnumOf, with collections of an enum as "E[]".</summary>
+        static string? Tag(Expr e) => e switch
         {
-            NameExpr { Via: { } via } => EnumOf(via),
+            IndexExpr ix => ElemEnum(ix.Target),
+            NameExpr { Via: { } via } => Tag(via),
             NameExpr n => n.Local?.Enum,
             MemberExpr { M: { Kind: MemberKind.ScriptField } m } => m.SField!.Enum,
             CallExpr { Callee: NameExpr { Local: { Func: not null } fl } } => fl.Enum, // a script function returning an enum
-            CondExpr c => EnumOf(c.Then) is string te && (EnumOf(c.Else) == te || c.Else is LitExpr { Value: int }) ? te : EnumOf(c.Else) is string ee && c.Then is LitExpr { Value: int } ? ee : null,
+            CondExpr c => Tag(c.Then) is string te && (Tag(c.Else) == te || c.Else is LitExpr { Value: int }) ? te : Tag(c.Else) is string ee && c.Then is LitExpr { Value: int } ? ee : null,
             _ => e.Enum,
         };
 

@@ -395,6 +395,7 @@ namespace SlimCs
             var feenv = BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
+            v.Enum = EnumTag(fe.DeclTypeName) ?? (fe.DeclTypeName == null ? ElemEnum(fe.Coll) : null);
             if (castRef) Emit(Op.CastRef, v.Slot, Any(elem), PoolIndex(vt));
             else IntoAs(elem, v.Slot, vt);
             EndStatement();
@@ -496,6 +497,7 @@ namespace SlimCs
             var feenv = BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
+            v.Enum = EnumTag(fe.DeclTypeName) ?? (fe.DeclTypeName == null ? ElemEnum(fe.Coll) : null);
             if (IsRef(ct2) && IsRef(vt) && !vt.IsAssignableFrom(ct2)) Emit(Op.CastRef, v.Slot, Any(current), PoolIndex(vt)); // object Current -> typed variable (checked, like C#)
             else IntoAs(current, v.Slot, vt);
             EndStatement();
@@ -578,6 +580,7 @@ namespace SlimCs
             var feenv = BeginInstance(fe.Body); // one scope instance per iteration, the loop variable in it (CompilerClosures)
             int inner = PushScope();
             var v = Declare(fe.Name, vt, fe.Pos);
+            v.Enum = EnumTag(fe.DeclTypeName) ?? (fe.DeclTypeName == null ? ElemEnum(fe.Coll) : null);
             if (same) Emit(Op.EnumCur, v.Slot, e.Slot, reader);
             else
             {
