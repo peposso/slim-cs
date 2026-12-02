@@ -34,6 +34,19 @@ namespace SlimCs
         // host types it lists that have a relay (SlimScript.AddRelay): each relay object in a hidden field (a base's too)
         internal List<(Type Host, string Field)>? OwnRelays;
         internal Dictionary<(string, Type), Delegate?>? RelayMethods; // ScriptRelays.Find
+        // the class's own Equals(object) / GetHashCode() (ScriptObject's overrides call them: a HashSet / Dictionary of script objects), found once
+        internal Func<ScriptObject, object?, bool>? EqualsFn; internal Func<ScriptObject, int>? HashFn; internal bool ObjMethodsFound;
+        internal void FindObjMethods()
+        {
+            if (ObjMethodsFound) return;
+            for (var k = this; k != null; k = k.Base)
+                for (int i = 0; i < k.DeclNames.Length; i++)
+                {
+                    if (EqualsFn == null && k.DeclNames[i] == "Equals" && k.Methods[i] is Func<ScriptObject, object?, bool> eq) EqualsFn = eq;
+                    if (HashFn == null && k.DeclNames[i] == "GetHashCode" && k.Methods[i] is Func<ScriptObject, int> h) HashFn = h;
+                }
+            ObjMethodsFound = true;
+        }
         internal List<int> CtorIndexes = new List<int>(); // the constructors in Methods (ScriptProgram.Attach)
         internal string[] DeclNames = Array.Empty<string>(); // per Methods index: the declared name (overloads share it)
 
@@ -299,7 +312,20 @@ namespace SlimCs
         internal ref object? RefAt(ScriptField f) => ref f.Inline ? ref Unsafe.Add(ref R0, f.Offset) : ref RX![f.Offset].V;
         internal ref byte ValAt(ScriptField f) => ref f.Inline ? ref Unsafe.AddByteOffset(ref Unsafe.As<long, byte>(ref V0), (IntPtr)f.Offset) : ref VX![f.Offset];
 
-        public override string ToString() => Type.Name;
+        /// <summary>The class's own Equals(object) / GetHashCode() when it declares them (a HashSet / Dictionary of script objects), else the reference's.</summary>
+        public override bool Equals(object? o)
+        {
+            var t = Type; t.FindObjMethods();
+            return t.EqualsFn != null ? t.EqualsFn(this, o) : ReferenceEquals(this, o);
+        }
+        public override int GetHashCode()
+        {
+            var t = Type; t.FindObjMethods();
+            return t.HashFn != null ? t.HashFn(this) : RuntimeHelpers.GetHashCode(this);
+        }
+
+        /// <summary>The class's own ToString() when it declares one (string.Format, a host's concatenation), else the class name.</summary>
+        public override string ToString() => ScriptRelays.Find<Func<ScriptObject, string>>(this, "ToString") is { } f ? f(this) : Type.Name;
 
         // ---- host API: fields ----
 

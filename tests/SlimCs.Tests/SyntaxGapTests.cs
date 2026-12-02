@@ -31,6 +31,12 @@ namespace SlimCs.Tests
         // default values: of a delegate type, and of a virtual method called through the base
         [InlineData("class P { delegate int Lv(int x, int y = 10); int Add(int x, int y) => x + y; public int Run() { Lv f = Add; return f(1) + f(1, 2); } } return new P().Run();", 14)]
         [InlineData("class V { public virtual string Code(int vm, int lim = -1) { return \"v\"; } } class N : V { public override string Code(int vm, int lim = -1) { return vm + \":\" + lim; } } V d = new N(); return d.Code(3).Length;", 4)]
+        // static initializers run first, a class after those its initializers use (C# runs each on first use)
+        [InlineData("return R.X + Q.Y; class R { public static int X = Q.Y * 10; } class Q { public static int Y = 5; static Q() { Y += 0; } }", 55)]
+        // a script class as IEqualityComparer<T>; Equals / GetHashCode / ToString of script objects seen by the host
+        [InlineData("using System.Collections.Generic; class K { public int v; } class Cmp : IEqualityComparer<K> { public bool Equals(K a, K b) => a.v == b.v; public int GetHashCode(K a) => a.v; } var d = new Dictionary<K, int>(new Cmp()); d[new K { v = 1 }] = 5; return d[new K { v = 1 }];", 5)]
+        [InlineData("using System.Collections.Generic; class V { } struct VP { public V a; public V b; public override bool Equals(object o) { if (o is VP p) return ReferenceEquals(a, p.a) && ReferenceEquals(b, p.b); return false; } public override int GetHashCode() => 7; } var x = new V(); var y = new V(); var hs = new HashSet<VP>(); hs.Add(new VP { a = x, b = y }); return (hs.Contains(new VP { a = x, b = y }) ? 10 : 0) + (hs.Contains(new VP { a = y, b = x }) ? 1 : 0);", 10)]
+        [InlineData("class L { public int n = 3; public override string ToString() => \"[line \" + n + \"]\"; } return string.Format(\"at {0}\", new L()).Length;", 11)]
         public void Works(string code, int expected) => Assert.Equal(expected, SlimScript.Run(code));
     }
 }

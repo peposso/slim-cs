@@ -34,6 +34,7 @@ namespace SlimCs
                 var def = iface.GetGenericTypeDefinition();
                 var a = iface.GetGenericArguments()[0];
                 Type? impl = def == typeof(IComparer<>) ? typeof(Comparer<>)
+                    : def == typeof(IEqualityComparer<>) ? typeof(EqualityComparer<>)
                     : def == typeof(IReadOnlyList<>) || def == typeof(IReadOnlyCollection<>) || def == typeof(IEnumerable<>) ? typeof(ReadOnlyList<>)
                     : null;
                 if (impl != null)
@@ -42,7 +43,7 @@ namespace SlimCs
                     return o => Activator.CreateInstance(t, o)!;
                 }
             }
-            throw new SlimCsException($"スクリプトのクラスは {iface.Name} としてホストに渡せません (IComparer<T> / IReadOnlyList<T> / IEnumerable<T> / IDisposable のどれかにします)", -1);
+            throw new SlimCsException($"スクリプトのクラスは {iface.Name} としてホストに渡せません (IComparer<T> / IEqualityComparer<T> / IReadOnlyList<T> / IEnumerable<T> / IDisposable のどれかにします)", -1);
         }
 
         static Delegate Method(ScriptObject o, string name) => ScriptType.VirtualOf(o, name);
@@ -59,6 +60,15 @@ namespace SlimCs
             readonly ScriptObject _o; readonly Func<ScriptObject, T, T, int> _compare;
             public Comparer(ScriptObject o) { _o = o; _compare = (Func<ScriptObject, T, T, int>)Method(o, "Compare"); }
             public int Compare(T x, T y) => _compare(_o, x, y);
+        }
+
+        /// <summary>`class C : IEqualityComparer&lt;T&gt;` given to a Dictionary / HashSet: its Equals(x, y) and GetHashCode(x).</summary>
+        sealed class EqualityComparer<T> : IEqualityComparer<T>
+        {
+            readonly ScriptObject _o; readonly Func<ScriptObject, T, T, bool> _equals; readonly Func<ScriptObject, T, int> _hash;
+            public EqualityComparer(ScriptObject o) { _o = o; _equals = (Func<ScriptObject, T, T, bool>)Method(o, "Equals"); _hash = (Func<ScriptObject, T, int>)Method(o, "GetHashCode"); }
+            public bool Equals(T x, T y) => _equals(_o, x, y);
+            public int GetHashCode(T x) => _hash(_o, x);
         }
 
         /// <summary>A list by its indexer and Count (enumerated by index: the script's own GetEnumerator is not used).</summary>

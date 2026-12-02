@@ -172,7 +172,7 @@ namespace SlimCs
         [ThreadStatic] static List<List<object>>? _walkStacks;
         [ThreadStatic] static int _walkDepth;
 
-        static void Walk(object n, Action<object> f)
+        internal static void Walk(object n, Action<object> f)
         {
             var pool = _walkStacks ??= new List<List<object>>();
             if (_walkDepth == pool.Count) pool.Add(new List<object>(64));

@@ -72,7 +72,15 @@ namespace SlimCs
             {
                 int at = 0;
                 while (at < list.Count && list[at] is UsingStmt) at++;
-                list.InsertRange(at, p._staticDecls); // (the names, for code above the class; the values are set where it is)
+                list.InsertRange(at, p._staticDecls); // (the names, for code above the class)
+                at += p._staticDecls.Count;
+                list.InsertRange(at, OrderStaticInits(p._staticInits)); // (the values: before the script's statements, which may use them)
+            }
+            else if (p._staticInits.Count > 0)
+            {
+                int at = 0;
+                while (at < list.Count && list[at] is UsingStmt) at++;
+                list.InsertRange(at, OrderStaticInits(p._staticInits));
             }
             FoldUsings(list);
             if (p._tupleNames is { Names: { Count: > 0 } } tn) list.Insert(0, tn);
@@ -383,6 +391,51 @@ namespace SlimCs
         // static fields: declared at the top of the script (a class above, or a function, may use them), assigned where the class is
         readonly List<Stmt> _staticDecls = new List<Stmt>();
 
+        // static initializers (field values, static constructors) per class, in source order: they run at the start of the
+        // script, a class before the classes whose initializers use it (C# runs each class's on its first use)
+        readonly List<(string Class, List<Stmt> Body)> _staticInits = new List<(string, List<Stmt>)>();
+        string? _staticClass; // the class whose static member is being parsed
+
+        /// <summary>The static initializers ordered so that one runs after those of the classes it names (source order otherwise; a cycle keeps it).</summary>
+        static List<Stmt> OrderStaticInits(List<(string Class, List<Stmt> Body)> inits)
+        {
+            var classes = new HashSet<string>();
+            foreach (var (c, _) in inits) classes.Add(c);
+            var deps = new Dictionary<string, HashSet<string>>();
+            foreach (var (c, body) in inits)
+            {
+                if (!deps.TryGetValue(c, out var d)) deps[c] = d = new HashSet<string>();
+                void Note(string? name)
+                {
+                    if (name == null) return;
+                    int lt = name.IndexOf('<'); if (lt >= 0) name = name.Substring(0, lt);
+                    foreach (var part in name.Split('.')) if (part != c && classes.Contains(part)) d.Add(part);
+                }
+                foreach (var st in body)
+                    Compiler.Walk(st, x =>
+                    {
+                        if (x is NameExpr n) Note(n.Name);
+                        else if (x is NewExpr ne) Note(ne.TypeName);
+                        else if (x is NewArrayExpr na) Note(na.ElemTypeName);
+                        else if (x is DeclStmt ds) Note(ds.DeclTypeName);
+                    });
+            }
+            var order = new List<string>();
+            var state = new Dictionary<string, int>(); // 1 visiting, 2 done
+            void Visit(string c)
+            {
+                if (state.TryGetValue(c, out int st)) return; // (done, or a cycle: source order)
+                state[c] = 1;
+                if (deps.TryGetValue(c, out var d)) foreach (var x in inits) if (d.Contains(x.Class)) Visit(x.Class);
+                state[c] = 2;
+                order.Add(c);
+            }
+            foreach (var (c, _) in inits) Visit(c);
+            var r = new List<Stmt>();
+            foreach (var c in order) foreach (var (k, body) in inits) if (k == c) r.AddRange(body);
+            return r;
+        }
+
         void StaticField(DeclStmt decl)
         {
             var top = new DeclStmt { Pos = decl.Pos, DeclType = decl.DeclType, DeclTypeName = decl.DeclTypeName };
@@ -393,7 +446,7 @@ namespace SlimCs
                 if (init != null) block.Body.Add(new ExprStmt { Pos = pos, E = new AssignExpr { Pos = pos, Op = "=", Target = new NameExpr { Pos = pos, Name = name }, Value = init } });
             }
             _staticDecls.Add(top);
-            _hoisted.AddRange(block.Body);
+            if (block.Body.Count > 0) _staticInits.Add((_staticClass!, block.Body));
         }
 
         void AddTop(List<Stmt> list, Stmt s)
@@ -1783,6 +1836,7 @@ namespace SlimCs
 
         void StaticMember(ClassDeclStmt cd, bool collectOnly, bool isConst = false)
         {
+            _staticClass = cd.Name;
             if (IsFuncDecl())
             {
                 int at = _p;
@@ -1793,12 +1847,12 @@ namespace SlimCs
             }
             if (cd.Name == Cur.Text && IsPunct(1, "(") && IsPunct(2, ")"))
             {
-                // static Name() { ... }: runs where the class is declared, after its static fields (in source order)
+                // static Name() { ... }: with the class's static initializers (StaticInits), after its static fields
                 Next(); Next(); Next();
                 if (collectOnly) { SkipBalanced(); return; }
                 var om = _members; var od = _declared;
                 _members = null; _declared = null;
-                try { _hoisted.Add(Block()); }
+                try { _staticInits.Add((cd.Name, new List<Stmt> { Block() })); }
                 finally { _members = om; _declared = od; }
                 return;
             }
