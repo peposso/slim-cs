@@ -23,10 +23,12 @@ namespace SlimCs.AsyncTests
             return e.Parse(src).Run();
         }
 
-        static IEnumerator Wait(System.Func<bool> done, int frames = 300)
+        // by time, not frames: a batchmode player runs frames far faster than 60 fps (300 frames ended before Task.Delay(20))
+        static IEnumerator Wait(System.Func<bool> done, float seconds = 5)
         {
-            for (int i = 0; i < frames && !done(); i++) yield return null;
-            Assert.IsTrue(done(), "not done in " + frames + " frames");
+            float end = Time.realtimeSinceStartup + seconds;
+            while (!done() && Time.realtimeSinceStartup < end) yield return null;
+            Assert.IsTrue(done(), "not done in " + seconds + " s");
         }
 
         [UnityTest]

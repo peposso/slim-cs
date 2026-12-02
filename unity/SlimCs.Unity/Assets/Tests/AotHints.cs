@@ -22,6 +22,9 @@ namespace SlimCs.PerfTests
             AotHint.PSF2<Vector3, float, Vector3>();
             AotHint.PSF0<Vector3>();
             AotHint.PVA3<float, float, float>();      // Vector3..ctor(float, float, float)
+            // async tests (AsyncInUnity): UniTask.Yield(), YieldAwaitable.GetAwaiter()
+            AotHint.PSF0<SlimCs.Abi.B4>();
+            AotHint.PVF0<SlimCs.Abi.B4>();
         }
     }
 }
