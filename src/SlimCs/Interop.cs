@@ -249,6 +249,67 @@ namespace SlimCs
         /// </summary>
         public static bool UseFieldOffsets = true;
 
+        /// <summary>
+        /// The address of a static field's storage, or IntPtr.Zero (then reflection / a generated wrapper is used). A script
+        /// reads it in place (Op.LdSt*) and writes non-reference values in place (Op.StSt*). Default: on IL2CPP, from the
+        /// IL2CPP field / class data (<see cref="Il2CppStaticAddress"/>); null elsewhere. Set your own only for storage that
+        /// never moves. Set before the first script is parsed.
+        /// </summary>
+        public static Func<FieldInfo, IntPtr>? StaticFieldAddress = DetectIl2Cpp() ? Il2CppStaticAddress : null;
+
+        // Il2CppClass: the byte offset of static_fields, found once (-1: not found, the fast path stays off)
+        static int _staticFieldsAt = -2;
+        static long _staticProbe = 0x5A17_C5A1_7E57_0001;
+
+        /// <summary>
+        /// IL2CPP: FieldHandle.Value is the field's FieldInfo { name, type, parent (Il2CppClass*), offset }; a static field
+        /// is at parent->static_fields + offset. Where static_fields lies in Il2CppClass differs between versions: found
+        /// once by looking in the class of _staticProbe for the word that equals its storage address minus its offset
+        /// (words compared, nothing dereferenced). Thread-static / special-static fields (offset &lt; 0) and generic
+        /// classes are left out.
+        /// </summary>
+        internal static IntPtr Il2CppStaticAddress(FieldInfo f)
+        {
+            try
+            {
+                if (!f.IsStatic || f.IsLiteral || f.DeclaringType == null || f.DeclaringType.IsGenericType) return IntPtr.Zero;
+                if (_staticFieldsAt == -2) _staticFieldsAt = FindStaticFieldsAt();
+                if (_staticFieldsAt < 0) return IntPtr.Zero;
+                byte* fi = (byte*)f.FieldHandle.Value;
+                if (fi == null || !NameIs(*(byte**)fi, f.Name)) return IntPtr.Zero;
+                int off = *(int*)(fi + 3 * IntPtr.Size);
+                if (off < 0) return IntPtr.Zero;
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(f.DeclaringType.TypeHandle); // static_fields is allocated by then
+                byte* klass = *(byte**)(fi + 2 * IntPtr.Size);
+                byte* statics = *(byte**)(klass + _staticFieldsAt);
+                return statics == null ? IntPtr.Zero : (IntPtr)(statics + off);
+            }
+            catch (Exception) { return IntPtr.Zero; }
+        }
+
+        static bool NameIs(byte* p, string name)
+        {
+            if (p == null) return false;
+            for (int i = 0; i < name.Length; i++) if (p[i] != name[i]) return false;
+            return p[name.Length] == 0;
+        }
+
+        static int FindStaticFieldsAt()
+        {
+            var f = typeof(SlimBindings).GetField(nameof(_staticProbe), BindingFlags.NonPublic | BindingFlags.Static)!;
+            byte* fi = (byte*)f.FieldHandle.Value;
+            if (fi == null || !NameIs(*(byte**)fi, f.Name)) return -1;
+            int off = *(int*)(fi + 3 * IntPtr.Size);
+            if (off < 0) return -1;
+            fixed (long* at = &_staticProbe)
+            {
+                byte* want = (byte*)at - off;
+                byte* klass = *(byte**)(fi + 2 * IntPtr.Size);
+                for (int i = 0; i < 64; i++) if (((byte**)klass)[i] == want) return i * IntPtr.Size;
+            }
+            return -1;
+        }
+
         static readonly Dictionary<FieldInfo, int> ClassOffsets = new Dictionary<FieldInfo, int>();
 
         /// <summary>

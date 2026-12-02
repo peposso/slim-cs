@@ -21,14 +21,46 @@ namespace SlimCs.PerfTests
         public static void Nudge(ref DlcVec v, float d) => v.y += d;
     }
 
+    /// <summary>Host static fields a script reads and writes (SlimBindings.StaticFieldAddress: in place on IL2CPP).</summary>
+    [UnityEngine.Scripting.Preserve]
+    public static class PerfStatics
+    {
+        public static DlcVec V = new DlcVec(1, 2, 3);
+        public static float K = 0.5f;
+        public static int N;
+    }
+
     /// <summary>Same workloads as bench/SlimCs.Benchmarks. Each pair: X.Native (baseline) vs X.SlimCs.</summary>
     public static class Workloads
     {
         const int N = 1_000_000;
         static int _sinkI;
         static long _sinkL;
+        static float _sinkF;
 
         static List<int> ListData() { var l = new List<int>(); for (int i = 0; i < 100000; i++) l.Add(i & 7); return l; }
+
+        const string StaticScript = "using SlimCs.PerfTests; float s = 0; for (int i = 0; i < 100000; i++) { s += PerfStatics.V.y * PerfStatics.K; PerfStatics.N++; } s";
+
+        static float StaticNative() { float s = 0; for (int i = 0; i < 100000; i++) { s += PerfStatics.V.y * PerfStatics.K; PerfStatics.N++; } return s; }
+
+        /// <summary>inPlace false: compiled with SlimBindings.StaticFieldAddress off (reflection / wrappers).</summary>
+        static Action StaticField(bool inPlace)
+        {
+            var old = SlimBindings.StaticFieldAddress;
+            if (!inPlace) SlimBindings.StaticFieldAddress = null;
+            try
+            {
+                var f = SlimScript.Compile<float>(StaticScript);
+                int n0 = PerfStatics.N;
+                Assert.AreEqual(StaticNative(), f());
+                Assert.AreEqual(n0 + 200000, PerfStatics.N);
+                var addr = old?.Invoke(typeof(PerfStatics).GetField(nameof(PerfStatics.V))!) ?? IntPtr.Zero;
+                UnityEngine.Debug.Log($"[STATIC] inPlace={inPlace} address found={addr != IntPtr.Zero}");
+                return () => _sinkF = f();
+            }
+            finally { SlimBindings.StaticFieldAddress = old; }
+        }
 
         static Action ListFor()
         {
@@ -646,6 +678,9 @@ return s + arr.Length;";
                 return () => _sinkL = f(200000);
             }),
             // List<int> by index: Count / get_Item calls (delegate invokers vs method pointers)
+            ["StaticField.Native"] = () => () => _sinkF = StaticNative(),
+            ["StaticField.SlimCs"] = () => StaticField(true),
+            ["StaticField.SlimCsRefl"] = () => StaticField(false),
             ["ListFor.Native"] = () => { var l = ListData(); return () => { long s = 0; for (int i = 0; i < l.Count; i++) s += l[i]; _sinkL = s; }; },
             ["ListFor.SlimCs"] = () => ListFor(),
             ["ListFor.SlimCsPtr"] = () => Ptr(ListFor),

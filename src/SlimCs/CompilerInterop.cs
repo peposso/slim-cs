@@ -1807,6 +1807,18 @@ namespace SlimCs
         /// <summary>Value kind of a CallL operand: 1 four bytes, 2 eight bytes, 3 reference, 16 + n a struct of n bytes.</summary>
         static int KindCode(Type t) => IsRef(t) ? 3 : IsStruct(t) ? 16 + SlimBindings.SizeOf(t) : Is32(t) ? 1 : 2;
 
+        static readonly Dictionary<FieldInfo, long> StaticAddresses = new Dictionary<FieldInfo, long>();
+
+        /// <summary>The address of a host static field's storage (found once per field), 0 when there is none.</summary>
+        static long StaticAddress(FieldInfo f, Func<FieldInfo, IntPtr> addrOf)
+        {
+            lock (StaticAddresses)
+            {
+                if (!StaticAddresses.TryGetValue(f, out long a)) StaticAddresses[f] = a = (long)addrOf(f);
+                return a;
+            }
+        }
+
         void EmitMemberAccess(SiteKind kind, FieldInfo field, int? valueOp, Expr? receiver, object? _, int dst, Type? resultType)
         {
             if (receiver != null && SlimBindings.UseFieldOffsets && !field.IsStatic && !field.IsLiteral)
@@ -1827,6 +1839,30 @@ namespace SlimCs
                     if (set) { _code.Add(op); _code.Add(obj); _code.Add(off); _code.Add(valueOp!.Value); }
                     else { _code.Add(op); _code.Add(dst); _code.Add(obj); _code.Add(off); }
                     if (n == "S") _code.Add(SlimBindings.SizeOf(ft));
+                    _lastInc = _lastMov = -1;
+                    return;
+                }
+            }
+            if (receiver == null && field.IsStatic && !field.IsLiteral && SlimBindings.StaticFieldAddress is { } addrOf)
+            {
+                // a host static field in place: its storage never moves (IL2CPP: parent->static_fields + offset)
+                var ft = field.FieldType;
+                bool set = kind == SiteKind.FieldSet;
+                if (!IsBoxed(ft) && !ft.IsPointer && !ft.IsByRefLike && !(set && (IsRef(ft) || field.IsInitOnly)) && StaticAddress(field, addrOf) is long a && a != 0)
+                {
+                    int nb = NarrowBytes(ft);
+                    bool sz = false;
+                    int op;
+                    if (IsRef(ft)) op = Op.LdStRef;
+                    else if (IsStruct(ft)) { op = set ? Op.StStS : Op.LdStS; sz = true; }
+                    else if (nb == 1) op = set ? Op.StStU8 : Op.LdStU8;
+                    else if (nb == 2) op = set ? Op.StStU16 : Op.LdStU16;
+                    else if (Is32(ft)) op = set ? Op.StSt4 : Op.LdSt4;
+                    else op = set ? Op.StSt8 : Op.LdSt8;
+                    if (op == Op.StStS) _code.Add(ExtOp(op)); else _code.Add(op);
+                    if (set) { _code.Add((int)a); _code.Add((int)(a >> 32)); _code.Add(valueOp!.Value); }
+                    else { _code.Add(dst); _code.Add((int)a); _code.Add((int)(a >> 32)); }
+                    if (sz) _code.Add(SlimBindings.SizeOf(ft));
                     _lastInc = _lastMov = -1;
                     return;
                 }

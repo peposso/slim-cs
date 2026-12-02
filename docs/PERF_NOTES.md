@@ -1708,3 +1708,7 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - ホストの型の static フィールド（`TimeSpan.Zero`、`DateTime.MinValue` など）は、生成ラッパーがなければ `CallR`（`FieldInfo.GetValue`）で読む。値型はそのたびにボクシングされ、1 回 24 B を確保していた（CoreCLR で 10 万回読むと 2.4 MB）。参照型（`string.Empty`）は確保しない。スクリプトのクラスの static フィールドは、top-level の変数なので確保しない。
 - 対応: `static readonly` は、コンパイル時に 1 回読んで定数にする。プリミティブは `Const`、struct はプールの箱から `Unbox` でコピーするので、確保は出ない。代わりに、その型の初期化がコンパイル時に走る。
 - 残り: readonly でない値型の static フィールドは、生成ラッパーがなければ今もボクシングする。値型の static フィールドを毎フレーム読むなら、ラッパーを生成しておく。
+- 追記（同日）: readonly でない static フィールドも、IL2CPP では番地を直接読み書きする（`Op.LdSt*` / `StSt*`、`SlimBindings.StaticFieldAddress`）。
+  - 番地は `FieldHandle.Value`（IL2CPP の FieldInfo: name, type, parent, offset）から `parent->static_fields + offset`。Il2CppClass の中の static_fields の位置はバージョンで変わるので、自前の static フィールドの本当の番地（`&`）から offset を引いた値と一致する語を、クラスの先頭 64 語から探す（比べるだけで、たどらない）。見つからなければ従来の経路。
+  - 対象外: 参照型への書き込み（incremental GC のライトバリアが要る）、スレッド static（offset < 0）、ジェネリック型、参照を含む struct。
+  - IL2CPP Win x64、10 万回の読み（struct のフィールド + float）と int の ++: リフレクション経由 90.3 ms / 17.6 MB 確保 → 0.66 ms / 0 B（136 倍）。Native は 0.059 ms。
