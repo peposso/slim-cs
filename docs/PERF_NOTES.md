@@ -1712,4 +1712,5 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - 番地は `FieldHandle.Value`（IL2CPP の FieldInfo: name, type, parent, offset）から `parent->static_fields + offset`。Il2CppClass の中の static_fields の位置はバージョンで変わるので、自前の static フィールドの本当の番地（`&`）から offset を引いた値と一致する語を、クラスの先頭 64 語から探す（比べるだけで、たどらない）。見つからなければ従来の経路。
   - 参照型への書き込みは `Unsafe.AsRef<object?>(番地) = v`（`Op.StStRef`）。IL2CPP は `ref object` への代入に `Il2CppCodeGenWriteBarrier` を付ける（生成 C++ で確認、IL2CPP 自身の static への代入と同じ）。
   - 対象外: スレッド static（offset < 0）、ジェネリック型、参照を含む struct。
+  - Android ARM64（G127D、IL2CPP Release）でも static_fields の位置が見つかり、結果は一致: リフレクション経由 434.3 ms → 2.87 ms（151 倍）、Native 0.234 ms。
   - IL2CPP Win x64、10 万回の読み（struct のフィールド + float）と int の ++: リフレクション経由 90.3 ms / 17.6 MB 確保 → 0.66 ms / 0 B（136 倍）。Native は 0.059 ms。
