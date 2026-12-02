@@ -186,7 +186,9 @@ namespace SlimCs.Tests
             int r = w.BumpMany(10000);
             long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(20000, r);
-            Assert.Equal(0, bytes); // (a new cell per call: 24 bytes each)
+            // a new cell per call would be 24 bytes each (240000); a one-off runtime allocation during the loop (seen: 7608
+            // bytes, 1 run in 40 of tools/test_loop.sh) is not one
+            Assert.True(bytes < 24 * 10000 / 10, bytes + " bytes");
         }
 
         [Fact]
