@@ -170,6 +170,18 @@ namespace SlimCs
                 return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? Generic(typeof(Nullable<>), ScriptTypes.Erase(inner)) : inner; // (a value struct: Nullable<BitsN>)
             }
             int lt = name.IndexOf('<');
+            if (lt > 0 && !name.EndsWith(">", System.StringComparison.Ordinal) && NestedOfGeneric(name) is int cut)
+            {
+                // Dictionary<K, V>.KeyCollection: the nested type of the construction (closed over the same arguments)
+                var outer = ResolveType(name.Substring(0, cut));
+                if (outer == null) return null;
+                var real = outer.UnderlyingSystemType;
+                if (!real.IsGenericType) return null;
+                var nested = real.GetGenericTypeDefinition().GetNestedType(name.Substring(cut + 1));
+                if (nested == null) return null;
+                try { return nested.IsGenericTypeDefinition ? nested.MakeGenericType(real.GetGenericArguments()) : nested; }
+                catch (ArgumentException) { return null; }
+            }
             if (lt > 0 && name.EndsWith(">", System.StringComparison.Ordinal))
             {
                 var args = SplitTypeArgs(name.Substring(lt + 1, name.Length - lt - 2));
@@ -200,6 +212,18 @@ namespace SlimCs
             if (name.IndexOf('.') >= 0 && FindType(name) is Type full) return full;
             foreach (var ns in _usings)
                 if (FindType(ns + "." + name) is Type u) return u;
+            return null;
+        }
+
+        /// <summary>The '>' of "A&lt;..&gt;.Nested" (a type nested in a generic type, no more type arguments after it), or null.</summary>
+        static int? NestedOfGeneric(string name)
+        {
+            int depth = 0;
+            for (int i = 0; i < name.Length; i++)
+            {
+                if (name[i] == '<') depth++;
+                else if (name[i] == '>' && --depth == 0 && i + 1 < name.Length && name[i + 1] == '.' && name.IndexOf('<', i) < 0) return i + 1;
+            }
             return null;
         }
 

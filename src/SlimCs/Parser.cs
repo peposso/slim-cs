@@ -790,7 +790,7 @@ namespace SlimCs
                         var fe = new ForeachStmt { Pos = pos };
                         if (Cur.Kind == Tk.Keyword && Cur.Text == "var") Next();
                         else if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); fe.DeclType = ArraySuffix(kt); }
-                        else fe.DeclTypeName = GenericName() + ArraySuffixName();
+                        else fe.DeclTypeName = GenericName(nested: true) + ArraySuffixName();
                         var id = Next();
                         if (id.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", id.Pos);
                         fe.Name = id.Text;
@@ -835,7 +835,7 @@ namespace SlimCs
                             string? tn = null, v = null;
                             if (Accept("("))
                             {
-                                tn = GenericName();
+                                tn = GenericName(nested: true);
                                 if (Cur.Kind == Tk.Ident) { v = Next().Text; Declared(v); }
                                 Expect(")");
                             }
@@ -1696,18 +1696,21 @@ namespace SlimCs
             return "System.ValueTuple<" + string.Join(",", parts) + ">" + (AcceptNullable() ? "?" : "") + ArraySuffixName();
         }
 
-        int SkipTypeName(int k)
+        int SkipTypeName(int k, bool nested = true)
         {
             if (IsPunct(k, "(")) return SkipTupleType(k);
             if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipBrackets(SkipNullable(k + 1)) : -1;
             if (Peek(k).Kind != Tk.Ident) return -1;
             while (IsPunct(k + 1, ".") && Peek(k + 2).Kind == Tk.Ident) k += 2;
-            k = SkipTypeArgs(k + 1);
-            return k < 0 ? -1 : SkipBrackets(SkipNullable(k));
+            int a = k + 1;
+            k = SkipTypeArgs(a);
+            if (k < 0) return -1;
+            if (nested && k > a) while (IsPunct(k, ".") && Peek(k + 1).Kind == Tk.Ident) k += 2; // Dictionary<K, V>.KeyCollection
+            return SkipBrackets(SkipNullable(k));
         }
 
         /// <summary>`Name.Name&lt;T, U&gt;` as a string the compiler resolves (no array suffix).</summary>
-        string GenericName()
+        string GenericName(bool nested = false)
         {
             var name = QualifiedName();
             // N.X of a script namespace: X (namespaces are flattened)
@@ -1717,7 +1720,10 @@ namespace SlimCs
             var args = new List<string>();
             do args.Add(TypeArg()); while (Accept(","));
             CloseTypeArgs();
-            return name + "<" + string.Join(",", args) + ">";
+            var full = name + "<" + string.Join(",", args) + ">";
+            // a type position: Dictionary<K, V>.KeyCollection (in an expression `Memory<byte>.Empty` is a member)
+            while (nested && Is(".") && Peek(1).Kind == Tk.Ident) { Next(); full += "." + Next().Text; }
+            return full;
         }
 
         /// <summary>Consumes '&gt;'; a '&gt;&gt;' (List&lt;List&lt;int&gt;&gt;) is split into two tokens in place.</summary>
@@ -1885,7 +1891,7 @@ namespace SlimCs
         {
             if (Is("(")) return TupleTypeName();
             if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null) return Next().Text + (AcceptNullable() ? "?" : "") + ArraySuffixName();
-            return GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+            return GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName();
         }
 
         string QualifiedName()
@@ -1934,7 +1940,7 @@ namespace SlimCs
                 var kw = Next();
                 d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(AcceptNullable() ? NullableOf(TypeKeyword(kw.Text)!) : TypeKeyword(kw.Text)!) };
             }
-            else d = new DeclStmt { Pos = pos, DeclTypeName = GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
+            else d = new DeclStmt { Pos = pos, DeclTypeName = GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
             if (SpanArr(d.DeclTypeName) != null || (d.DeclType == null && d.DeclTypeName == null && IsSpanVarInit()))
             {
                 // span variables: `var s`a = ..., s`o = ..., s`n = ...`
@@ -2037,7 +2043,7 @@ namespace SlimCs
                         if (Cur.Kind == Tk.Ident && (IsPunct(1, ",") || IsPunct(1, ")"))) { var n = Next(); lam.Params.Add((n.Text, null, null, n.Pos)); Declared(n.Text); continue; }
                         Type? kt = null; string? tn = null;
                         if (Cur.Kind == Tk.Keyword) kt = ArraySuffix(TypeKeyword(Next().Text)!);
-                        else tn = GenericName() + ArraySuffixName();
+                        else tn = GenericName(nested: true) + ArraySuffixName();
                         var id = Next();
                         if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                         lam.Params.Add((id.Text, tn, kt, id.Pos));
@@ -2059,7 +2065,7 @@ namespace SlimCs
             if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); }
             else
             {
-                name = GenericName() + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+                name = GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName();
                 if (EnumType(name) is Type et) { type = et; name = null; }
             }
         }
@@ -2559,7 +2565,7 @@ namespace SlimCs
             {
                 if (Cur.Kind == Tk.Keyword && Cur.Text == "var") { Next(); ra.DeclVar = true; }
                 else if (Cur.Kind == Tk.Keyword) ra.DeclType = ArraySuffix(TypeKeyword(Next().Text)!);
-                else ra.DeclTypeName = GenericName() + ArraySuffixName();
+                else ra.DeclTypeName = GenericName(nested: true) + ArraySuffixName();
                 ra.DeclName = Next().Text;
                 Declared(ra.DeclName);
                 return ra;
@@ -2587,7 +2593,7 @@ namespace SlimCs
         /// <summary>After an identifier, at `&lt;`: type arguments then `.` (a generic type's static member, not a comparison).</summary>
         bool GenericTypeDot()
         {
-            int k = SkipTypeName(-1);
+            int k = SkipTypeName(-1, nested: false);
             return k > 0 && IsPunct(k, ".") && IsPunct(k - 1, ">");
         }
 
@@ -2674,7 +2680,7 @@ namespace SlimCs
                 {
                     // `new[] { ... }`: the element type comes from the initializer
                     int tnPos = Cur.Pos;
-                    string tn = Is("[") ? "" : Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName();
+                    string tn = Is("[") ? "" : Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName(nested: true);
                     if (Is("["))
                     {
                         Next();

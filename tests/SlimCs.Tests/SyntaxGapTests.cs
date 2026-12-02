@@ -16,6 +16,9 @@ namespace SlimCs.Tests
         // lock: Monitor.Enter / Exit around a try / finally
         [InlineData("var o = new object(); int n = 0; lock (o) { n++; } lock (o) n += 2; return n;", 3)]
         [InlineData("var o = new object(); int n = 0; try { lock (o) { throw new System.Exception(); } } catch { } lock (o) n = System.Threading.Monitor.IsEntered(o) ? 1 : 2; return n;", 1)]
+        // a type nested in a generic type: fields, properties, locals
+        [InlineData("using System.Collections.Generic; class M { Dictionary<string, int> d = new Dictionary<string, int> { [\"a\"] = 1, [\"bb\"] = 2 }; public Dictionary<string, int>.KeyCollection Keys { get { return d.Keys; } } } int n = 0; foreach (var k in new M().Keys) n += k.Length; Dictionary<string, int>.KeyCollection ks = new M().Keys; return n * 10 + ks.Count;", 32)]
+        [InlineData("using System.Collections.Generic; var l = new List<int> { 4, 5 }; List<int>.Enumerator e = l.GetEnumerator(); e.MoveNext(); return e.Current;", 4)]
         public void Works(string code, int expected) => Assert.Equal(expected, SlimScript.Run(code));
     }
 }
