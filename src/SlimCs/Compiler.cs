@@ -405,6 +405,7 @@ namespace SlimCs
             // types the host passes in are nameable without a `using`
             foreach (var t in paramTypes) if (t.Namespace != null) { c._ownUsings.Add(t.Namespace); if (!c._usings.Contains(t.Namespace)) c._usings.Add(t.Namespace); }
             if (result?.Namespace != null) { c._ownUsings.Add(result.Namespace); if (!c._usings.Contains(result.Namespace)) c._usings.Add(result.Namespace); }
+            c.TypeNamesChanged();
             var paramSlots = new int[paramNames.Length];
             for (int i = 0; i < paramNames.Length; i++)
             {
@@ -2991,7 +2992,7 @@ namespace SlimCs
                     return;
                 case UsingStmt us:
                     // the newest first; it stays with the engine for the scripts parsed later
-                    _usings.Remove(us.Namespace); _usings.Insert(0, us.Namespace); _ownUsings.Add(us.Namespace);
+                    _usings.Remove(us.Namespace); _usings.Insert(0, us.Namespace); _ownUsings.Add(us.Namespace); TypeNamesChanged();
                     if (_engine != null) { _engine.Namespaces.Remove(us.Namespace); _engine.Namespaces.Insert(0, us.Namespace); }
                     return;
                 case UsingDeclStmt ud: // not in a statement list (the body of an if): nothing follows it

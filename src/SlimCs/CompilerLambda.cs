@@ -469,7 +469,7 @@ namespace SlimCs
             foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt || s is EnumDeclStmt || s is TypeAliasStmt) { any = true; break; }
             if (!any) return;
             // the types in the signatures may need the usings written above the functions
-            foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
+            foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) { _usings.Add(us.Namespace); TypeNamesChanged(); }
             _mutating.UnionWith(MutatingMethods(stmts));
             DeclareClasses(stmts);
             _valueFuncs = _envs.Count > 0 ? ValueFuncs(stmts) : null;
@@ -1048,8 +1048,8 @@ namespace SlimCs
         void DeclareClasses(List<Stmt> stmts)
         {
             foreach (var s in stmts)
-                if (s is EnumDeclStmt ed) { _enumNames.Add(ed.Name); if (ed.Values != null) _enumTables[ed.Name] = EnumTable(ed.Values); }
-                else if (s is TypeAliasStmt ta) { _typeAliases[ta.Name] = ta.AliasOf; if (ta.Defaults != null) _delegateDefaults[ta.Name] = ta.Defaults; }
+                if (s is EnumDeclStmt ed) { _enumNames.Add(ed.Name); TypeNamesChanged(); if (ed.Values != null) _enumTables[ed.Name] = EnumTable(ed.Values); }
+                else if (s is TypeAliasStmt ta) { _typeAliases[ta.Name] = ta.AliasOf; TypeNamesChanged(); if (ta.Defaults != null) _delegateDefaults[ta.Name] = ta.Defaults; }
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
                 {
@@ -1059,7 +1059,7 @@ namespace SlimCs
                     if (cd.Type == null) { var st0 = new ScriptType(cd.Name); st0.StaticType = cd.Type = new ScriptClassType(st0); }
                     cd.Type.Class.IsStruct = cd.IsStruct;
                     _classBases[cd.Type] = cd.Bases;
-                    _classes[cd.Name] = cd.Type;
+                    _classes[cd.Name] = cd.Type; TypeNamesChanged();
                     _classList.Add(cd.Type.Class);
                 }
             var decls = new Dictionary<string, ClassDeclStmt>();

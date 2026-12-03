@@ -371,7 +371,20 @@ namespace SlimCs
             return ResolveType(name);
         }
 
+        // ResolveType's results of this compile (found ones: a name not found yet may be declared later). Cleared when the
+        // names it reads change (_classes, _usings, _typeAliases, _enumNames: TypeNamesChanged)
+        readonly Dictionary<string, Type> _typeMemo = new Dictionary<string, Type>();
+        void TypeNamesChanged() => _typeMemo.Clear();
+
         Type? ResolveType(string name)
+        {
+            if (_typeMemo.TryGetValue(name, out var m)) return m;
+            var r = ResolveTypeCore(name);
+            if (r != null) _typeMemo[name] = r;
+            return r;
+        }
+
+        Type? ResolveTypeCore(string name)
         {
             if (_enumNames.Contains(name)) return typeof(int);
             if (_classes.TryGetValue(name, out var gsc)) return gsc; // a generic script type's copy: "Name<byte>"

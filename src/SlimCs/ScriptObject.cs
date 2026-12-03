@@ -494,12 +494,31 @@ namespace SlimCs
         internal int Flags; // Compiler.Flags
         public bool Tagged => Names != null || Alias != null; // names only: the same type as without them
         // per script type among the arguments (the first): a program's types and their constructions go with the program
-        static readonly ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>> Cache = new ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>>();
-        static readonly ConditionalWeakTable<Type, object> Ids = new ConditionalWeakTable<Type, object>();
-        static long _nextId;
-        static string Id(Type t) => ((StrongBox<long>)Ids.GetValue(t, _ => new StrongBox<long>(System.Threading.Interlocked.Increment(ref _nextId)))).Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        static readonly ConditionalWeakTable<Type, Dictionary<Key, ScriptGenericType>> Cache = new ConditionalWeakTable<Type, Dictionary<Key, ScriptGenericType>>();
         ScriptGenericType(Type real, Type[] args, string?[]? names, string? alias) : base(real) { Args = args; Names = names; Alias = alias; }
-        static readonly Dictionary<string, ScriptGenericType> Named = new Dictionary<string, ScriptGenericType>(); // named tuples of host types (any program)
+        static readonly Dictionary<Key, ScriptGenericType> Named = new Dictionary<Key, ScriptGenericType>(); // named tuples of host types (any program)
+
+        /// <summary>(runtime type, arguments, names, alias), compared by reference (types) and by value (names): no key string.</summary>
+        readonly struct Key : IEquatable<Key>
+        {
+            readonly Type _real; readonly Type[] _args; readonly string?[]? _names; readonly string? _alias;
+            public Key(Type real, Type[] args, string?[]? names, string? alias) { _real = real; _args = args; _names = names; _alias = alias; }
+            public bool Equals(Key o)
+            {
+                if (!ReferenceEquals(_real, o._real) || _args.Length != o._args.Length || _alias != o._alias || (_names == null) != (o._names == null)) return false;
+                for (int i = 0; i < _args.Length; i++) if (!ReferenceEquals(_args[i], o._args[i])) return false;
+                if (_names != null) { if (_names.Length != o._names!.Length) return false; for (int i = 0; i < _names.Length; i++) if (_names[i] != o._names[i]) return false; }
+                return true;
+            }
+            public override bool Equals(object? o) => o is Key k && Equals(k);
+            public override int GetHashCode()
+            {
+                int h = RuntimeHelpers.GetHashCode(_real);
+                foreach (var a in _args) h = h * 31 + RuntimeHelpers.GetHashCode(a);
+                if (_names != null) foreach (var n in _names) h = h * 31 + (n?.GetHashCode() ?? 0);
+                return _alias == null ? h : h * 31 + _alias.GetHashCode();
+            }
+        }
 
         /// <summary>One instance per (runtime type, arguments) (types compare by reference).</summary>
         public static Type Of(Type real, Type[] args, string?[]? names = null, string? alias = null)
@@ -509,10 +528,8 @@ namespace SlimCs
             if (owner == null && names == null && alias == null) return real;
             lock (Cache)
             {
-                // (ids, not hash codes: two script types may share a hash code)
-                var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => ScriptTypes.IsScript(a) ? "S" + Id(a) : a.AssemblyQualifiedName))
-                    + (names == null ? "" : "|" + string.Join(",", names)) + (alias == null ? "" : "|=" + alias);
-                var map = owner == null ? Named : Cache.GetValue(owner, _ => new Dictionary<string, ScriptGenericType>());
+                var key = new Key(real, args, names, alias);
+                var map = owner == null ? Named : Cache.GetValue(owner, _ => new Dictionary<Key, ScriptGenericType>());
                 if (!map.TryGetValue(key, out var t)) map[key] = t = new ScriptGenericType(real, args, names, alias);
                 return t;
             }

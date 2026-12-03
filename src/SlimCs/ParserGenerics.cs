@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 
 namespace SlimCs
@@ -191,6 +192,7 @@ namespace SlimCs
 
         public static void Expand(List<Token> t)
         {
+            _genericNames = null; // (indexes of an earlier Expand: its lists may have changed since)
             var types = new Dictionary<string, Decl>();
             var methods = new List<(Decl D, string Mark)>();
             var typeAt = CutGenericTypes(t, types);
@@ -266,6 +268,24 @@ namespace SlimCs
         ///   type instances its parameters name (`Create&lt;TMap, TCell&gt;(IMapCreationStrategy&lt;TMap, TCell&gt; s)`: IMapCreationStrategy&lt;Map, Cell&gt;);
         /// - else (`T Get&lt;T&gt;()`): a copy named "M&lt;X&gt;" for each list a call names (the call goes to it), else one overload of the first type argument.
         /// </summary>
+        // per token list: where each `Name<` is (the lists only grow while one Expand runs: each is scanned once, from where it stopped)
+        [ThreadStatic] static ConditionalWeakTable<List<Token>, GenericNames>? _genericNames;
+        sealed class GenericNames { public int Scanned; public readonly Dictionary<string, List<int>> At = new Dictionary<string, List<int>>(); }
+        static readonly List<int> NoPositions = new List<int>();
+
+        static List<int> GenericNameAt(List<Token> l, string name)
+        {
+            var g = (_genericNames ??= new ConditionalWeakTable<List<Token>, GenericNames>()).GetValue(l, _ => new GenericNames());
+            for (int i = g.Scanned; i + 1 < l.Count; i++)
+                if (Id(l, i) && P(l, i + 1, "<"))
+                {
+                    if (!g.At.TryGetValue(l[i].Text, out var at)) g.At[l[i].Text] = at = new List<int>();
+                    at.Add(i);
+                }
+            g.Scanned = Math.Max(g.Scanned, l.Count - 1);
+            return g.At.TryGetValue(name, out var r) ? r : NoPositions;
+        }
+
         // (a loop, not Exists with a lambda: the lambda's closure was made for every token of the scan, 16% of a large compile's allocations)
         static bool ContainsArgs(List<List<List<Token>>> lists, List<List<Token>> args)
         {
@@ -279,9 +299,8 @@ namespace SlimCs
             int n = d.Params.Count;
             var explicitArgs = new List<List<List<Token>>>();
             foreach (var l in lists)
-                for (int i = 0; i + 1 < l.Count; i++)
+                foreach (int i in GenericNameAt(l, d.Name))
                 {
-                    if (!(Id(l, i) && l[i].Text == d.Name && P(l, i + 1, "<"))) continue;
                     int close = CloseAngle(l, i + 1);
                     if (close < 0 || !P(l, close + 1, "(")) continue;
                     var args = SplitArgs(l, i + 2, close);
