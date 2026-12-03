@@ -1032,6 +1032,16 @@ namespace SlimCs
 
         Type BindCall(CallExpr c)
         {
+            RewriteCallee(c);
+            if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup) return BindInvoke(c); // d(args) == d.Invoke(args)
+            return BindMethodCall(c, callee);
+        }
+
+        /// <summary>Calls that mean something else: script extension methods, object's methods on a script object, an enum's HasFlag,
+        /// base.M, a relay's members, a script object's methods (the local function "Class.M" with the receiver first), an extension
+        /// method named like a property.</summary>
+        void RewriteCallee(CallExpr c)
+        {
             // x.M(...) of a script extension method (when x's type has no member M)
             if (c.Callee is MemberExpr em && _scriptExt.TryGetValue(em.Name, out var extFn) && Bind(em.Target) is Type ett && !IsMarker(ett)
                 && !(ett is ScriptClassType esc && esc.Class.MethodOwner(em.Name) != null) && (ett is ScriptClassType || ett.IsArray || ett.GetMember(em.Name).Length == 0))
@@ -1107,65 +1117,71 @@ namespace SlimCs
                 pm.M = new Member { Kind = MemberKind.MethodGroup, DeclaringType = pm.Target.Type, Extensions = pext };
                 pm.Type = TMethodGroup;
             }
-            if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup)
+        }
+
+        /// <summary>Invoking a delegate value or a script function: d(args) == d.Invoke(args).</summary>
+        Type BindInvoke(CallExpr c)
+        {
+            if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) { Undo(UndoKind.NameName, on, on.Name); on.Name = PickScriptOverload(ovs, c.Args, c.Pos); }
+            if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
+            if (c.Callee is NameExpr en && _locals.TryGetValue(en.Name, out var el) && el.Func?.ElemAt is bool[] elemAt) ExpandElemArgs(c, elemAt);
+            if (c.Before == null && c.Callee is NameExpr rn && _locals.TryGetValue(rn.Name, out var rl) && rl.Func?.RefAt is Type?[] refAt) ExpandRefArgs(c, refAt);
+            if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
+                for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) { Snap(c); c.Args.Add(defs[i]!); } // default arguments
+            if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)
             {
-                // invoking a delegate value: d(args) == d.Invoke(args)
-                if (c.Callee is NameExpr on && _overloads.TryGetValue(on.Name, out var ovs)) { Undo(UndoKind.NameName, on, on.Name); on.Name = PickScriptOverload(ovs, c.Args, c.Pos); }
-                if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
-                if (c.Callee is NameExpr en && _locals.TryGetValue(en.Name, out var el) && el.Func?.ElemAt is bool[] elemAt) ExpandElemArgs(c, elemAt);
-                if (c.Before == null && c.Callee is NameExpr rn && _locals.TryGetValue(rn.Name, out var rl) && rl.Func?.RefAt is Type?[] refAt) ExpandRefArgs(c, refAt);
-                if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
-                    for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) { Snap(c); c.Args.Add(defs[i]!); } // default arguments
-                if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)
+                var types = new Type[c.Args.Count];
+                for (int i = 0; i < types.Length; i++)
                 {
-                    var types = new Type[c.Args.Count];
-                    for (int i = 0; i < types.Length; i++)
-                    {
-                        var at = Bind(c.Args[i]);
-                        if (at == TVoid || IsMarker(at)) throw new SlimCsException("値のない式です", c.Args[i].Pos);
-                        types[i] = at == TNull ? typeof(object) : at;
-                    }
-                    if (types.Length != pending.Pending.Params.Count) throw new SlimCsException($"ラムダの引数は {pending.Pending.Params.Count} 個です ({types.Length} 個渡しました)", c.Pos);
-                    throw new LambdaHint(pending.Pending.Pos, types);
+                    var at = Bind(c.Args[i]);
+                    if (at == TVoid || IsMarker(at)) throw new SlimCsException("値のない式です", c.Args[i].Pos);
+                    types[i] = at == TNull ? typeof(object) : at;
                 }
-                if (c.Callee is NameExpr sfn && _locals.TryGetValue(sfn.Name, out var sfl) && sfl.Func?.SigParams is Type[] ssig)
-                    for (int i = 0; i < c.Args.Count && i < ssig.Length; i++)
-                        if (c.Args[i] is LambdaExpr && ssig[i] is ScriptGenericType) TargetLambda(c.Args[i], ssig[i]); // Func<C, int> of a script function: x is a C
-                var dt = Bind(c.Callee);
-                if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
-                    throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
-                var inv = InvokeOf(dt)!;
-                if (c.Args.Count < Params(inv).Length && DelegateDefaults(dt) is { } dds)
-                    for (int i = c.Args.Count; i < dds.Count && dds[i] != null; i++) { Snap(c); c.Args.Add(dds[i]!); } // a delegate type's default values
-                if (c.Before == null)
-                {
-                    // `delegate bool D(K k, out V v)` is Func<K, Ref<V>, bool> (Parser.DelegateDecl): `d(k, out v)` passes a cell, as to a script function
-                    var dps = Params(inv); Type?[]? cells = null;
-                    for (int i = 0; i < c.Args.Count && i < dps.Length; i++)
-                        if (c.Args[i] is RefArgExpr { Mod: "out" or "ref" } && dps[i].ParameterType.IsGenericType && dps[i].ParameterType.GetGenericTypeDefinition() == typeof(Ref<>))
-                            (cells ??= new Type?[dps.Length])[i] = dps[i].ParameterType.GetGenericArguments()[0];
-                    if (cells != null) ExpandRefArgs(c, cells);
-                }
-                if (PickOverload(new[] { inv }, c.Args) == null)
-                    throw new SlimCsException(Params(inv).Length != c.Args.Count ? $"ラムダの引数は {Params(inv).Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
-                if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"戻り値の型 '{inv.ReturnType}' は使えません", c.Pos);
-                FinalizeRefArgs(inv, c.Args);
-                c.Method = inv;
-                c.Receiver = c.Callee;
-                if (c.Callee is NameExpr fn && fn.Local?.Func != null)
-                {
-                    c.Func = fn.Local.Func; // a declared function: the callee is known now
-                    if (c.Func.SigParams is Type[] sig)
-                    {
-                        // script classes in the signature: the delegate only knows ScriptObject
-                        for (int i = 0; i < sig.Length; i++)
-                            if (!ImplicitlyConvertible(Bind(c.Args[i]), sig[i]) && !ConstFits(c.Args[i], sig[i]))
-                                throw new SlimCsException($"引数 {i + 1} は {Name(sig[i])} でなければなりません ({Name(Bind(c.Args[i]))} を渡しました)", c.Args[i].Pos);
-                        return c.Type = c.Func.SigRet!;
-                    }
-                }
-                return c.Type = dt is ScriptGenericType ? Unerase(inv.ReturnType, dt, inv) : inv.ReturnType; // Func<.., C>: a C
+                if (types.Length != pending.Pending.Params.Count) throw new SlimCsException($"ラムダの引数は {pending.Pending.Params.Count} 個です ({types.Length} 個渡しました)", c.Pos);
+                throw new LambdaHint(pending.Pending.Pos, types);
             }
+            if (c.Callee is NameExpr sfn && _locals.TryGetValue(sfn.Name, out var sfl) && sfl.Func?.SigParams is Type[] ssig)
+                for (int i = 0; i < c.Args.Count && i < ssig.Length; i++)
+                    if (c.Args[i] is LambdaExpr && ssig[i] is ScriptGenericType) TargetLambda(c.Args[i], ssig[i]); // Func<C, int> of a script function: x is a C
+            var dt = Bind(c.Callee);
+            if (!typeof(Delegate).IsAssignableFrom(dt) || dt == typeof(Delegate) || dt == typeof(MulticastDelegate))
+                throw new SlimCsException("呼び出せるのはメソッドとデリゲートだけです", c.Pos);
+            var inv = InvokeOf(dt)!;
+            if (c.Args.Count < Params(inv).Length && DelegateDefaults(dt) is { } dds)
+                for (int i = c.Args.Count; i < dds.Count && dds[i] != null; i++) { Snap(c); c.Args.Add(dds[i]!); } // a delegate type's default values
+            if (c.Before == null)
+            {
+                // `delegate bool D(K k, out V v)` is Func<K, Ref<V>, bool> (Parser.DelegateDecl): `d(k, out v)` passes a cell, as to a script function
+                var dps = Params(inv); Type?[]? cells = null;
+                for (int i = 0; i < c.Args.Count && i < dps.Length; i++)
+                    if (c.Args[i] is RefArgExpr { Mod: "out" or "ref" } && dps[i].ParameterType.IsGenericType && dps[i].ParameterType.GetGenericTypeDefinition() == typeof(Ref<>))
+                        (cells ??= new Type?[dps.Length])[i] = dps[i].ParameterType.GetGenericArguments()[0];
+                if (cells != null) ExpandRefArgs(c, cells);
+            }
+            if (PickOverload(new[] { inv }, c.Args) == null)
+                throw new SlimCsException(Params(inv).Length != c.Args.Count ? $"ラムダの引数は {Params(inv).Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
+            if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"戻り値の型 '{inv.ReturnType}' は使えません", c.Pos);
+            FinalizeRefArgs(inv, c.Args);
+            c.Method = inv;
+            c.Receiver = c.Callee;
+            if (c.Callee is NameExpr fn && fn.Local?.Func != null)
+            {
+                c.Func = fn.Local.Func; // a declared function: the callee is known now
+                if (c.Func.SigParams is Type[] sig)
+                {
+                    // script classes in the signature: the delegate only knows ScriptObject
+                    for (int i = 0; i < sig.Length; i++)
+                        if (!ImplicitlyConvertible(Bind(c.Args[i]), sig[i]) && !ConstFits(c.Args[i], sig[i]))
+                            throw new SlimCsException($"引数 {i + 1} は {Name(sig[i])} でなければなりません ({Name(Bind(c.Args[i]))} を渡しました)", c.Args[i].Pos);
+                    return c.Type = c.Func.SigRet!;
+                }
+            }
+            return c.Type = dt is ScriptGenericType ? Unerase(inv.ReturnType, dt, inv) : inv.ReturnType; // Func<.., C>: a C
+        }
+
+        /// <summary>A host method (or an extension method) on callee's type.</summary>
+        Type BindMethodCall(CallExpr c, MemberExpr callee)
+        {
             var g = callee.M!;
             var flags = BindingFlags.Public | BindingFlags.NonPublic | (g.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
             Type[]? explicitArgs = null;

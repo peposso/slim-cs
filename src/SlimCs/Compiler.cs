@@ -2509,6 +2509,188 @@ namespace SlimCs
 
         // ---- statements ----
 
+        /// <summary>`T a = x, b;` / `var a = x;`: each variable declared and set (a zero value without an initializer).</summary>
+        void Decl(DeclStmt d)
+        {
+            if (d.DeclTypeName != null && d.DeclType == null) d.DeclType = ResolveTypeOrThrow(d.DeclTypeName, d.Pos);
+            foreach (var (name, init0, pos) in d.Vars)
+            {
+                var init = init0;
+                Type t;
+                if (d.DeclType == null)
+                {
+                    if (init == null) throw new SlimCsException("var の変数には初期値が必要です", pos);
+                    if (init is LambdaExpr pl && pl.DelegateType == null && !_hints.ContainsKey(pl.Pos) && !LambdaParamsTyped(pl))
+                    {
+                        // var f = x => ...; the parameter types come from the first call f(...)
+                        Declare(name, typeof(object), pos).Pending = pl;
+                        EndStatement();
+                        continue;
+                    }
+                    t = Bind(init);
+                    if (t == TNull) throw new SlimCsException("null は var の変数に入れられません (型を書きます)", pos);
+                    if (t == TVoid || IsMarker(t)) throw new SlimCsException("値のない式は変数に入れられません", pos);
+                }
+                else
+                {
+                    t = d.DeclType;
+                    if (init != null)
+                    {
+                        if (init is MemberExpr && ScriptMethodGroup(init, t) is LambdaExpr mgl) init = mgl; // D d = obj.M; (each pass makes its own lambda)
+                        TargetLambda(init, t);
+                        var it = Bind(init);
+                        if (!ImplicitlyConvertible(it, t) && !ConstFits(init, t)) throw new SlimCsException($"{Name(it)} を {Name(t)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)", pos);
+                    }
+                }
+                var local = Declare(name, t, pos);
+                local.Enum ??= EnumTag(d.DeclTypeName);
+                if (init is LambdaExpr && typeof(Delegate).IsAssignableFrom(t))
+                {
+                    // Func<int, int> g = x => ...: only g(...) may read it (NoteRead), then the lambda stays in the run
+                    local.LamOnly = true;
+                    _lamIntoLocal = true; _lamLocalName = name;
+                    try { IntoAs(init, local.Slot, t); } finally { _lamIntoLocal = false; }
+                }
+                else if (init != null)
+                {
+                    var iv = StructValue(init, t, name);
+                    if (!Recycle(local, iv, d.Pos, t)) IntoAs(iv, local.Slot, t);
+                    if (d.DeclTypeName == null) local.Enum ??= EnumOf(init); // var k = Kind.A / arr[i] / F()
+                }
+                else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
+                else if (t is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, local.Slot, SlotBytes(t)); // a value struct: zero bytes
+                else EmitConst(local.Slot, ConvertConstDefault(t), t);
+                EndStatement();
+            }
+        }
+
+        /// <summary>if / else.</summary>
+        void If(IfStmt i)
+        {
+            var els = new Label();
+            Jump(i.Cond, false, els);
+            EndStatement();
+            Scoped(i.Then);
+            if (i.Else != null)
+            {
+                var end = new Label();
+                EmitJump(Op.Jmp, end);
+                Mark(els);
+                Scoped(i.Else);
+                Mark(end);
+            }
+            else Mark(els);
+        }
+
+        /// <summary>while / do-while: a rotated loop (the test at the bottom).</summary>
+        void While(WhileStmt w)
+        {
+            var top = new Label();
+            var cont = new Label();
+            var brk = new Label();
+            if (!w.DoWhile) { Jump(w.Cond, false, brk); EndStatement(); } // rotated loop: test once at entry
+            Mark(top);
+            Step(w.Pos);
+            var wenv = BeginInstance(w.Body); // one scope instance per iteration (CompilerClosures)
+            _loops.Add((brk, cont, _fins.Count));
+            Scoped(w.Body);
+            _loops.RemoveAt(_loops.Count - 1);
+            EndInstance();
+            Mark(cont);
+            Jump(w.Cond, true, top);
+            EndStatement();
+            Mark(brk);
+            CloseAfterLoop(wenv);
+        }
+
+        /// <summary>for: a rotated loop; invariants widened (WidenInvariants).</summary>
+        void For(ForStmt f)
+        {
+            int mark = PushScope();
+            foreach (var x in f.Init) Statement(x);
+            var savedWiden = _widen;
+            WidenInvariants(f);
+            var top = new Label();
+            var cont = new Label();
+            var brk = new Label();
+            if (f.Cond != null) { Jump(f.Cond, false, brk); EndStatement(); } // rotated loop
+            Mark(top);
+            Step(f.Pos);
+            var fenv = BeginInstance(f.Body); // (the loop's own variables are one per loop, as in C#)
+            _loops.Add((brk, cont, _fins.Count));
+            Scoped(f.Body);
+            _loops.RemoveAt(_loops.Count - 1);
+            EndInstance();
+            Mark(cont);
+            foreach (var it in f.Iter)
+            {
+                Statement(new ExprStmt { Pos = it.Pos, E = it });
+            }
+            if (f.Cond != null) Jump(f.Cond, true, top);
+            else EmitJump(Op.Jmp, top);
+            EndStatement();
+            Mark(brk);
+            CloseAfterLoop(fenv);
+            _widen = savedWiden;
+            PopScope(mark);
+        }
+
+        /// <summary>switch: the value in a hidden local, a test per label, then the sections in order (fall through to break).</summary>
+        void Switch(SwitchStmt sw)
+        {
+            int mark = PushScope();
+            var vt = Bind(sw.Value);
+            if (vt == TVoid || vt == TNull || IsMarker(vt)) throw new SlimCsException("switch には値が必要です", sw.Pos);
+            // the value lives in a hidden local (temps do not survive statements)
+            string name = "$sw" + _hidden++;
+            var local = Declare(name, vt, sw.Pos);
+            IntoAs(sw.Value, local.Slot, vt);
+            EndStatement();
+            var brk = new Label();
+            Label? def = null;
+            var entries = new Label[sw.Sections.Count];
+            for (int i = 0; i < entries.Length; i++)
+            {
+                entries[i] = new Label();
+                foreach (var lab in sw.Sections[i].Labels)
+                {
+                    if (lab == null) { def = entries[i]; continue; }
+                    Jump(new BinaryExpr { Pos = lab.Pos, Op = "==", Left = new NameExpr { Pos = lab.Pos, Name = name }, Right = lab }, true, entries[i]);
+                    EndStatement();
+                }
+            }
+            EmitJump(Op.Jmp, def ?? brk);
+            _loops.Add((brk, null!, _fins.Count));
+            for (int i = 0; i < entries.Length; i++)
+            {
+                Mark(entries[i]);
+                foreach (var x in sw.Sections[i].Body) Statement(x);
+            }
+            _loops.RemoveAt(_loops.Count - 1);
+            Mark(brk);
+            PopScope(mark);
+        }
+
+        /// <summary>throw x; / throw; (in a catch).</summary>
+        void Throw(ThrowStmt th)
+        {
+            if (th.Value == null)
+            {
+                if (_catchEx.Count == 0) throw new SlimCsException("catch の外で throw; は使えません", th.Pos);
+                Emit(Op.Rethrow, _catchEx[_catchEx.Count - 1]);
+            }
+            else
+            {
+                var tt = Bind(th.Value);
+                bool scriptEx = tt is ScriptClassType tsc && tsc.Class.RelayFor(typeof(Exception)) != null; // (its relay is thrown)
+                if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull && !scriptEx) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", th.Value.Pos);
+                Emit(Op.Throw, scriptEx ? AnyAs(th.Value, typeof(Exception)) : Any(th.Value));
+                MarkPos(th.Pos);
+                _ehOps = true;
+            }
+            EndStatement();
+        }
+
         void Statement(Stmt s)
         {
             EnoughStack(s.Pos);
@@ -2555,179 +2737,25 @@ namespace SlimCs
                     EndStatement();
                     return;
                 case DeclStmt d:
-                    if (d.DeclTypeName != null && d.DeclType == null) d.DeclType = ResolveTypeOrThrow(d.DeclTypeName, d.Pos);
-                    foreach (var (name, init0, pos) in d.Vars)
-                    {
-                        var init = init0;
-                        Type t;
-                        if (d.DeclType == null)
-                        {
-                            if (init == null) throw new SlimCsException("var の変数には初期値が必要です", pos);
-                            if (init is LambdaExpr pl && pl.DelegateType == null && !_hints.ContainsKey(pl.Pos) && !LambdaParamsTyped(pl))
-                            {
-                                // var f = x => ...; the parameter types come from the first call f(...)
-                                Declare(name, typeof(object), pos).Pending = pl;
-                                EndStatement();
-                                continue;
-                            }
-                            t = Bind(init);
-                            if (t == TNull) throw new SlimCsException("null は var の変数に入れられません (型を書きます)", pos);
-                            if (t == TVoid || IsMarker(t)) throw new SlimCsException("値のない式は変数に入れられません", pos);
-                        }
-                        else
-                        {
-                            t = d.DeclType;
-                            if (init != null)
-                            {
-                                if (init is MemberExpr && ScriptMethodGroup(init, t) is LambdaExpr mgl) init = mgl; // D d = obj.M; (each pass makes its own lambda)
-                                TargetLambda(init, t);
-                                var it = Bind(init);
-                                if (!ImplicitlyConvertible(it, t) && !ConstFits(init, t)) throw new SlimCsException($"{Name(it)} を {Name(t)} の変数に入れられません (暗黙の変換がありません。キャストを書きます)", pos);
-                            }
-                        }
-                        var local = Declare(name, t, pos);
-                        local.Enum ??= EnumTag(d.DeclTypeName);
-                        if (init is LambdaExpr && typeof(Delegate).IsAssignableFrom(t))
-                        {
-                            // Func<int, int> g = x => ...: only g(...) may read it (NoteRead), then the lambda stays in the run
-                            local.LamOnly = true;
-                            _lamIntoLocal = true; _lamLocalName = name;
-                            try { IntoAs(init, local.Slot, t); } finally { _lamIntoLocal = false; }
-                        }
-                        else if (init != null)
-                        {
-                            var iv = StructValue(init, t, name);
-                            if (!Recycle(local, iv, d.Pos, t)) IntoAs(iv, local.Slot, t);
-                            if (d.DeclTypeName == null) local.Enum ??= EnumOf(init); // var k = Kind.A / arr[i] / F()
-                        }
-                        else if (IsScriptStruct(t)) Emit(Op.NewObj, local.Slot, PoolIndex(((ScriptClassType)t).Class)); // a struct variable: a zero value
-                        else if (t is ScriptClassType { Class: { Value: { } } }) Emit(Op.ZeroBytes, local.Slot, SlotBytes(t)); // a value struct: zero bytes
-                        else EmitConst(local.Slot, ConvertConstDefault(t), t);
-                        EndStatement();
-                    }
+                    Decl(d);
                     return;
                 case IfStmt i:
-                {
-                    var els = new Label();
-                    Jump(i.Cond, false, els);
-                    EndStatement();
-                    Scoped(i.Then);
-                    if (i.Else != null)
-                    {
-                        var end = new Label();
-                        EmitJump(Op.Jmp, end);
-                        Mark(els);
-                        Scoped(i.Else);
-                        Mark(end);
-                    }
-                    else Mark(els);
+                    If(i);
                     return;
-                }
                 case WhileStmt w:
-                {
-                    var top = new Label();
-                    var cont = new Label();
-                    var brk = new Label();
-                    if (!w.DoWhile) { Jump(w.Cond, false, brk); EndStatement(); } // rotated loop: test once at entry
-                    Mark(top);
-                    Step(w.Pos);
-                    var wenv = BeginInstance(w.Body); // one scope instance per iteration (CompilerClosures)
-                    _loops.Add((brk, cont, _fins.Count));
-                    Scoped(w.Body);
-                    _loops.RemoveAt(_loops.Count - 1);
-                    EndInstance();
-                    Mark(cont);
-                    Jump(w.Cond, true, top);
-                    EndStatement();
-                    Mark(brk);
-                    CloseAfterLoop(wenv);
+                    While(w);
                     return;
-                }
                 case ForStmt f:
-                {
-                    int mark = PushScope();
-                    foreach (var x in f.Init) Statement(x);
-                    var savedWiden = _widen;
-                    WidenInvariants(f);
-                    var top = new Label();
-                    var cont = new Label();
-                    var brk = new Label();
-                    if (f.Cond != null) { Jump(f.Cond, false, brk); EndStatement(); } // rotated loop
-                    Mark(top);
-                    Step(f.Pos);
-                    var fenv = BeginInstance(f.Body); // (the loop's own variables are one per loop, as in C#)
-                    _loops.Add((brk, cont, _fins.Count));
-                    Scoped(f.Body);
-                    _loops.RemoveAt(_loops.Count - 1);
-                    EndInstance();
-                    Mark(cont);
-                    foreach (var it in f.Iter)
-                    {
-                        Statement(new ExprStmt { Pos = it.Pos, E = it });
-                    }
-                    if (f.Cond != null) Jump(f.Cond, true, top);
-                    else EmitJump(Op.Jmp, top);
-                    EndStatement();
-                    Mark(brk);
-                    CloseAfterLoop(fenv);
-                    _widen = savedWiden;
-                    PopScope(mark);
+                    For(f);
                     return;
-                }
                 case SwitchStmt sw:
-                {
-                    int mark = PushScope();
-                    var vt = Bind(sw.Value);
-                    if (vt == TVoid || vt == TNull || IsMarker(vt)) throw new SlimCsException("switch には値が必要です", sw.Pos);
-                    // the value lives in a hidden local (temps do not survive statements)
-                    string name = "$sw" + _hidden++;
-                    var local = Declare(name, vt, sw.Pos);
-                    IntoAs(sw.Value, local.Slot, vt);
-                    EndStatement();
-                    var brk = new Label();
-                    Label? def = null;
-                    var entries = new Label[sw.Sections.Count];
-                    for (int i = 0; i < entries.Length; i++)
-                    {
-                        entries[i] = new Label();
-                        foreach (var lab in sw.Sections[i].Labels)
-                        {
-                            if (lab == null) { def = entries[i]; continue; }
-                            Jump(new BinaryExpr { Pos = lab.Pos, Op = "==", Left = new NameExpr { Pos = lab.Pos, Name = name }, Right = lab }, true, entries[i]);
-                            EndStatement();
-                        }
-                    }
-                    EmitJump(Op.Jmp, def ?? brk);
-                    _loops.Add((brk, null!, _fins.Count));
-                    for (int i = 0; i < entries.Length; i++)
-                    {
-                        Mark(entries[i]);
-                        foreach (var x in sw.Sections[i].Body) Statement(x);
-                    }
-                    _loops.RemoveAt(_loops.Count - 1);
-                    Mark(brk);
-                    PopScope(mark);
+                    Switch(sw);
                     return;
-                }
                 case TryStmt ts:
                     Try(ts);
                     return;
                 case ThrowStmt th:
-                    if (th.Value == null)
-                    {
-                        if (_catchEx.Count == 0) throw new SlimCsException("catch の外で throw; は使えません", th.Pos);
-                        Emit(Op.Rethrow, _catchEx[_catchEx.Count - 1]);
-                    }
-                    else
-                    {
-                        var tt = Bind(th.Value);
-                        bool scriptEx = tt is ScriptClassType tsc && tsc.Class.RelayFor(typeof(Exception)) != null; // (its relay is thrown)
-                        if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull && !scriptEx) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", th.Value.Pos);
-                        Emit(Op.Throw, scriptEx ? AnyAs(th.Value, typeof(Exception)) : Any(th.Value));
-                        MarkPos(th.Pos);
-                        _ehOps = true;
-                    }
-                    EndStatement();
+                    Throw(th);
                     return;
                 case ForeachStmt fe:
                     Foreach(fe);
