@@ -494,7 +494,7 @@ namespace SlimCs
             if (Num(t) > 0 || t == TBool) return true;
             if (t.IsByRef || t.IsPointer || t == typeof(void) || t.ContainsGenericParameters) return false;
             if (t.IsEnum) return true;
-            if (t.IsValueType) return !t.IsByRefLike;
+            if (t.IsValueType) return !PtrInvokers.RefLike(t);
             return true;
         }
 
@@ -506,7 +506,7 @@ namespace SlimCs
         internal static bool IsBoxed(Type t) { int f = Flags(t); return f != 0 ? (f & FBoxed) != 0 : BoxedCore(t); }
 
         static bool BoxedCore(Type t) =>
-            t.IsValueType && !t.IsPrimitive && !t.IsEnum && !t.IsByRefLike && t != TNull && (Nullable.GetUnderlyingType(t) != null || !IsUnmanagedStruct(t));
+            t.IsValueType && !t.IsPrimitive && !t.IsEnum && !PtrInvokers.RefLike(t) && t != TNull && (Nullable.GetUnderlyingType(t) != null || !IsUnmanagedStruct(t));
 
         static bool IsNullable(Type t) { int f = Flags(t); return f != 0 ? (f & FNullable) != 0 : t.IsValueType && Nullable.GetUnderlyingType(t) != null; }
 

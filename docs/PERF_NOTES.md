@@ -1774,3 +1774,5 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - Unity の corlib では `byte[] → Span<byte>` の暗黙変換でもオーバーロードが合ってしまう（スライスのコピーが渡り、書き込みが消える）。span 引数を持つメソッドが選ばれたら、SpanCall を優先する。
   - invoker の形の AotHint では、参照・enum が long、bool が byte に正規化される（SpanArgsKeep）。
 - SpanArg ワークロード（2000 回）: IL2CPP で native の 16.9x。結果は native と一致。
+- 続き: 引数に直接書いた `m.Slice(a, b)`（m は ReadOnlyMemory<char>）は、m と範囲をそのまま `SpanArgs.Of(m, a, b)` に渡す。ReadOnlyMemory<char> は参照を持つので箱に入れて持つ構造体で、Slice の結果ごとに箱が 1 つできていた（2000 回で 676KB）。0B / 12.0 → 10.2ms（native の 14.4x）。
+- IsByRefLike を使っていた判定（IsSupported, IsBoxed, フィールド、ManagedCtors）は PtrInvokers.RefLike にまとめた。IL2CPP では span を定義で、それ以外は IsByRefLikeAttribute で見分ける（TypeDelegator は GetCustomAttributesData を実装していないので除く）。

@@ -43,7 +43,7 @@ namespace SlimCs
             for (int i = 0; i < ps.Length; i++)
             {
                 var pt = ps[i].ParameterType;
-                if (pt.IsByRef || pt.IsPointer || pt.IsByRefLike) return null;
+                if (pt.IsByRef || pt.IsPointer || PtrInvokers.RefLike(pt)) return null;
                 args[i] = pt;
             }
             var handle = c.MethodHandle;

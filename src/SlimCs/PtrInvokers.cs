@@ -99,6 +99,13 @@ namespace SlimCs
             return t.IsPrimitive ? t : Shape(t);
         }
 
+        /// <summary>A ref struct: IsByRefLike, which IL2CPP leaves false; there spans by their definition, others by the compiler's IsByRefLikeAttribute.</summary>
+        internal static bool RefLike(Type t) => t.IsByRefLike || t.IsValueType && !t.IsPrimitive && !t.IsEnum && SlimBindings.IsIl2Cpp && !(t is System.Reflection.TypeDelegator) && (IsSpan(t) || HasRefLikeAttribute(t));
+        static bool HasRefLikeAttribute(Type t)
+        {
+            foreach (var a in t.GetCustomAttributesData()) if (a.AttributeType.Name == "IsByRefLikeAttribute") return true;
+            return false;
+        }
         /// <summary>Span&lt;T&gt; / ReadOnlySpan&lt;T&gt; (IL2CPP's IsByRefLike is false for them).</summary>
         internal static bool IsSpan(Type t) => t.IsGenericType && (t.GetGenericTypeDefinition() == typeof(Span<>) || t.GetGenericTypeDefinition() == typeof(ReadOnlySpan<>));
 

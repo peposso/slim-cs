@@ -25,6 +25,7 @@ namespace SlimCs
         static int Len(int start, int length, int n) => length < 0 ? n - start : length;
 
         public static Bits192 Of(ReadOnlyMemory<char> m) => Bytes(m.Span);
+        public static Bits192 Of(ReadOnlyMemory<char> m, int start, int length) => Bytes(m.Span.Slice(start, Len(start, length, m.Length)));
         public static Bits192 Of(string s, int start, int length) => Bytes(s.AsSpan(start, Len(start, length, s.Length)));
         public static Bits192 Of(byte[] a, int start, int length) => Bytes(new Span<byte>(a, start, Len(start, length, a.Length)));
         public static Bits192 Of(char[] a, int start, int length) => Bytes(new Span<char>(a, start, Len(start, length, a.Length)));
@@ -92,7 +93,7 @@ namespace SlimCs
         public static void All()
         {
             Use<Abi.B16>(); Use<Abi.B24>();
-            AotHint.PSF3<long, long, long, Bits192>(); AotHint.PSF1<Abi.B16, Bits192>(); // SpanArgs.Of (array / string, start, length), Of(ReadOnlyMemory<char>)
+            AotHint.PSF3<long, long, long, Bits192>(); AotHint.PSF1<Abi.B16, Bits192>(); AotHint.PSF3<Abi.B16, long, long, Bits192>(); // SpanArgs.Of (array / string, start, length), Of(ReadOnlyMemory<char>)
         }
     }
 }

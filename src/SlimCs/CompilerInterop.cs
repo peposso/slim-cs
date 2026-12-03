@@ -29,7 +29,7 @@ namespace SlimCs
 
         static bool IsUnmanagedStruct(Type t)
         {
-            if (!t.IsValueType || t.IsPrimitive || t.IsEnum || t.IsPointer || t.IsByRefLike) return false;
+            if (!t.IsValueType || t.IsPrimitive || t.IsEnum || t.IsPointer || PtrInvokers.RefLike(t)) return false;
             lock (UnmanagedCache)
             {
                 if (UnmanagedCache.TryGetValue(t, out var r)) return r;
@@ -56,7 +56,7 @@ namespace SlimCs
         }
 
         /// <summary>Bytes a value of t occupies in the value area (multiple of 8).</summary>
-        static int SlotBytes(Type t) => t.IsByRefLike || PtrInvokers.IsSpan(t) ? 24 : IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8; // (a span argument: SpanArgExpr)
+        static int SlotBytes(Type t) => PtrInvokers.RefLike(t) ? 24 : IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8; // (a span argument: SpanArgExpr)
 
         static bool IsMarker(Type t) => t == TTypeRef || t == TNamespace || t == TMethodGroup;
 
@@ -1616,7 +1616,7 @@ namespace SlimCs
                 case MemberKind.Field:
                     // a host static readonly field (TimeSpan.Zero, Vector3 statics): fixed once its class is initialized, so
                     // read now and kept as a constant. Through CallR every read boxed a value type (24 B per read).
-                    if (mm.IsStatic && mm.Field!.IsInitOnly && !IsBoxed(mm.Field.FieldType) && !mm.Field.FieldType.IsPointer && !mm.Field.FieldType.IsByRefLike)
+                    if (mm.IsStatic && mm.Field!.IsInitOnly && !IsBoxed(mm.Field.FieldType) && !mm.Field.FieldType.IsPointer && !PtrInvokers.RefLike(mm.Field.FieldType))
                     {
                         if (dst >= 0) EmitConst(dst, ConstOf(mm.Field.GetValue(null), m.Type!), m.Type!);
                         return;
@@ -2016,6 +2016,11 @@ namespace SlimCs
             var elem = sa.SpanType.GetGenericArguments()[0];
             var call = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = new NameExpr { Pos = pos, Name = "SlimCs.SpanArgs" }, Name = !elem.IsValueType ? "OfRefs" : "Of" } };
             if (sa.Src is SpanExpr se) { call.Args.Add(se.Arr); call.Args.Add(se.Off); call.Args.Add(se.Len ?? new LitExpr { Pos = pos, Value = -1, Type = TInt }); }
+            else if (sa.Src is CallExpr sl && sl.Callee is MemberExpr { Name: "Slice" } sm && sl.Args.Count is 1 or 2 && sm.Target.Type == typeof(ReadOnlyMemory<char>))
+            {
+                // m.Slice(a, b) as the argument: m with the range (no ReadOnlyMemory<char> box for the slice)
+                call.Args.Add(sm.Target); call.Args.Add(sl.Args[0]); call.Args.Add(sl.Args.Count > 1 ? sl.Args[1] : new LitExpr { Pos = pos, Value = -1, Type = TInt });
+            }
             else if (sa.Src.Type == typeof(ReadOnlyMemory<char>)) call.Args.Add(sa.Src);
             else { call.Args.Add(sa.Src); call.Args.Add(new LitExpr { Pos = pos, Value = 0, Type = TInt }); call.Args.Add(new LitExpr { Pos = pos, Value = -1, Type = TInt }); }
             Bind(call);
@@ -2129,7 +2134,7 @@ namespace SlimCs
                 var rt = Bind(receiver);
                 bool set = kind == SiteKind.FieldSet;
                 // an object's field of a plain type: in place. (Structs kept as boxes, and writes to readonly fields, go through reflection.)
-                if (!rt.IsValueType && rt != TNull && !IsBoxed(ft) && !ft.IsPointer && !ft.IsByRefLike && !(set && field.IsInitOnly)
+                if (!rt.IsValueType && rt != TNull && !IsBoxed(ft) && !ft.IsPointer && !PtrInvokers.RefLike(ft) && !(set && field.IsInitOnly)
                     && SlimBindings.ClassFieldOffset(rt, field) is int off && off >= 0)
                 {
                     int nb = NarrowBytes(ft);
@@ -2150,7 +2155,7 @@ namespace SlimCs
                 // a host static field in place: its storage never moves (IL2CPP: parent->static_fields + offset)
                 var ft = field.FieldType;
                 bool set = kind == SiteKind.FieldSet;
-                if (!IsBoxed(ft) && !ft.IsPointer && !ft.IsByRefLike && !(set && field.IsInitOnly) && StaticAddress(field, addrOf) is long a && a != 0)
+                if (!IsBoxed(ft) && !ft.IsPointer && !PtrInvokers.RefLike(ft) && !(set && field.IsInitOnly) && StaticAddress(field, addrOf) is long a && a != 0)
                 {
                     int nb = NarrowBytes(ft);
                     bool sz = false;
