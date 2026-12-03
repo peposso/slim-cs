@@ -2101,63 +2101,70 @@ namespace SlimCs
             return false;
         }
 
+        /// <summary>new C(args) of a constructor that only stores fields: the arguments (in order), the object, the field stores
+        /// (a value struct: zero bytes, then the fields at their offsets).</summary>
+        void NewInline(NewExpr n, CallExpr sc, List<(ScriptField Field, int Param, object? Lit)> inline, int dst, int recycle)
+        {
+            // the constructor expanded: arguments (in order), NewObj, the field stores
+            var info = sc.Func!;
+            var ps = Params(sc.Method!);
+            var srcs = new int[sc.Args.Count - 1];
+            var pts = new Type[srcs.Length];
+            for (int i = 0; i < srcs.Length; i++)
+            {
+                pts[i] = info.SigParams?[i + 1] ?? ps[i + 1].ParameterType;
+                srcs[i] = AnyAs(sc.Args[i + 1], pts[i]);
+            }
+            // straight into dst when no argument sits there (the arguments are all read before the object exists)
+            int obj = dst >= 0 && Array.IndexOf(srcs, dst) < 0 ? dst : Temp(n.Type!);
+            var vcls = ((ScriptClassType)n.Type!).Class;
+            if (vcls.Value != null)
+            {
+                // a value struct: zero bytes, then the fields at their offsets
+                int obj2 = dst >= 0 && Array.IndexOf(srcs, dst) < 0 && !Overlaps(srcs, pts, dst, SlimBindings.SizeOf(n.Type!)) ? dst : Temp(n.Type!);
+                Emit(Op.ZeroBytes, obj2, SlotBytes(n.Type!)); // (the whole slot: a byte-sized value is read as an int)
+                foreach (var (f, k, lit) in inline)
+                {
+                    if (k < 0 ? IsDefaultLit(lit) : sc.Args[k + 1] is LitExpr { Value: var av2 } && IsDefaultLit(av2)) continue;
+                    int v;
+                    if (k >= 0)
+                    {
+                        v = srcs[k];
+                        if (pts[k] != f.Type) { int c = Temp(f.Type); EmitConvert(c, v, pts[k], f.Type); v = c; }
+                    }
+                    else v = AnyAs(new LitExpr { Pos = n.Pos, Value = lit, Type = lit?.GetType() ?? typeof(NullType) }, f.Type);
+                    int nb = NarrowBytes(f.Type);
+                    if (nb > 0) Emit(nb == 1 ? Op.StU8 : Op.StU16, obj2 + f.Offset, v);
+                    else EmitMove(obj2 + f.Offset, v, f.Type);
+                }
+                if (dst >= 0 && dst != obj2) EmitMove(dst, obj2, n.Type!);
+                return;
+            }
+            _recycle = recycle;
+            EmitNewStruct(obj, ((ScriptClassType)n.Type!).Class);
+            foreach (var (f, k, lit) in inline)
+            {
+                int v;
+                // a new object is all zero: storing null / 0 / false is nothing
+                if (k < 0 ? IsDefaultLit(lit) : sc.Args[k + 1] is LitExpr { Value: var av } && IsDefaultLit(av) && IsRef(f.Type) == (av == null)) continue;
+                if (k >= 0)
+                {
+                    v = srcs[k];
+                    if (!ReferenceEquals(pts[k], f.Type) && pts[k] != f.Type) { int c = Temp(f.Type); EmitConvert(c, v, pts[k], f.Type); v = c; }
+                }
+                else v = AnyAs(new LitExpr { Pos = n.Pos, Value = lit, Type = lit?.GetType() ?? typeof(NullType) }, f.Type);
+                EmitStoreField(obj, f, v);
+            }
+            if (dst >= 0 && dst != obj) EmitMove(dst, obj, n.Type!);
+        }
+
         void IntoNew(NewExpr n, int dst)
         {
             int recycle = _recycle; _recycle = -1; // the object made here may take the reusable box, not its arguments
             if ((n.Type!.IsPrimitive || n.Type.IsEnum) && n.Ctor == null && n.ScriptCtor == null) { if (dst >= 0) EmitConst(dst, ConvertConstDefault(n.Type), n.Type); return; }
             if (n.ScriptCtor is CallExpr sc && n.Init == null && (sc.Func?.InlineCtor ?? ((ScriptClassType)n.Type!).Class.InlineCtor) is { } inline)
             {
-                // the constructor expanded: arguments (in order), NewObj, the field stores
-                var info = sc.Func!;
-                var ps = Params(sc.Method!);
-                var srcs = new int[sc.Args.Count - 1];
-                var pts = new Type[srcs.Length];
-                for (int i = 0; i < srcs.Length; i++)
-                {
-                    pts[i] = info.SigParams?[i + 1] ?? ps[i + 1].ParameterType;
-                    srcs[i] = AnyAs(sc.Args[i + 1], pts[i]);
-                }
-                // straight into dst when no argument sits there (the arguments are all read before the object exists)
-                int obj = dst >= 0 && Array.IndexOf(srcs, dst) < 0 ? dst : Temp(n.Type!);
-                var vcls = ((ScriptClassType)n.Type!).Class;
-                if (vcls.Value != null)
-                {
-                    // a value struct: zero bytes, then the fields at their offsets
-                    int obj2 = dst >= 0 && Array.IndexOf(srcs, dst) < 0 && !Overlaps(srcs, pts, dst, SlimBindings.SizeOf(n.Type!)) ? dst : Temp(n.Type!);
-                    Emit(Op.ZeroBytes, obj2, SlotBytes(n.Type!)); // (the whole slot: a byte-sized value is read as an int)
-                    foreach (var (f, k, lit) in inline)
-                    {
-                        if (k < 0 ? IsDefaultLit(lit) : sc.Args[k + 1] is LitExpr { Value: var av2 } && IsDefaultLit(av2)) continue;
-                        int v;
-                        if (k >= 0)
-                        {
-                            v = srcs[k];
-                            if (pts[k] != f.Type) { int c = Temp(f.Type); EmitConvert(c, v, pts[k], f.Type); v = c; }
-                        }
-                        else v = AnyAs(new LitExpr { Pos = n.Pos, Value = lit, Type = lit?.GetType() ?? typeof(NullType) }, f.Type);
-                        int nb = NarrowBytes(f.Type);
-                        if (nb > 0) Emit(nb == 1 ? Op.StU8 : Op.StU16, obj2 + f.Offset, v);
-                        else EmitMove(obj2 + f.Offset, v, f.Type);
-                    }
-                    if (dst >= 0 && dst != obj2) EmitMove(dst, obj2, n.Type!);
-                    return;
-                }
-                _recycle = recycle;
-                EmitNewStruct(obj, ((ScriptClassType)n.Type!).Class);
-                foreach (var (f, k, lit) in inline)
-                {
-                    int v;
-                    // a new object is all zero: storing null / 0 / false is nothing
-                    if (k < 0 ? IsDefaultLit(lit) : sc.Args[k + 1] is LitExpr { Value: var av } && IsDefaultLit(av) && IsRef(f.Type) == (av == null)) continue;
-                    if (k >= 0)
-                    {
-                        v = srcs[k];
-                        if (!ReferenceEquals(pts[k], f.Type) && pts[k] != f.Type) { int c = Temp(f.Type); EmitConvert(c, v, pts[k], f.Type); v = c; }
-                    }
-                    else v = AnyAs(new LitExpr { Pos = n.Pos, Value = lit, Type = lit?.GetType() ?? typeof(NullType) }, f.Type);
-                    EmitStoreField(obj, f, v);
-                }
-                if (dst >= 0 && dst != obj) EmitMove(dst, obj, n.Type!);
+                NewInline(n, sc, inline, dst, recycle);
                 return;
             }
             if (n.ScriptCtor is CallExpr vcall && n.Type is ScriptClassType { Class: { Value: { } } })
