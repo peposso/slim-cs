@@ -72,6 +72,17 @@ namespace SlimCs
         }
 
         /// <summary>Back from the token at k to the first modifier / attribute of its declaration.</summary>
+        // where a declaration was cut out: a token its copies replace (indexes would go stale: Instances makes `X<a>` one token)
+        const string MarkPrefix = "generic";
+        static int _marks;
+        static string Mark(List<Token> t, int at)
+        {
+            var m = new Token(Tk.Ident, MarkPrefix + System.Threading.Interlocked.Increment(ref _marks), null, at < t.Count ? t[at].Pos : 0);
+            t.Insert(at, m);
+            return m.Text;
+        }
+        static bool IsMark(Token x) => x.Kind == Tk.Ident && x.Text.StartsWith(MarkPrefix, StringComparison.Ordinal);
+
         static int DeclStart(List<Token> t, int k)
         {
             while (k > 0 && t[k - 1].Kind == Tk.Ident && Mods.Contains(t[k - 1].Text)) k--;
@@ -79,13 +90,13 @@ namespace SlimCs
         }
 
         /// <summary>Cuts out the generic type declarations (by name into types): where each was.</summary>
-        static List<(Decl D, int At)> CutGenericTypes(List<Token> t, Dictionary<string, Decl> types)
+        static List<(Decl D, string Mark)> CutGenericTypes(List<Token> t, Dictionary<string, Decl> types)
         {
             // 1. generic type declarations: cut out (their copies go where they were)
-            var typeAt = new List<(Decl D, int At)>();
+            var typeAt = new List<(Decl D, string Mark)>();
             for (int i = 0; i + 2 < t.Count; i++)
             {
-                if (!(t[i].Kind == Tk.Ident && (t[i].Text == "class" || t[i].Text == "struct") && Id(t, i + 1) && P(t, i + 2, "<"))) continue;
+                if (!(t[i].Kind == Tk.Ident && (t[i].Text == "class" || t[i].Text == "struct" || t[i].Text == "interface") && Id(t, i + 1) && P(t, i + 2, "<"))) continue;
                 int close = CloseAngle(t, i + 2);
                 if (close < 0) continue;
                 var d = new Decl { Name = t[i + 1].Text };
@@ -100,16 +111,16 @@ namespace SlimCs
                 int w = -1;
                 for (int k = close - start + 1; k < open - start; k++) if (d.Tokens[k].Kind == Tk.Ident && d.Tokens[k].Text == "where") { w = k; break; }
                 if (w >= 0) d.Tokens.RemoveRange(w, open - start - w);
-                types[d.Name] = d;
+                types[d.Name + "`" + d.Params.Count] = d; // (by arity too: `I<T>` and `I<T, U>` are two types)
                 t.RemoveRange(start, end - start + 1);
-                typeAt.Add((d, start));
-                i = start - 1;
+                typeAt.Add((d, Mark(t, start)));
+                i = start;
             }
             return typeAt;
         }
 
         /// <summary>Cuts out the generic methods (`Type Name&lt;T&gt;(...) [where ...] { ... }` / `=> ...;`) with where each was.</summary>
-        static void CutGenericMethods(List<Token> t, List<(Decl D, int At)> methods, HashSet<string> methodNames, List<(Decl D, int At)> typeAt)
+        static void CutGenericMethods(List<Token> t, List<(Decl D, string Mark)> methods, HashSet<string> methodNames)
         {
             // 2. generic methods: `Type Name<T>(...) [where ...] { ... }` / `=> ...;`
             for (int i = 1; i + 2 < t.Count; i++)
@@ -137,7 +148,7 @@ namespace SlimCs
                 else { end = after; int pd = 0; while (end < t.Count && !(pd == 0 && P(t, end, ";"))) { if (P(t, end, "(") || P(t, end, "{") || P(t, end, "[")) pd++; else if (P(t, end, ")") || P(t, end, "}") || P(t, end, "]")) pd--; end++; } }
                 // the declaration starts after the previous `;` / `{` / `}` (modifiers, return type)
                 int start = i - 1;
-                while (start > 0 && !P(t, start - 1, ";") && !P(t, start - 1, "{") && !P(t, start - 1, "}") && !P(t, start - 1, "]")) start--;
+                while (start > 0 && !P(t, start - 1, ";") && !P(t, start - 1, "{") && !P(t, start - 1, "}") && !P(t, start - 1, "]") && !IsMark(t[start - 1])) start--;
                 var d = new Decl { Name = t[i].Text, Method = true };
                 for (int k = i + 2; k < close; k++) if (t[k].Kind == Tk.Ident) d.Params.Add(t[k].Text);
                 var toks = t.GetRange(start, end - start + 1);
@@ -147,9 +158,7 @@ namespace SlimCs
                 d.Tokens = toks; d.NameAt = ni;
                 methodNames.Add(d.Name);
                 t.RemoveRange(start, end - start + 1);
-                methods.Add((d, start));
-                // keep the indexes of the type declarations' places right
-                for (int q = 0; q < typeAt.Count; q++) if (typeAt[q].At > start) typeAt[q] = (typeAt[q].D, typeAt[q].At - (end - start + 1));
+                methods.Add((d, Mark(t, start)));
                 i = start;
             }
         }
@@ -157,10 +166,10 @@ namespace SlimCs
         public static void Expand(List<Token> t)
         {
             var types = new Dictionary<string, Decl>();
-            var methods = new List<(Decl D, int At)>();
+            var methods = new List<(Decl D, string Mark)>();
             var typeAt = CutGenericTypes(t, types);
             var methodNames = new HashSet<string>();
-            CutGenericMethods(t, methods, methodNames, typeAt);
+            CutGenericMethods(t, methods, methodNames);
             if (types.Count == 0 && methods.Count == 0) return;
             // 3. type instances, to a fixed point (a copy may use more instances)
             var made = new Dictionary<string, List<List<Token>>>(); // instance name -> its type arguments
@@ -179,7 +188,7 @@ namespace SlimCs
                 list.AddRange(c);
             }
             // 4. generic methods: one overload per type argument seen (T must be in the parameters, else just the first)
-            var mcopies = new List<(int At, List<Token> Toks)>();
+            var puts = new Dictionary<string, List<Token>>(); // a cut declaration's mark -> its copies
             foreach (var (d, at) in methods)
             {
                 var all = new List<Token>();
@@ -193,7 +202,7 @@ namespace SlimCs
                     Instances(c, types, made, order);
                     all.AddRange(c);
                 }
-                mcopies.Add((at, all));
+                puts[at] = all;
             }
             // type instances made by the method copies
             for (int w = 0; w < order.Count; w++)
@@ -206,10 +215,9 @@ namespace SlimCs
                 list.AddRange(c);
             }
             // 5. put the copies where the declarations were (from the back: indexes stay right)
-            var puts = new List<(int At, List<Token> Toks)>(mcopies);
-            foreach (var (d, at) in typeAt) puts.Add((at, copies.TryGetValue(d, out var c) ? c : new List<Token>()));
-            puts.Sort((a, b) => b.At.CompareTo(a.At));
-            foreach (var (at, toks) in puts) t.InsertRange(Math.Min(at, t.Count - 1), toks);
+            foreach (var (d, at) in typeAt) puts[at] = copies.TryGetValue(d, out var c) ? c : new List<Token>();
+            for (int i = t.Count - 1; i >= 0; i--)
+                if (IsMark(t[i])) { var toks = puts[t[i].Text]; t.RemoveAt(i); t.InsertRange(i, toks); }
             // 6. M<X>(...) calls of generic methods: the overload by argument types
             for (int i = 0; i + 1 < t.Count; i++)
                 if (Id(t, i) && methodNames.Contains(t[i].Text) && P(t, i + 1, "<"))
@@ -228,17 +236,19 @@ namespace SlimCs
 
         static bool ContainsName(List<Token> t, string name)
         {
-            for (int i = 0; i + 1 < t.Count; i++) if ((t[i].Text == "class" || t[i].Text == "struct") && t[i + 1].Text == name) return true;
+            for (int i = 0; i + 1 < t.Count; i++) if ((t[i].Text == "class" || t[i].Text == "struct" || t[i].Text == "interface") && t[i + 1].Text == name) return true;
             return false;
         }
 
         /// <summary>`Name&lt;args&gt;` of the generic types in t: the single token "Name&lt;args&gt;" (new ones go to made / order).</summary>
         static void Instances(List<Token> t, Dictionary<string, Decl> types, Dictionary<string, List<List<Token>>> made, List<(string, Decl)> order)
         {
+            var names = new HashSet<string>();
+            foreach (var d0 in types.Values) names.Add(d0.Name);
             // from the back: an inner instance is one token by the time the outer one is read
             for (int i = t.Count - 2; i >= 0; i--)
             {
-                if (!(Id(t, i) && types.TryGetValue(t[i].Text, out var d) && P(t, i + 1, "<"))) continue;
+                if (!(Id(t, i) && names.Contains(t[i].Text) && P(t, i + 1, "<"))) continue;
                 int close = CloseAngle(t, i + 1);
                 if (close < 0) continue;
                 var args = new List<List<Token>>();
@@ -251,7 +261,7 @@ namespace SlimCs
                     cur.Add(t[k]);
                 }
                 args.Add(cur);
-                if (args.Count != d.Params.Count) continue;
+                if (!types.TryGetValue(t[i].Text + "`" + args.Count, out var d)) continue;
                 var name = d.Name + "<" + Text(t, i + 2, close - 1) + ">";
                 int pos = t[i].Pos;
                 t.RemoveRange(i, close - i + 1);

@@ -1585,6 +1585,7 @@ namespace SlimCs
                 var ca = new List<Expr>();
                 Arguments(ca);
                 chain.Args.AddRange(ca);
+                if (kw.Text == "this" && ca.Count == 0 && ScanOf.Structs.Contains(cd.Name)) chain = null; // a struct's `: this()`: the zero value it already is
             }
             if (Accept("=>"))
             {
@@ -1737,7 +1738,7 @@ namespace SlimCs
                         if (viaIface) AutoAccessors(cd, pn, ft, ftn, field);
                         if (Accept("="))
                         {
-                            inits.Add(FieldInit(pn.Pos, field, Expression()));
+                            inits.Add(FieldInit(pn.Pos, field, VarInit(ft, ftn)));
                             Expect(";");
                         }
                         continue;
@@ -1750,7 +1751,7 @@ namespace SlimCs
                         cd.Fields.Add((ftn, ft, id.Text, id.Pos));
                         if (Accept("="))
                         {
-                            inits.Add(FieldInit(id.Pos, id.Text, Expression()));
+                            inits.Add(FieldInit(id.Pos, id.Text, VarInit(ft, ftn)));
                         }
                     } while (Accept(","));
                     Expect(";");
@@ -2807,6 +2808,20 @@ namespace SlimCs
             return new LitExpr { Pos = tok.Pos, Value = size, Type = typeof(int) };
         }
 
+        /// <summary>At `Activator.CreateInstance&lt;T&gt;()` (its first token already read): new T(), else null (nothing read).</summary>
+        NewExpr? ActivatorNew()
+        {
+            int k = _t[_p - 1].Text == "System" ? 2 : 0; // System.Activator...
+            if (k == 2 && !(IsPunct(0, ".") && Peek(1).Text == "Activator")) return null;
+            if (!(IsPunct(k, ".") && Peek(k + 1).Text == "CreateInstance" && IsPunct(k + 2, "<"))) return null;
+            int save = _p;
+            int pos = _t[_p - 1].Pos;
+            _p += k + 3;
+            var tn = GenericName(nested: true);
+            if (!(Accept(">") && Accept("(") && Accept(")"))) { _p = save; return null; }
+            return new NewExpr { Pos = pos, TypeName = tn };
+        }
+
         /// <summary>`new T(args) { init }`, `new T[n]`, `new[] { ... }`, `new (int a, int b)[n]` (tok: `new`).</summary>
         Expr ParseNew(Token tok)
         {
@@ -2889,6 +2904,10 @@ namespace SlimCs
                     { var mn = Next(); return StaticUse(tok.Text + "." + mn.Text, tok.Pos); } // a static member
                 case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)):
                     return StaticUse(sname, tok.Pos);
+                case Tk.Ident when (tok.Text == "Activator" || tok.Text == "System") && ActivatorNew() is NewExpr an:
+                    return an; // Activator.CreateInstance<T>() is new T() (T may be a script class)
+                case Tk.Ident when (tok.Text == "GetType" || tok.Text == "GetHashCode") && Is("(") && IsPunct(1, ")") && _members != null && !_members.Contains(tok.Text) && !_declared!.Contains(tok.Text):
+                    return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "this" }, Name = tok.Text }; // object's, inside a class: this.GetType()
                 case Tk.Ident when tok.Text == "ReferenceEquals" && Is("(") && !(_declared != null && _declared.Contains(tok.Text)) && !(_statics != null && _statics.ContainsKey(tok.Text)):
                     return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "System.Object" }, Name = tok.Text }; // object's, inside a class
                 case Tk.Ident when (Is("<") || Is(".")) && GenericTypeDot(): // also System.Buffers.ArrayPool<int>.Shared

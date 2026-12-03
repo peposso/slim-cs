@@ -75,7 +75,7 @@ namespace SlimCs
         public static ScriptProgram Compile(SlimScript? engine, List<Token> tokens, SourceMap map, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
         {
             try { return Compile2(engine, tokens, map, paramNames, paramTypes, result, isVoid); }
-            catch (SlimCsException e) when (e.Line == 0) { throw map.At(e.Position, e.Text); }
+            catch (SlimCsException e) when (e.Line == 0) { throw map.At(e.Position, e.Text, e); } // (the inner exception keeps where it was thrown)
         }
 
         /// <summary>The first call of `var f = x => ...` tells the parameter types: the compile starts over with them.</summary>
@@ -2739,7 +2739,7 @@ namespace SlimCs
                 case ExprStmt ys when IsYield(ys.E, out bool ybrk): // (CompilerIterators)
                     Yield((CallExpr)ys.E, ybrk);
                     return;
-                case ReturnStmt ir when _itSlot >= 0:
+                case ReturnStmt ir when _itSlot >= 0 && !(_inlineRet is { } iir && iir.LamDepth == _lamDepth): // (a function inlined into the iterator returns to its call)
                     throw new SlimCsException("反復子では return ではなく yield break を使います", ir.Pos);
                 case ExprStmt es:
                     if (es.IsResult && InferTop) { InferredResult(es.E); EndStatement(); return; }

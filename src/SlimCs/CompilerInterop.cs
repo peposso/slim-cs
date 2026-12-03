@@ -1066,6 +1066,12 @@ namespace SlimCs
                 c.Args.Insert(0, em.Target);
                 c.Callee = new NameExpr { Pos = em.Pos, Name = extFn };
             }
+            if ((c.Callee is MemberExpr { Name: "Equals", Target: NameExpr { Name: "this" } } || c.Callee is NameExpr { Name: "Equals" } && !_locals.ContainsKey("Equals")) && c.Args.Count == 2)
+            {
+                // Equals(a, b) inside a class (often in a static operator ==): object's static Equals, as in C#
+                Snap(c);
+                c.Callee = new MemberExpr { Pos = c.Callee.Pos, Target = new NameExpr { Pos = c.Callee.Pos, Name = "System.Object" }, Name = "Equals" };
+            }
             if (c.Callee is MemberExpr { Name: "GetType" or "GetHashCode" or "Equals" } gt && c.Args.Count == (gt.Name == "Equals" ? 1 : 0)
                 && Bind(gt.Target) is ScriptClassType gsc && gsc.Class.MethodOwner(gt.Name) == null)
             {
@@ -1073,6 +1079,13 @@ namespace SlimCs
                 Snap(c);
                 c.Args.Insert(0, gt.Target);
                 c.Callee = new MemberExpr { Pos = gt.Pos, Target = new NameExpr { Pos = gt.Pos, Name = "SlimCs.ScriptRelays" }, Name = gt.Name == "GetType" ? "TypeOf" : gt.Name == "GetHashCode" ? "HashOf" : "EqualsOf" };
+            }
+            if (c.Callee is MemberExpr { Name: "GetType" } gto && c.Args.Count == 0 && Bind(gto.Target) is Type gtt && (gtt == typeof(object) || gtt.IsInterface && !(gtt is ScriptClassType)))
+            {
+                // o.GetType() of an object / interface that may hold a script object: its script type, as x.GetType() of the class gives
+                Snap(c);
+                c.Args.Insert(0, gto.Target);
+                c.Callee = new MemberExpr { Pos = gto.Pos, Target = new NameExpr { Pos = gto.Pos, Name = "SlimCs.ScriptRelays" }, Name = "TypeOf" };
             }
             if (c.Callee is MemberExpr { Name: "HasFlag" } hf && c.Args.Count == 1 && Bind(hf.Target) == TInt)
             {
@@ -1378,6 +1391,13 @@ namespace SlimCs
         Type BindNew(NewExpr n)
         {
             var t = ResolveTypeOrThrow(n.TypeName, n.Pos);
+            if (t is ScriptClassType { Class: { IsStruct: true } } zst && n.Args.Count == 0 && !TakesArgs(zst.Name + "..ctor", 1))
+            {
+                // new S() of a struct with only constructors that take arguments: its zero value (IntoNew)
+                n.Type = t;
+                BindInitializer(n);
+                return t;
+            }
             if (t is ScriptClassType sct)
             {
                 // NewObj + a call of its constructor function with the new object first
@@ -2161,6 +2181,16 @@ namespace SlimCs
         void IntoNew(NewExpr n, int dst)
         {
             int recycle = _recycle; _recycle = -1; // the object made here may take the reusable box, not its arguments
+            if (n.ScriptCtor == null && n.Type is ScriptClassType zs)
+            {
+                // new S() without a constructor: the zero value (a value struct: zero bytes; held by reference: a new object)
+                int z = n.Init != null || dst < 0 ? Temp(n.Type) : dst;
+                if (zs.Class.Value != null) Emit(Op.ZeroBytes, z, SlotBytes(n.Type));
+                else { _recycle = recycle; EmitNewStruct(z, zs.Class); _recycle = -1; }
+                if (n.Init != null) { n.Hole!.Slot = z; foreach (var x in n.Init) Into(x, -1); }
+                if (dst >= 0 && dst != z) EmitMove(dst, z, n.Type);
+                return;
+            }
             if ((n.Type!.IsPrimitive || n.Type.IsEnum) && n.Ctor == null && n.ScriptCtor == null) { if (dst >= 0) EmitConst(dst, ConvertConstDefault(n.Type), n.Type); return; }
             if (n.ScriptCtor is CallExpr sc && n.Init == null && (sc.Func?.InlineCtor ?? ((ScriptClassType)n.Type!).Class.InlineCtor) is { } inline)
             {
