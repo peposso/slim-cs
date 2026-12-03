@@ -1,3 +1,4 @@
+#if !SLIMCS // IL2CPP only: not read by SlimCs itself (native code paths)
 using System;
 using System.Runtime.CompilerServices;
 using System.Reflection;
@@ -97,3 +98,4 @@ namespace SlimCs
         }
     }
 }
+#endif

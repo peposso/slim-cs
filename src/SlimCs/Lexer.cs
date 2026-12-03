@@ -186,7 +186,7 @@ namespace SlimCs
         static bool IdPart(char c) => c < 128 ? (Ascii[c] & (CLetter | CDigit)) != 0 : char.IsLetterOrDigit(c);
         static bool Ws(char c) => c < 128 ? (Ascii[c] & CWs) != 0 : char.IsWhiteSpace(c);
 
-        // ---- preprocessor: #if / #elif / #else / #endif (no symbols are defined), #region, #pragma, #nullable (ignored) ----
+        // ---- preprocessor: #if / #elif / #else / #endif (only SLIMCS is defined), #region, #pragma, #nullable (ignored) ----
 
         static int IndexOf(ReadOnlySpan<char> src, char c, int from) { int k = src.Slice(from).IndexOf(c); return k < 0 ? -1 : from + k; }
         static int IndexOfEnd(ReadOnlySpan<char> src, int from) { int k = src.Slice(from).IndexOf("*/".AsSpan()); return k < 0 ? -1 : from + k; }
@@ -342,7 +342,7 @@ namespace SlimCs
                 int b = P;
                 while (P < _s.Length && (IdPart(_s[P]) || _s[P] == '_')) P++;
                 if (P == b) throw new SlimCsException("#if の式が読めません", _at);
-                return NameTable.Same(_s.Slice(b, P - b), "true");
+                return NameTable.Same(_s.Slice(b, P - b), "true") || NameTable.Same(_s.Slice(b, P - b), "SLIMCS"); // SLIMCS: defined (`#if !SLIMCS` hides host-only code)
             }
         }
 

@@ -138,7 +138,7 @@ namespace SlimCs
         /// <summary>At `delegate` (a declaration, not an anonymous method): the index of a generic name `D` of `D&lt;..&gt;(`, or null.</summary>
         static int? DelegateName(List<Token> t, int i)
         {
-            if (P(t, i + 1, "(") || P(t, i + 1, "{")) return null;
+            if (P(t, i + 1, "(") || P(t, i + 1, "{") || P(t, i + 1, "*")) return null;
             for (int k = i + 1; k + 1 < t.Count && !P(t, k, ";") && !P(t, k, "{") && !P(t, k, "("); k++)
                 if (Id(t, k) && P(t, k + 1, "<") && CloseAngle(t, k + 1) is int c && c > 0 && P(t, c + 1, "(")) return k;
             return null;

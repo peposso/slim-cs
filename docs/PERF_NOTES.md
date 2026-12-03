@@ -778,7 +778,7 @@ Inflate, Huffman decoding, the IDCT and YCbCr conversion all run as script.
 | IL2CPP Android | 5.59 ms | 82.2 ms | 14.7x |
 
 Language support added:
-- `#if` / `#elif` / `#else` / `#endif` (no symbols are defined)
+- `#if` / `#elif` / `#else` / `#endif` (only `SLIMCS` is defined: `#if !SLIMCS` hides host-only code from SlimCs)
 - generic types and methods, monomorphized on the tokens (ParserGenerics)
 - script extension methods
 - inheritance with static dispatch

@@ -1,4 +1,5 @@
 // Recognized by IL2CPP by name; defining it here keeps the runtime free of Unity references.
+#if !SLIMCS // IL2CPP only: not read by SlimCs itself
 namespace Unity.IL2CPP.CompilerServices
 {
     internal enum Option { NullChecks = 1, ArrayBoundsChecks = 2, DivideByZeroChecks = 3 }
@@ -16,6 +17,7 @@ namespace Unity.IL2CPP.CompilerServices
         public Il2CppSetOptionAttribute(Option option, object value) { Option = option; Value = value; }
     }
 }
+#endif
 
 namespace SlimCs
 {

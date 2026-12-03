@@ -1060,7 +1060,7 @@ namespace SlimCs
                 // `delegate R Name(T a, ...);`: Name is Func<T, ..., R> / Action<T, ...>
                 int dk = 0;
                 while (Peek(dk).Kind == Tk.Ident && TypeModifiers.Contains(Peek(dk).Text)) dk++;
-                if (Peek(dk).Text == "delegate" && !IsPunct(dk + 1, "(") && !IsPunct(dk + 1, "{")) { _p += dk; return DelegateDecl(); }
+                if (Peek(dk).Text == "delegate" && !IsPunct(dk + 1, "*") && !IsPunct(dk + 1, "(") && !IsPunct(dk + 1, "{")) { _p += dk; return DelegateDecl(); }
             }
             if ((Cur.Text == "unchecked" || Cur.Text == "checked") && Cur.Kind != Tk.Literal && IsPunct(1, "{"))
             {
@@ -1740,7 +1740,7 @@ namespace SlimCs
                     _members = collectOnly ? null : members;
                     _declared = collectOnly ? null : new ScopedSet { "this" };
                     if (isStatic) { StaticMember(cd, collectOnly, isConst); continue; }
-                    if (Cur.Text == "delegate" && !IsPunct(1, "(") && !IsPunct(1, "{"))
+                    if (Cur.Text == "delegate" && !IsPunct(1, "*") && !IsPunct(1, "(") && !IsPunct(1, "{"))
                     {
                         // a delegate type declared in the class: Func / Action as at the top level (its name is global)
                         var dd = DelegateDecl();
@@ -1811,7 +1811,8 @@ namespace SlimCs
         bool IsDeclStart()
         {
             if (Cur.Kind == Tk.Keyword)
-                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipNullable(SkipBrackets(SkipNullable(1)))).Kind == Tk.Ident;
+                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipPointer(SkipNullable(SkipBrackets(SkipNullable(1))))).Kind == Tk.Ident
+                    || Cur.Text == "void" && IsPunct(1, "*") && Peek(SkipPointer(1)).Kind == Tk.Ident;
             if (IsPunct(0, "("))
             {
                 // a tuple type: (int, (string, int))[] name = / ; / ,
@@ -1871,6 +1872,13 @@ namespace SlimCs
                 else if (depth == 0 && t.Text is ";" or "," or "?") return false;
             }
         }
+
+        /// <summary>The `*`s of a pointer type (T*, T**): SlimCs reads a pointer as an IntPtr.</summary>
+        bool AcceptPointer() { bool any = false; while (Is("*") && Cur.Kind == Tk.Punct) { Next(); any = true; } return any; }
+
+        int SkipPointer(int k) { while (IsPunct(k, "*")) k++; return k; }
+
+        void SkipAngles() { int depth = 0; do { if (Is("<")) depth++; else if (Is(">")) depth--; else if (Is(">>")) depth -= 2; Next(); } while (depth > 0 && Cur.Kind != Tk.Eof); }
 
         int SkipNullable(int k) => NullableAt(k) ? k + 1 : k;
 
@@ -1964,14 +1972,15 @@ namespace SlimCs
         int SkipTypeName(int k, bool nested = true)
         {
             if (IsPunct(k, "(")) return SkipTupleType(k);
-            if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipNullable(SkipBrackets(SkipNullable(k + 1))) : -1;
+            if (Peek(k).Kind == Tk.Keyword && Peek(k).Text == "void" && IsPunct(k + 1, "*")) return SkipPointer(k + 1);
+            if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipPointer(SkipNullable(SkipBrackets(SkipNullable(k + 1)))) : -1;
             if (Peek(k).Kind != Tk.Ident) return -1;
             while (IsPunct(k + 1, ".") && Peek(k + 2).Kind == Tk.Ident) k += 2;
             int a = k + 1;
             k = SkipTypeArgs(a);
             if (k < 0) return -1;
             if (nested && k > a) while (IsPunct(k, ".") && Peek(k + 1).Kind == Tk.Ident) k += 2; // Dictionary<K, V>.KeyCollection
-            return SkipNullable(SkipBrackets(SkipNullable(k)));
+            return SkipPointer(SkipNullable(SkipBrackets(SkipNullable(k))));
         }
 
         /// <summary>`Name.Name&lt;T, U&gt;` as a string the compiler resolves (no array suffix).</summary>
@@ -2209,13 +2218,15 @@ namespace SlimCs
             if (Cur.Kind == Tk.Keyword)
             {
                 var kw = Next();
-                d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(AcceptNullable() ? NullableOf(TypeKeyword(kw.Text)!) : TypeKeyword(kw.Text)!) };
+                d = kw.Text == "void" ? new DeclStmt { Pos = kw.Pos, DeclType = typeof(IntPtr) } : new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(AcceptNullable() ? NullableOf(TypeKeyword(kw.Text)!) : TypeKeyword(kw.Text)!) };
                 if (d.DeclType != null && d.DeclType.IsArray) AcceptNullable(); // int[]? (an array: a reference already)
+                if (AcceptPointer()) d.DeclType = typeof(IntPtr);
             }
             else
             {
                 d = new DeclStmt { Pos = pos, DeclTypeName = (Is("(") ? TupleTypeName() : GenericName(nested: true)) + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
                 if (d.DeclTypeName.EndsWith("]", System.StringComparison.Ordinal)) AcceptNullable();
+                if (AcceptPointer()) { d.DeclTypeName = null; d.DeclType = typeof(IntPtr); }
             }
             if (SpanArr(d.DeclTypeName) != null || (d.DeclType == null && d.DeclTypeName == null && IsSpanVarInit()))
             {
@@ -2337,12 +2348,15 @@ namespace SlimCs
         void TypeRef(out Type? type, out string? name)
         {
             type = null; name = null;
+            if (Cur.Text == "void" && Cur.Kind == Tk.Keyword && IsPunct(1, "*")) { Next(); AcceptPointer(); type = typeof(IntPtr); return; } // void*: an IntPtr
+            if (Cur.Text == "delegate" && Cur.Kind != Tk.Literal && IsPunct(1, "*")) { Next(); Next(); if (Is("<")) SkipAngles(); type = typeof(IntPtr); return; } // delegate*<..>: an IntPtr
             if (Is("(")) { name = TupleTypeName(); return; }
-            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); if (type.IsArray) AcceptNullable(); }
+            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); if (type.IsArray) AcceptNullable(); if (AcceptPointer()) type = typeof(IntPtr); }
             else
             {
                 name = GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName();
                 if (name.EndsWith("]", System.StringComparison.Ordinal)) AcceptNullable(); // T[]? (an array: a reference already)
+                if (AcceptPointer()) { type = typeof(IntPtr); name = null; return; } // T*: an IntPtr (SlimCs has no raw memory)
                 if (name.IndexOf('[') < 0 && EnumType(name) is Type et) { type = et; name = ScanOf.Enums.ContainsKey(name) ? name : null; } // (a bare enum keeps its name: Expr.Enum; Kind[] is resolved by the compiler: ScriptEnumType)
             }
         }

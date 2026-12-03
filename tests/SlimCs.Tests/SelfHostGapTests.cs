@@ -80,5 +80,7 @@ public class SelfHostGapTests
     [InlineData("class H { public List<int> L = new List<int> { 1, 2 }; } var l = new List<int> { 1, 2 }; int n = 0; int F() { n++; return l.Count; } var a = new H(); return (a.L.Count is 1 or 2) + \",\" + (F() is > 5 or 2) + n + (l.Count + 1 is 3);", "True,True1True")]
     [InlineData("class K { static volatile bool B = true; public static bool Get() => B; } return K.Get() + \"\";", "True")]
     [InlineData("var a = (L: 1, X: 2); var b = (3, Y: \"y\"); var l = new List<(int A, int B)>(); l.Add((A: 1, B: 2)); Func<int, (int Sq, int Neg)> f = x => (Sq: x * x, Neg: -x); return (a.L + a.X * 10 + b.Item1 * 100 + b.Y.Length * 1000 + l[0].B * 10000) + \",\" + f(3).Sq + f(3).Neg;", "21321,9-3")]
+    [InlineData("\n#if !SLIMCS\nreturn \"host\";\n#else\nreturn \"slimcs\";\n#endif", "slimcs")]
+    [InlineData("unsafe class K { byte* _p; void* _f; delegate*<int, void> _g; public static int* Q(int* a, void* b) => a; public string T() { byte* x = default; void* y = default; return (x == y) + \",\" + typeof(K).Name; } } return new K().T();", "True,K")]
     public void Patterns(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

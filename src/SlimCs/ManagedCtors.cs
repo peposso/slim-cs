@@ -1,3 +1,4 @@
+#if !SLIMCS // .NET / Mono JIT only: not read by SlimCs itself (native code paths)
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -147,3 +148,4 @@ namespace SlimCs
         }
     }
 }
+#endif
