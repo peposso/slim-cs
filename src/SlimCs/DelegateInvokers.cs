@@ -37,6 +37,15 @@ namespace SlimCs
             return Unsafe.Read<T>(s + op); // bool/char slots hold int 0/1 / code unit: the low bytes are the value
         }
 
+        /// <summary>A struct receiver: its value slot, or (a struct with references, held boxed) the box's payload, so a method
+        /// changing its receiver changes the box, as reflection does.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T Self<T>(byte* s, object?[] r, int op)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) return ref Unsafe.As<byte, T>(ref Boxes.Payload(r[op]!));
+            return ref Unsafe.AsRef<T>(s + op);
+        }
+
         /// <summary>A by-ref argument: the variable's own slot (a value slot, or the reference slot reinterpreted).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref T Ref<T>(byte* s, object?[] r, int op)

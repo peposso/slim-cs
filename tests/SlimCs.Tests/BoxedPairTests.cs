@@ -1,6 +1,6 @@
 namespace SlimCs.Tests;
 
-/// <summary>Key / Value of a boxed KeyValuePair (one holding references) through BoxedPair, not reflection.</summary>
+/// <summary>Key / Value of a boxed KeyValuePair (one holding references): an invoker on the box (V.Self), not reflection.</summary>
 public class BoxedPairTests
 {
     const string U = "using System; using System.Collections.Generic; using System.Linq; ";

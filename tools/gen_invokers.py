@@ -51,7 +51,7 @@ for name, n, ret, byref in shapes:
     k = 1 if ret else 0
     args = []
     if byref:
-        args.append(f'ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[{k}])')
+        args.append(f'ref V.Self<TS>(s, r, o[{k}])')
         k += 1
     for i in range(1, n + 1):
         args.append(f'ref V.Ref<T{i}>(s, r, o[{k}])' if name in LAST and i == n else f'V.R<T{i}>(s, r, o[{k}])')

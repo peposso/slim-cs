@@ -1884,18 +1884,6 @@ namespace SlimCs
             EmitCallTail(method, receiver, argOps, dst, ops, ret, hasRet, discard, recvType, writeBackTo, writeBackSlot);
         }
 
-        static readonly Dictionary<(bool, Type, Type), MethodInfo?> BoxedPairGetters = new Dictionary<(bool, Type, Type), MethodInfo?>();
-        static MethodInfo? BoxedPairGetter(bool key, Type[] kv)
-        {
-            lock (BoxedPairGetters)
-            {
-                if (BoxedPairGetters.TryGetValue((key, kv[0], kv[1]), out var m)) return m;
-                try { m = typeof(BoxedPair).GetMethod(key ? nameof(BoxedPair.Key) : nameof(BoxedPair.Value))!.MakeGenericMethod(kv); }
-                catch (Exception) { m = null; } // (an AOT runtime without that instantiation: reflection as before)
-                return BoxedPairGetters[(key, kv[0], kv[1])] = m;
-            }
-        }
-
         /// <summary>
         /// The call itself, after the receiver (EmitCallRaw): out of line, so the frame left on the stack while a chained
         /// receiver (`s.F().G()...`) emits is EmitCallRaw's small one (docs/PERF_NOTES.md).
@@ -1904,10 +1892,21 @@ namespace SlimCs
         void EmitCallTail(MethodBase method, Expr? receiver, int[] argOps, int dst, List<int> ops, Type ret, bool hasRet, bool discard, Type? recvType, Expr? writeBackTo, int writeBackSlot)
         {
             ops.AddRange(argOps);
-            Redirect(ref method, ref recvType, ret);
             int lambdaSkip = receiver != null ? EmitLambdaShortcut(method, ops, ret, hasRet) : -1;
             Invoker? dinv;
-            if (HasBoxedTypes(method, ret, hasRet, recvType)) EmitReflectionCall(method, ret, hasRet, recvType, ops); // boxes travel as objects: only reflection takes them as they are
+            if (HasBoxedTypes(method, ret, hasRet, recvType))
+            {
+                // boxes: an invoker unboxes arguments, boxes the result and runs a struct receiver on its box (V.R / W / Ref);
+                // not a boxed by-ref argument or a T? receiver (its box is a T's: Nullable's layout is not there), nor method pointers
+                if (BoxedInvokable(method, recvType) && SlimBindings.UseDelegateInvokers && (dinv = method is ConstructorInfo bc ? ManagedCtors.Get(bc) : DelegateInvokers.Get((MethodInfo)method)) != null)
+                {
+#if SLIMCS_PROF
+                    Prof.ObjMethods[dinv] = method;
+#endif
+                    _code.Add(Op.CallD); _code.Add(PoolIndex(dinv)); _code.Add(ops.Count);
+                }
+                else EmitReflectionCall(method, ret, hasRet, recvType, ops);
+            }
             else if (SlimBindings.UseGeneratedWrappers && SlimBindings.Wrappers.TryGetValue(method, out var fn))
             {
                 long p = (long)fn;
@@ -1931,17 +1930,6 @@ namespace SlimCs
             if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
         }
 
-        /// <summary>A method that does the same without reflection: kv.Key / kv.Value of a boxed KeyValuePair is BoxedPair.Key&lt;K, V&gt;(object) (the box as it is).</summary>
-        void Redirect(ref MethodBase method, ref Type? recvType, Type ret)
-        {
-            if (method is MethodInfo { Name: "get_Key" or "get_Value" } pm && recvType != null && IsBoxed(recvType) && !IsBoxed(ret)
-                && pm.DeclaringType is { IsGenericType: true } pt && pt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
-                && BoxedPairGetter(pm.Name == "get_Key", pt.GetGenericArguments()) is MethodInfo pairGet)
-            {
-                method = pairGet; recvType = null;
-            }
-        }
-
         /// <summary>d(args) of a delegate value: CallL runs it in place when it turns out to be a lambda of this frame and jumps over
         /// the regular call (the returned operand is patched to the end of it), else -1.</summary>
         int EmitLambdaShortcut(MethodBase method, List<int> ops, Type ret, bool hasRet)
@@ -1958,6 +1946,14 @@ namespace SlimCs
             for (int i = 0; i < lps.Length; i++) { _code.Add(KindCode(lps[i].ParameterType)); _code.Add(ops[k + 1 + i]); }
             _lastInc = _lastMov = -1;
             return skip;
+        }
+
+        bool BoxedInvokable(MethodBase method, Type? recvType)
+        {
+            if (recvType != null && IsNullable(recvType)) return false;
+            if (method is ConstructorInfo && IsBoxed(method.DeclaringType!)) return false; // (ManagedCtors write a struct into its value slot)
+            foreach (var p in Params(method)) if (p.ParameterType.IsByRef && IsBoxed(p.ParameterType.GetElementType()!)) return false;
+            return true;
         }
 
         bool HasBoxedTypes(MethodBase method, Type ret, bool hasRet, Type? recvType)

@@ -111,61 +111,61 @@ namespace SlimCs
     {
         readonly RF0<TS, TR> _f;
         public IRF0(System.Delegate f) => _f = (RF0<TS, TR>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[1]))); }
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref V.Self<TS>(s, r, o[1]))); }
     }
     internal sealed unsafe class IRA0<TS> : Invoker
     {
         readonly RA0<TS> _f;
         public IRA0(System.Delegate f) => _f = (RA0<TS>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[0])); }
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref V.Self<TS>(s, r, o[0])); }
     }
     internal sealed unsafe class IRF1<TS, T1, TR> : Invoker
     {
         readonly RF1<TS, T1, TR> _f;
         public IRF1(System.Delegate f) => _f = (RF1<TS, T1, TR>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[1]), V.R<T1>(s, r, o[2]))); }
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref V.Self<TS>(s, r, o[1]), V.R<T1>(s, r, o[2]))); }
     }
     internal sealed unsafe class IRA1<TS, T1> : Invoker
     {
         readonly RA1<TS, T1> _f;
         public IRA1(System.Delegate f) => _f = (RA1<TS, T1>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[0]), V.R<T1>(s, r, o[1])); }
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref V.Self<TS>(s, r, o[0]), V.R<T1>(s, r, o[1])); }
     }
     internal sealed unsafe class IRF2<TS, T1, T2, TR> : Invoker
     {
         readonly RF2<TS, T1, T2, TR> _f;
         public IRF2(System.Delegate f) => _f = (RF2<TS, T1, T2, TR>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[1]), V.R<T1>(s, r, o[2]), V.R<T2>(s, r, o[3]))); }
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref V.Self<TS>(s, r, o[1]), V.R<T1>(s, r, o[2]), V.R<T2>(s, r, o[3]))); }
     }
     internal sealed unsafe class IRA2<TS, T1, T2> : Invoker
     {
         readonly RA2<TS, T1, T2> _f;
         public IRA2(System.Delegate f) => _f = (RA2<TS, T1, T2>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[0]), V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2])); }
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref V.Self<TS>(s, r, o[0]), V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2])); }
     }
     internal sealed unsafe class IRF3<TS, T1, T2, T3, TR> : Invoker
     {
         readonly RF3<TS, T1, T2, T3, TR> _f;
         public IRF3(System.Delegate f) => _f = (RF3<TS, T1, T2, T3, TR>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[1]), V.R<T1>(s, r, o[2]), V.R<T2>(s, r, o[3]), V.R<T3>(s, r, o[4]))); }
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref V.Self<TS>(s, r, o[1]), V.R<T1>(s, r, o[2]), V.R<T2>(s, r, o[3]), V.R<T3>(s, r, o[4]))); }
     }
     internal sealed unsafe class IRA3<TS, T1, T2, T3> : Invoker
     {
         readonly RA3<TS, T1, T2, T3> _f;
         public IRA3(System.Delegate f) => _f = (RA3<TS, T1, T2, T3>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[0]), V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), V.R<T3>(s, r, o[3])); }
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref V.Self<TS>(s, r, o[0]), V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), V.R<T3>(s, r, o[3])); }
     }
     internal sealed unsafe class IRF4<TS, T1, T2, T3, T4, TR> : Invoker
     {
         readonly RF4<TS, T1, T2, T3, T4, TR> _f;
         public IRF4(System.Delegate f) => _f = (RF4<TS, T1, T2, T3, T4, TR>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[1]), V.R<T1>(s, r, o[2]), V.R<T2>(s, r, o[3]), V.R<T3>(s, r, o[4]), V.R<T4>(s, r, o[5]))); }
+        public override void Invoke(byte* s, object?[] r, int* o) { V.W(s, r, o[0], _f(ref V.Self<TS>(s, r, o[1]), V.R<T1>(s, r, o[2]), V.R<T2>(s, r, o[3]), V.R<T3>(s, r, o[4]), V.R<T4>(s, r, o[5]))); }
     }
     internal sealed unsafe class IRA4<TS, T1, T2, T3, T4> : Invoker
     {
         readonly RA4<TS, T1, T2, T3, T4> _f;
         public IRA4(System.Delegate f) => _f = (RA4<TS, T1, T2, T3, T4>)f;
-        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref System.Runtime.CompilerServices.Unsafe.AsRef<TS>(s + o[0]), V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), V.R<T3>(s, r, o[3]), V.R<T4>(s, r, o[4])); }
+        public override void Invoke(byte* s, object?[] r, int* o) { _f(ref V.Self<TS>(s, r, o[0]), V.R<T1>(s, r, o[1]), V.R<T2>(s, r, o[2]), V.R<T3>(s, r, o[3]), V.R<T4>(s, r, o[4])); }
     }
     internal sealed unsafe class ILF1<T1, TR> : Invoker
     {
