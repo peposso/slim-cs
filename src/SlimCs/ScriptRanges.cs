@@ -12,6 +12,12 @@ namespace SlimCs
         public static byte At(Memory<byte> m, int i) => m.Span[i]; // (no AOT code for the generic one over a value type)
         public static float At(Memory<float> m, int i) => m.Span[i];
         public static int At(Memory<int> m, int i) => m.Span[i];
+        public static char At(ReadOnlyMemory<char> m, int i) => m.Span[i];
+        /// <summary>A ReadOnlySpan&lt;char&gt; of a script (a ReadOnlyMemory&lt;char&gt;) over a string / a char array (the same memory, not a copy).</summary>
+        public static ReadOnlyMemory<char> Mem(string s) => s.AsMemory();
+        public static ReadOnlyMemory<char> Mem(string s, int start, int length) => length < 0 ? s.AsMemory(start) : s.AsMemory(start, length);
+        public static ReadOnlyMemory<char> Mem(char[] a) => a;
+        public static ReadOnlyMemory<char> Mem(char[] a, int start, int length) => length < 0 ? new ReadOnlyMemory<char>(a, start, a.Length - start) : new ReadOnlyMemory<char>(a, start, length);
         static int Len(int start, int end, int n)
         {
             if (end == int.MaxValue) end = n;

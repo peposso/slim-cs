@@ -21,12 +21,11 @@ SlimCs 自身のソース（`src/SlimCs`、50 ファイル、約 23,000 行）�
 | `x ?? throw new MyError(...)`（`Exception` を継承したスクリプトのクラス） | `throw` 文では投げられたが、`throw` 式では型のエラーになっていた |
 | 入れ子の型のメンバーが、外側のクラスの static メンバーと同じ名前 | 外側の static が呼ばれていた（C# では内側のメンバーが優先） |
 | 補間文字列の穴の中の span 引数（`$"{src.Slice(1, 2)}"`） | 穴の中だけ引数が見つからなかった |
-| `ReadOnlySpan<char>` の `Slice`（スクリプトでは string） | メソッドがないエラー。`Substring` にする |
+| `ReadOnlySpan<char>`（`Span<char>` を入れて、あとから中身を書き換える、`ref struct` のフィールドに持つ） | 文字列として扱っていたので、別名にならず、フィールドにも持てなかった。中身を `ReadOnlyMemory<char>` にした（文字列・char の配列を写さずに指す。`MemoryExtensions` のよく使うメソッドは `SlimCs.Spans.CharSpans`、ホストのメソッドには文字列にして渡す） |
 | `FormattableString.Invariant($"...")` | 補間文字列をそのまま使う（数値は現在のカルチャで書かれる） |
 
 ## 止まっているところ
 
 | 書き方 | 箇所 | 必要なこと |
 |---|---|---|
-| `Span<char>` を `ReadOnlySpan<char>` に入れ、あとから中身を書き換える | `Lexer.LexNumber` | スクリプトでは `ReadOnlySpan<char>` は string、`Span<char>` は char[] なので、同じメモリを指す別名にならない。`ReadOnlySpan<char>` も配列の span（配列・開始・長さ）として扱う必要があり、既存のスクリプトへの影響が大きい |
 | switch 文の型パターン（`case AssignExpr x:`） | `AstWalk.g.cs`（以降 `Parser.cs` にも多い） | switch 文で、型で分ける case を if の連鎖に置き換える |

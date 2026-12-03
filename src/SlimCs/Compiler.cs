@@ -659,6 +659,7 @@ namespace SlimCs
         static bool StdImplicit(Type from, Type to)
         {
             if (from == to) return true;
+            if (to == typeof(ReadOnlyMemory<char>) && (from == TString || from == typeof(char[]))) return true; // a ReadOnlySpan<char> of a string / char array (IntoAs)
             if (from is ScriptGenericType { Tagged: true } || to is ScriptGenericType { Tagged: true }) return StdImplicit(ScriptGenericType.Untagged(from), ScriptGenericType.Untagged(to)); // names (a tuple's, a delegate type's): an identity conversion
             if (to is ScriptClassType && from == typeof(ScriptObject)) return true; // a delegate's erased result / parameter (not checked)
             if (to is ScriptClassType { Class: { Value: { } tv } } && ReferenceEquals(from, tv) || from is ScriptClassType { Class: { Value: { } fv } } && ReferenceEquals(to, fv)) return true; // a value struct <-> its BitsN (erased signatures)
@@ -1806,6 +1807,15 @@ namespace SlimCs
             if (et == TInt && (t == TString || t == typeof(object)) && EnumOf(e) != null && (t == TString || t == typeof(object))) { EmitEnumName(e, dst); return; } // a script enum as a string / object: its name
             if (t == TLong && _widen != null && e is NameExpr { Local: { } wl } && _widen.TryGetValue(wl, out int ws)) { EmitMove(dst, ws, TLong); return; }
             if (et == t || NumConvIsMove(et, t)) { Into(e, dst); return; }
+            if (t == typeof(ReadOnlyMemory<char>) && (e is SpanExpr || et == TString || et == typeof(char[])))
+            {
+                // a ReadOnlySpan<char> (a ReadOnlyMemory<char>) over a string, a char array or a span of one: the same memory
+                var mem = new CallExpr { Pos = e.Pos, Callee = new MemberExpr { Pos = e.Pos, Target = new NameExpr { Pos = e.Pos, Name = "SlimCs.ScriptRanges" }, Name = "Mem" } };
+                if (e is SpanExpr se) { mem.Args.Add(se.Arr); mem.Args.Add(se.Off); mem.Args.Add(se.Len ?? new LitExpr { Pos = e.Pos, Value = -1, Type = TInt }); }
+                else mem.Args.Add(e);
+                Into(mem, dst);
+                return;
+            }
             if (e is TupleExpr te && ScriptTypes.IsTuple(t) && et.IsGenericType && t.GetGenericArguments().Length == te.Elems.Count)
             {
                 // (5, 6) as a (long, int): a tuple of the elements converted (not the int pair's bytes)

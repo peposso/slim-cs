@@ -17,4 +17,15 @@ public class SelfHostGapTests
     [InlineData("string Hole(ReadOnlySpan<char> src) => $\"[{src.Slice(1, 2).ToString()}]\"; return Hole(\"abcd\");", "[bc]")]
     [InlineData("int x = 3; return FormattableString.Invariant($\"v={x}\");", "v=3")]
     public void Forms(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
+
+    // ReadOnlySpan<char> is a ReadOnlyMemory<char>: the same memory as its string / char array
+    [Theory]
+    [InlineData("Span<char> buf = new char[3]; ReadOnlySpan<char> t = buf; buf[0] = 'a'; buf[1] = 'b'; buf[2] = 'c'; return t.ToString() + t.Length;", "abc3")]
+    [InlineData("ref struct P { readonly ReadOnlySpan<char> _s; public int Pos; public P(ReadOnlySpan<char> s) { _s = s; Pos = 0; } public char Next() => _s[Pos++]; } var p = new P(\"xyz\"); return p.Next().ToString() + p.Next();", "xy")]
+    [InlineData("ReadOnlySpan<char> s = \"a_b_c\"; string r = \"\"; foreach (char c in s) if (c != '_') r += c; return r;", "abc")]
+    [InlineData("ReadOnlySpan<char> s = \"12345\"; return (int.Parse(s.Slice(1, 3)) + 1).ToString();", "235")]
+    [InlineData("ReadOnlySpan<char> s = \"ab*/cd\"; return s.IndexOf(\"*/\".AsSpan()).ToString() + s.Slice(4).IndexOf('d') + (s.StartsWith(\"ab\") ? \"y\" : \"n\");", "21y")]
+    [InlineData("static bool Same(ReadOnlySpan<char> k, string e) { if (k.Length != e.Length) return false; for (int i = 0; i < k.Length; i++) if (k[i] != e[i]) return false; return true; } return Same(\"hello\".AsSpan(1, 3), \"ell\").ToString();", "True")]
+    [InlineData("char[] a = { 'q', 'r', 's' }; ReadOnlySpan<char> s = a; a[1] = 'X'; return s.ToString();", "qXs")]
+    public void CharSpans(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

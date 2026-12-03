@@ -13,7 +13,7 @@ C# の文法のサブセットです。スクリプトの先頭からトップ�
 - 関数（トップレベルとローカル、再帰、オーバーロード、既定値の引数、`ref` / `out` / `in`）、拡張メソッド（`this` 引数）
 - ラムダとクロージャ（キャプチャは C# と同じ: 関数の呼び出しごと・ループの 1 周ごとに別の変数。`for` の変数はループに 1 つ。トップレベルのブロック・if・try・switch の変数も、ブロックを出た後まで値を保つ）、C# のデリゲートとの相互変換、LINQ
 - `try` / `catch` / `finally` / `throw`、`using` 文、`is` / `as` / `is T x` / `is not`、`?.` / `??`
-- タプルと分解（`var (a, b) = (1, 2)`、`(int a, string b) = t`、`(a, b) = (b, a)`、`foreach (var (k, v) in dict)`。分解できるのはタプルと `KeyValuePair` で、`Deconstruct` メソッドには対応していない）。文の先頭のタプル型の宣言（`(int, string)[] a = ...`）、範囲と span（`a[1..4]`、`Span<T>` / `ReadOnlySpan<T>`）
+- タプルと分解（`var (a, b) = (1, 2)`、`(int a, string b) = t`、`(a, b) = (b, a)`、`foreach (var (k, v) in dict)`。分解できるのはタプルと `KeyValuePair` で、`Deconstruct` メソッドには対応していない）。文の先頭のタプル型の宣言（`(int, string)[] a = ...`）、範囲と span（`a[1..4]`、`Span<T>` / `ReadOnlySpan<T>`。`ReadOnlySpan<char>` の中身は `ReadOnlyMemory<char>` で、文字列や char の配列を写さずに指し、フィールドにも持てる。`ReadOnlySpan<char>` を取るホストのメソッドには文字列にして渡す）
 - `using` / `namespace`、`#if` / `#elif` / `#else` / `#endif` / `#region` など
 - C# の型・メソッド・プロパティ・インデクサ・ジェネリックメソッド（明示・推論）
 - 2 次元配列（`int[,]`、`new T[w, h]`、`a[x, y]`、`GetLength`、foreach。中身は `SlimCs.Array2<T>` なので、ホストの `T[,]` を受け取るメソッドには渡せない。3 次元以上は未対応）

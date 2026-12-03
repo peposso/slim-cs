@@ -22,6 +22,13 @@ namespace SlimCs
                 return ix.Type = Bind(ix.ScriptGet);
             }
             var tt = Bind(ix.Target);
+            if (tt == typeof(ReadOnlyMemory<char>) && ix.Args.Count == 1)
+            {
+                // s[i] of a ReadOnlySpan<char> (a ReadOnlyMemory<char>): ScriptRanges.At(s, i)
+                ix.ScriptGet = new CallExpr { Pos = ix.Pos, Callee = new MemberExpr { Pos = ix.Pos, Target = new NameExpr { Pos = ix.Pos, Name = "SlimCs.ScriptRanges" }, Name = "At" } };
+                ix.ScriptGet.Args.Add(ix.Target); ix.ScriptGet.Args.Add(ix.Args[0]);
+                return ix.Type = Bind(ix.ScriptGet);
+            }
             if (tt is ScriptClassType ist && (ist.Class.MethodOwner("get_Item") ?? ist.Class.MethodOwner("set_Item")) is ScriptType iown)
             {
                 // a script indexer: get_Item(target, args) (a setter-only one: the type of set_Item's value)
@@ -440,6 +447,7 @@ namespace SlimCs
 
         static bool HasIntIndexer(Type t)
         {
+            if (t == typeof(ReadOnlyMemory<char>)) return true; // a ReadOnlySpan<char>: s[i] (BindIndex)
             // a dictionary keyed by int has Count and this[int] too, but its elements are the pairs
             if (typeof(System.Collections.IDictionary).IsAssignableFrom(t)) return false;
             foreach (var i in t.GetInterfaces())

@@ -621,7 +621,7 @@ namespace SlimCs
             if (!tn.EndsWith(">", System.StringComparison.Ordinal)) return null;
             string? inner = tn.StartsWith("ReadOnlySpan<", System.StringComparison.Ordinal) ? tn.Substring(13, tn.Length - 14) : tn.StartsWith("Span<", System.StringComparison.Ordinal) ? tn.Substring(5, tn.Length - 6) : null;
             if (inner == null) return null;
-            return tn[0] == 'R' && inner == "char" ? "string" : inner + "[]";
+            return tn[0] == 'R' && inner == "char" ? null : inner + "[]"; // (ReadOnlySpan<char>: one value, a ReadOnlyMemory<char>: Compiler.ResolveType)
         }
         static NameExpr Nm(string n, int pos) => new NameExpr { Pos = pos, Name = n };
 

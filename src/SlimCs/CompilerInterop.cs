@@ -349,9 +349,10 @@ namespace SlimCs
                 string gn = name.StartsWith("System.", System.StringComparison.Ordinal) ? name.Substring(7, lt - 7) : name.Substring(0, lt);
                 if (args.Count == 1 && (gn == "ReadOnlySpan" || gn == "Span"))
                 {
-                    // spans in scripts: ReadOnlySpan<char> is string, other spans are arrays (`.AsSpan()` is dropped by the parser)
+                    // spans in scripts: ReadOnlySpan<char> is a ReadOnlyMemory<char> (strings and char arrays without a copy),
+                    // other spans are arrays (a span variable / parameter: array, offset and length, Parser.SpanVar)
                     var et = ResolveType(args[0]);
-                    return et == typeof(char) && gn[0] == 'R' ? typeof(string) : et?.MakeArrayType();
+                    return et == typeof(char) && gn[0] == 'R' ? typeof(ReadOnlyMemory<char>) : et?.MakeArrayType();
                 }
                 var def = ResolveType(name.Substring(0, lt) + "`" + args.Count);
                 if (def == null || !def.IsGenericTypeDefinition) return null;
@@ -748,6 +749,7 @@ namespace SlimCs
                 var r = new List<MethodInfo>();
                 foreach (var ns in _usings)
                     if (_extIndex.TryGetValue(ns + "|" + name, out var l)) r.AddRange(l);
+                if (_extIndex.TryGetValue("SlimCs.Spans|" + name, out var sl)) r.AddRange(sl); // ReadOnlySpan<char>'s (CharSpans)
                 return r;
             }
         }
@@ -1249,6 +1251,14 @@ namespace SlimCs
                 args2.AddRange(c.Args);
                 method = PickOverload(Expand(exts, explicitArgs, args2), args2);
                 if (method != null) { Snap(c); c.Args.Clear(); c.Args.AddRange(args2); viaExtension = true; }
+            }
+            if (method == null && g.Extensions == null && c.Args.Exists(a => !(a is LambdaExpr) && a.Type == typeof(ReadOnlyMemory<char>)))
+            {
+                // a host method of ReadOnlySpan<char> (int.Parse(s)): the script's span (a ReadOnlyMemory<char>) as a string
+                var args2 = c.Args.ConvertAll(a => !(a is LambdaExpr) && a.Type == typeof(ReadOnlyMemory<char>) ? (Expr)new CallExpr { Pos = a.Pos, Callee = new MemberExpr { Pos = a.Pos, Target = a, Name = "ToString" } } : a);
+                foreach (var a in args2) Bind(a);
+                method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, args2), args2);
+                if (method != null) { Snap(c); c.Args.Clear(); c.Args.AddRange(args2); }
             }
             if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? MethodsNamed(g.DeclaringType!, flags, callee.Name) : g.Extensions), c.Pos);
             if (method.ReturnType != TVoid && !IsSupported(method.ReturnType))
