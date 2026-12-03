@@ -65,5 +65,7 @@ public class SelfHostGapTests
     [InlineData("class C { public List<int> L = new List<int>(); public Dictionary<string, int> D = new Dictionary<string, int>(); public int X; } var c = new C { X = 1, L = { 2, 3 }, D = { { \"a\", 4 } } }; return c.X + \",\" + c.L.Count + c.L[1] + \",\" + c.D[\"a\"];", "1,23,4")]
     [InlineData("class Scoped : HashSet<string> { public List<string> Log = new List<string>(); public Scoped() { } public Scoped(IEnumerable<string> o) : base(o) { } public new bool Add(string n) { if (!base.Add(n)) return false; Log.Add(n); return true; } } var a = new Scoped { \"this\" }; a.Add(\"x\"); a.Add(\"x\"); var b = new Scoped(a); b.Add(\"y\"); HashSet<string> h = b; return a.Count + \",\" + a.Log.Count + \",\" + b.Count + b.Contains(\"x\") + \",\" + h.Contains(\"y\") + b.Log.Count;", "2,2,3True,True1")]
     [InlineData("class Stack2 : List<int> { public int Top => this[Count - 1]; public void Push(int v) => Add(v); } var s = new Stack2(); s.Push(3); s.Push(5); return s.Top + \",\" + s.Count;", "5,2")]
+    [InlineData("class Names : List<string> { } var n = new Names(); n.Add(\"a\"); n.Add(\"b\"); return string.Join(\"-\", n) + \",\" + n.Select(x => x + \"!\").First() + \",\" + Enumerable.Count(n);", "a-b,a!,2")]
+    [InlineData("class Ints : HashSet<int> { } var s = new Ints(); s.Add(4); s.Add(4); s.Add(1); return s.Sum() + \",\" + string.Join(\"+\", s.OrderBy(x => x));", "5,1+4")]
     public void Patterns(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

@@ -431,6 +431,21 @@ namespace SlimCs
             return null;
         }
 
+        static Type? FirstRelay(ScriptClassType sct) { foreach (var (h, _) in sct.Class.AllRelays()) return h; return null; }
+
+        /// <summary>names.Select(..) of a class with a host base: the relay whose type an extension method of that name takes.</summary>
+        string? RelayForExtension(ScriptClassType sct, string name)
+        {
+            if (FirstRelay(sct) == null || !(FindExtensions(name) is { Count: > 0 } exts)) return null;
+            foreach (var (h, f) in sct.Class.AllRelays())
+                foreach (var m in exts)
+                {
+                    var p0 = m.GetParameters()[0].ParameterType;
+                    if (p0.ContainsGenericParameters ? Unify(p0, h, new Dictionary<Type, Type>()) : p0.IsAssignableFrom(h)) return f;
+                }
+            return null;
+        }
+
         /// <summary>A bare name in a method of a class with a host base, that the host base has: this.`relayK.name.</summary>
         MemberExpr? RelayName(NameExpr n)
         {
@@ -1226,7 +1241,7 @@ namespace SlimCs
                 Snap(c); c.Callee = rnm; // Fire() in a class with a host base: the relay's
             }
             if (c.Callee is MemberExpr rsm && Bind(rsm.Target) is ScriptClassType rst && rst.Class.MethodOwner(rsm.Name) == null && !rst.Class.Fields.ContainsKey(rsm.Name)
-                && !rst.Class.Props.ContainsKey(rsm.Name) && RelayMember(rst, rsm.Name) is string rmf)
+                && !rst.Class.Props.ContainsKey(rsm.Name) && (RelayMember(rst, rsm.Name) ?? RelayForExtension(rst, rsm.Name)) is string rmf)
             {
                 var t0 = rsm.Target; Undo(UndoKind.MemberTarget, rsm, t0);
                 rsm.Target = new MemberExpr { Pos = rsm.Pos, Target = t0, Name = rmf }; // obj.Fire(): the relay's
@@ -1403,6 +1418,7 @@ namespace SlimCs
                 }
                 else at = Bind(args[i]);
                 if (at == TNull || IsMarker(at) || at == TVoid) continue;
+                if (at is ScriptClassType rsc && FirstRelay(rsc) is Type rh) at = rh; // class Names : List<string>: as its relay (string.Join("-", names))
                 if (!Unify(pt, at, map)) return null;
             }
             // lambdas: once a delegate parameter's argument types are known, bind a copy of the body to get its result

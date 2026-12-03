@@ -33,3 +33,18 @@ namespace SlimCs
         public DictionaryRelay(ScriptObject script, IDictionary<TKey, TValue> items) : base(items) { Script = script; }
     }
 }
+
+namespace SlimCs
+{
+    /// <summary>Never runs (PtrInvokers): keeps the built-in relays over common value types compiled into IL2CPP players.</summary>
+    internal static class CollectionRelaysKeep
+    {
+        static void L<T>() { var a = new ListRelay<T>(null!); a.Add(default!); _ = new ListRelay<T>(null!, 1); _ = new ListRelay<T>(null!, a); _ = new HashSetRelay<T>(null!); _ = new HashSetRelay<T>(null!, a); }
+        static void D<K, V>() where K : notnull { _ = new DictionaryRelay<K, V>(null!); _ = new DictionaryRelay<K, V>(null!, 1); }
+        public static void All()
+        {
+            L<int>(); L<long>(); L<float>(); L<double>(); L<bool>(); L<char>(); L<byte>();
+            D<int, int>(); D<int, object>(); D<object, int>(); D<int, float>(); D<long, object>(); D<object, long>(); D<object, float>(); D<object, bool>();
+        }
+    }
+}
