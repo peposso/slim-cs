@@ -1745,5 +1745,5 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 
 - タプルの要素名を型に持たせたとき（`ScriptGenericType.Names`）、`l.Sum(t => t.b)` のループ展開が外れ、ラムダを作ってホストの `Sum` を呼ぶコードになっていた。テストはすべて通っていたので、結果だけでは気付けない。
   - 原因: LINQ の展開（`CompilerLinq.ElemOf` / `PlainElem`）が `ScriptGenericType` を一律に「スクリプトの型」として除外していた。名前だけを持つ型は、実行時にはホストの型そのものなので、展開の対象に戻した。
-- 確かめ方: 変更の前後で `ScriptProgram.Disassemble()` の出力を比べる。整理だけの変更なら、命令列は 1 命令も変わらないはず。
+- 確かめ方: 変更の前後で `ScriptProgram.Disassemble()` の出力を比べる。整理だけの変更なら、命令列は 1 命令も変わらないはず。`tools/bytecode_diff.sh [rev]` が、指定したリビジョン（既定は HEAD）と作業中のツリーで、サンプルのスクリプトと MiniScript（`tools/gen_miniscript_bench.py` で生成してあれば）の命令列を比べる。
   - MiniScript 全体（`"string suite = \"\";\n" + MiniScriptBench.Script` を `Parse`）で 36,246 行が一致した。同じ命令列での実行時間の差（126 ms と 135 ms）は計測のぶれ。

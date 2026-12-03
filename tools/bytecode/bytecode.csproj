@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Disassembly of sample scripts (and MiniScript when generated), for tools/bytecode_diff.sh. SlimCs: $(SlimCsProject) or this checkout's -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable><NoWarn>CS8632;CS0162;CS0168;CS0219;CS0414;CS0649;CS0108;CS0105</NoWarn><Optimize>true</Optimize>
+    <SlimCsProject Condition="'$(SlimCsProject)' == ''">..\..\src\SlimCs\SlimCs.csproj</SlimCsProject></PropertyGroup>
+  <ItemGroup><ProjectReference Include="$(SlimCsProject)" /></ItemGroup>
+  <ItemGroup Condition="Exists('..\..\unity\SlimCs.Unity\Assets\Tests\MiniScriptBench.g.cs')"><Compile Include="..\..\unity\SlimCs.Unity\Assets\Tests\MiniScriptBench.g.cs" /><Compile Include="..\hostprof\Stubs.cs" /></ItemGroup>
+</Project>
