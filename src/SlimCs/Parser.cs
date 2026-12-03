@@ -790,25 +790,143 @@ namespace SlimCs
             return new TypeAliasStmt { Pos = pos, Name = name.Text, AliasOf = alias, Delegate = true, Defaults = defaults };
         }
 
+        /// <summary>`lock (x) body`: Monitor.Enter / Exit around a try / finally.</summary>
+        Stmt ParseLock()
+        {
+            // lock (x) body: { var $lk = x; Monitor.Enter($lk); try { body } finally { Monitor.Exit($lk); } }
+            int lpos = Next().Pos; Expect("(");
+            var target = Expression();
+            Expect(")");
+            var body = Statement();
+            string lk = "$lk" + _lockCount++;
+            NameExpr L() => new NameExpr { Pos = lpos, Name = lk };
+            CallExpr Mon(string m) => new CallExpr { Pos = lpos, Callee = new MemberExpr { Pos = lpos, Target = new NameExpr { Pos = lpos, Name = "System.Threading.Monitor" }, Name = m }, Args = { L() } };
+            var decl = new DeclStmt { Pos = lpos, DeclType = typeof(object) };
+            decl.Vars.Add((lk, target, lpos));
+            var tryBody = body as BlockStmt ?? new BlockStmt { Pos = body.Pos, Body = { body } };
+            var ts = new TryStmt { Pos = lpos, Try = tryBody, Finally = new BlockStmt { Pos = lpos, Body = { new ExprStmt { Pos = lpos, E = Mon("Exit") } } } };
+            return new BlockStmt { Pos = lpos, Body = { decl, new ExprStmt { Pos = lpos, E = Mon("Enter") }, ts } };
+        }
+
+        /// <summary>`x = ref a[i];` of a ref local: its array and index.</summary>
+        Stmt ParseRefReassign()
+        {
+            // x = ref element (of any array): x`ra = array; x`ro = index;
+            var x = Next(); Next(); Next();
+            if (!(Uncast(Expression()) is IndexExpr { Args: { Count: 1 } } r)) throw new SlimCsException("ref ローカルが指せるのは配列の要素だけです", x.Pos);
+            Expect(";");
+            return new BlockStmt { Pos = x.Pos, Body = {
+                new ExprStmt { Pos = x.Pos, E = new AssignExpr { Pos = x.Pos, Op = "=", Target = Nm(x.Text + "`ra", x.Pos), Value = r.Target } },
+                new ExprStmt { Pos = x.Pos, E = new AssignExpr { Pos = x.Pos, Op = "=", Target = Nm(x.Text + "`ro", x.Pos), Value = r.Args[0] } } } };
+        }
+
+        /// <summary>`for (init; cond; iter) body`.</summary>
+        Stmt ParseFor(int pos)
+        {
+            Next(); Expect("(");
+            var f = new ForStmt { Pos = pos };
+            if (!Is(";"))
+            {
+                if (IsDeclStart()) f.Init.Add(Declaration());
+                else
+                    do f.Init.Add(new ExprStmt { Pos = Cur.Pos, E = Expression() }); while (Accept(","));
+            }
+            Expect(";");
+            if (!Is(";")) f.Cond = Expression();
+            Expect(";");
+            if (!Is(")"))
+                do f.Iter.Add(Expression()); while (Accept(","));
+            Expect(")");
+            f.Body = Statement();
+            return f;
+        }
+
+        /// <summary>`foreach (T x in c) body`, `foreach (var (k, v) in c) body` (a temp, then the deconstruction).</summary>
+        Stmt ParseForeach(int pos)
+        {
+            Next(); Expect("(");
+            var fe = new ForeachStmt { Pos = pos };
+            bool varTuple = Cur.Kind == Tk.Keyword && Cur.Text == "var" && IsPunct(1, "(");
+            if (varTuple || IsPunct(0, "("))
+            {
+                // foreach (var (k, v) in c) body  =>  foreach (var `fN in c) { var (k, v) = `fN; body }
+                if (varTuple) Next();
+                var targets = DeconTargets(allVar: varTuple);
+                fe.Name = "`f" + _spanTemps++;
+                Expect("in");
+                fe.Coll = Expression(); Expect(")");
+                var fb = new BlockStmt { Pos = pos };
+                fb.Body.AddRange(((SpliceStmt)Deconstruction(targets, Nm(fe.Name, pos), pos)).Body);
+                fb.Body.Add(Statement());
+                fe.Body = fb;
+                return fe;
+            }
+            if (Cur.Kind == Tk.Keyword && Cur.Text == "var") Next();
+            else if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); fe.DeclType = ArraySuffix(kt); }
+            else fe.DeclTypeName = GenericName(nested: true) + ArraySuffixName();
+            var id = Next();
+            if (id.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", id.Pos);
+            fe.Name = id.Text;
+            Declared(id.Text);
+            Expect("in");
+            fe.Coll = Expression(); Expect(")");
+            fe.Body = Statement();
+            return fe;
+        }
+
+        /// <summary>`switch (v) { case a: ... default: ... }`.</summary>
+        Stmt ParseSwitch(int pos)
+        {
+            Next(); Expect("(");
+            var sw = new SwitchStmt { Pos = pos, Value = Expression() };
+            Expect(")"); Expect("{");
+            while (!Is("}"))
+            {
+                var labels = new List<Expr?>();
+                while (Is("case") || (Is("default") && IsPunct(1, ":")))
+                {
+                    if (Next().Text == "case") labels.Add(Expression()); else labels.Add(null);
+                    Expect(":");
+                }
+                if (labels.Count == 0) throw new SlimCsException("case か default が必要です", Cur.Pos);
+                var body = new List<Stmt>();
+                while (!Is("case") && !(Is("default") && IsPunct(1, ":")) && !Is("}"))
+                {
+                    if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                    body.Add(Statement());
+                }
+                sw.Sections.Add((labels, body));
+            }
+            Next();
+            return sw;
+        }
+
+        /// <summary>`try { } catch (T e) { } finally { }`.</summary>
+        Stmt ParseTry(int pos)
+        {
+            Next();
+            var ts = new TryStmt { Pos = pos, Try = Block() };
+            while (Is("catch"))
+            {
+                int cp = Next().Pos;
+                string? tn = null, v = null;
+                if (Accept("("))
+                {
+                    tn = GenericName(nested: true);
+                    if (Cur.Kind == Tk.Ident) { v = Next().Text; Declared(v); }
+                    Expect(")");
+                }
+                ts.Catches.Add((tn, v, Block(), cp));
+            }
+            if (Accept("finally")) ts.Finally = Block();
+            if (ts.Catches.Count == 0 && ts.Finally == null) throw new SlimCsException("catch か finally が必要です", Cur.Pos);
+            return ts;
+        }
+
         Stmt Statement2(bool topLevel)
         {
             if (Is("[") && Peek(1).Kind == Tk.Ident) SkipAttributes();
-            if (Cur.Kind == Tk.Ident && Cur.Text == "lock" && IsPunct(1, "("))
-            {
-                // lock (x) body: { var $lk = x; Monitor.Enter($lk); try { body } finally { Monitor.Exit($lk); } }
-                int lpos = Next().Pos; Expect("(");
-                var target = Expression();
-                Expect(")");
-                var body = Statement();
-                string lk = "$lk" + _lockCount++;
-                NameExpr L() => new NameExpr { Pos = lpos, Name = lk };
-                CallExpr Mon(string m) => new CallExpr { Pos = lpos, Callee = new MemberExpr { Pos = lpos, Target = new NameExpr { Pos = lpos, Name = "System.Threading.Monitor" }, Name = m }, Args = { L() } };
-                var decl = new DeclStmt { Pos = lpos, DeclType = typeof(object) };
-                decl.Vars.Add((lk, target, lpos));
-                var tryBody = body as BlockStmt ?? new BlockStmt { Pos = body.Pos, Body = { body } };
-                var ts = new TryStmt { Pos = lpos, Try = tryBody, Finally = new BlockStmt { Pos = lpos, Body = { new ExprStmt { Pos = lpos, E = Mon("Exit") } } } };
-                return new BlockStmt { Pos = lpos, Body = { decl, new ExprStmt { Pos = lpos, E = Mon("Enter") }, ts } };
-            }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "lock" && IsPunct(1, "(")) return ParseLock();
             if (Cur.Kind == Tk.Ident && Cur.Text == "yield" && Peek(1).Kind == Tk.Keyword && (Peek(1).Text == "return" || Peek(1).Text == "break"))
             {
                 // `yield return e;` / `yield break;`: calls of $yield / $yieldbreak (Compiler.Iterators): every walker of the tree
@@ -832,16 +950,7 @@ namespace SlimCs
                 return new CheckedStmt { Pos = ck.Pos, On = ck.Text == "checked", Body = Statement() };
             }
             if (Cur.Kind == Tk.Keyword && Cur.Text == "ref" && !IsPunct(1, "(")) return RefLocal();
-            if (Cur.Kind == Tk.Ident && _refs != null && _refs.Contains(Cur.Text) && IsPunct(1, "=") && Peek(2).Kind == Tk.Keyword && Peek(2).Text == "ref")
-            {
-                // x = ref element (of any array): x`ra = array; x`ro = index;
-                var x = Next(); Next(); Next();
-                if (!(Uncast(Expression()) is IndexExpr { Args: { Count: 1 } } r)) throw new SlimCsException("ref ローカルが指せるのは配列の要素だけです", x.Pos);
-                Expect(";");
-                return new BlockStmt { Pos = x.Pos, Body = {
-                    new ExprStmt { Pos = x.Pos, E = new AssignExpr { Pos = x.Pos, Op = "=", Target = Nm(x.Text + "`ra", x.Pos), Value = r.Target } },
-                    new ExprStmt { Pos = x.Pos, E = new AssignExpr { Pos = x.Pos, Op = "=", Target = Nm(x.Text + "`ro", x.Pos), Value = r.Args[0] } } } };
-            }
+            if (Cur.Kind == Tk.Ident && _refs != null && _refs.Contains(Cur.Text) && IsPunct(1, "=") && Peek(2).Kind == Tk.Keyword && Peek(2).Text == "ref") return ParseRefReassign();
             if (Cur.Kind == Tk.Ident && Cur.Text == "const" && (Peek(1).Kind == Tk.Keyword || Peek(1).Kind == Tk.Ident) && Peek(2).Kind == Tk.Ident) Next(); // a local const: a variable // arithmetic is unchecked anyway (checked: not checked)
             var tok = Cur;
             int pos = tok.Pos;
@@ -889,101 +998,10 @@ namespace SlimCs
                         var c = Expression(); Expect(")"); Expect(";");
                         return new WhileStmt { Pos = pos, Cond = c, Body = body, DoWhile = true };
                     }
-                    case "for":
-                    {
-                        Next(); Expect("(");
-                        var f = new ForStmt { Pos = pos };
-                        if (!Is(";"))
-                        {
-                            if (IsDeclStart()) f.Init.Add(Declaration());
-                            else
-                                do f.Init.Add(new ExprStmt { Pos = Cur.Pos, E = Expression() }); while (Accept(","));
-                        }
-                        Expect(";");
-                        if (!Is(";")) f.Cond = Expression();
-                        Expect(";");
-                        if (!Is(")"))
-                            do f.Iter.Add(Expression()); while (Accept(","));
-                        Expect(")");
-                        f.Body = Statement();
-                        return f;
-                    }
-                    case "foreach":
-                    {
-                        Next(); Expect("(");
-                        var fe = new ForeachStmt { Pos = pos };
-                        bool varTuple = Cur.Kind == Tk.Keyword && Cur.Text == "var" && IsPunct(1, "(");
-                        if (varTuple || IsPunct(0, "("))
-                        {
-                            // foreach (var (k, v) in c) body  =>  foreach (var `fN in c) { var (k, v) = `fN; body }
-                            if (varTuple) Next();
-                            var targets = DeconTargets(allVar: varTuple);
-                            fe.Name = "`f" + _spanTemps++;
-                            Expect("in");
-                            fe.Coll = Expression(); Expect(")");
-                            var fb = new BlockStmt { Pos = pos };
-                            fb.Body.AddRange(((SpliceStmt)Deconstruction(targets, Nm(fe.Name, pos), pos)).Body);
-                            fb.Body.Add(Statement());
-                            fe.Body = fb;
-                            return fe;
-                        }
-                        if (Cur.Kind == Tk.Keyword && Cur.Text == "var") Next();
-                        else if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); fe.DeclType = ArraySuffix(kt); }
-                        else fe.DeclTypeName = GenericName(nested: true) + ArraySuffixName();
-                        var id = Next();
-                        if (id.Kind != Tk.Ident) throw new SlimCsException("名前が必要です", id.Pos);
-                        fe.Name = id.Text;
-                        Declared(id.Text);
-                        Expect("in");
-                        fe.Coll = Expression(); Expect(")");
-                        fe.Body = Statement();
-                        return fe;
-                    }
-                    case "switch":
-                    {
-                        Next(); Expect("(");
-                        var sw = new SwitchStmt { Pos = pos, Value = Expression() };
-                        Expect(")"); Expect("{");
-                        while (!Is("}"))
-                        {
-                            var labels = new List<Expr?>();
-                            while (Is("case") || (Is("default") && IsPunct(1, ":")))
-                            {
-                                if (Next().Text == "case") labels.Add(Expression()); else labels.Add(null);
-                                Expect(":");
-                            }
-                            if (labels.Count == 0) throw new SlimCsException("case か default が必要です", Cur.Pos);
-                            var body = new List<Stmt>();
-                            while (!Is("case") && !(Is("default") && IsPunct(1, ":")) && !Is("}"))
-                            {
-                                if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
-                                body.Add(Statement());
-                            }
-                            sw.Sections.Add((labels, body));
-                        }
-                        Next();
-                        return sw;
-                    }
-                    case "try":
-                    {
-                        Next();
-                        var ts = new TryStmt { Pos = pos, Try = Block() };
-                        while (Is("catch"))
-                        {
-                            int cp = Next().Pos;
-                            string? tn = null, v = null;
-                            if (Accept("("))
-                            {
-                                tn = GenericName(nested: true);
-                                if (Cur.Kind == Tk.Ident) { v = Next().Text; Declared(v); }
-                                Expect(")");
-                            }
-                            ts.Catches.Add((tn, v, Block(), cp));
-                        }
-                        if (Accept("finally")) ts.Finally = Block();
-                        if (ts.Catches.Count == 0 && ts.Finally == null) throw new SlimCsException("catch か finally が必要です", Cur.Pos);
-                        return ts;
-                    }
+                    case "for": return ParseFor(pos);
+                    case "foreach": return ParseForeach(pos);
+                    case "switch": return ParseSwitch(pos);
+                    case "try": return ParseTry(pos);
                     case "throw":
                     {
                         Next();

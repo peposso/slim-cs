@@ -2510,7 +2510,7 @@ namespace SlimCs
         // ---- statements ----
 
         /// <summary>`T a = x, b;` / `var a = x;`: each variable declared and set (a zero value without an initializer).</summary>
-        void Decl(DeclStmt d)
+        void CompileDecl(DeclStmt d)
         {
             if (d.DeclTypeName != null && d.DeclType == null) d.DeclType = ResolveTypeOrThrow(d.DeclTypeName, d.Pos);
             foreach (var (name, init0, pos) in d.Vars)
@@ -2565,7 +2565,7 @@ namespace SlimCs
         }
 
         /// <summary>if / else.</summary>
-        void If(IfStmt i)
+        void CompileIf(IfStmt i)
         {
             var els = new Label();
             Jump(i.Cond, false, els);
@@ -2583,7 +2583,7 @@ namespace SlimCs
         }
 
         /// <summary>while / do-while: a rotated loop (the test at the bottom).</summary>
-        void While(WhileStmt w)
+        void CompileWhile(WhileStmt w)
         {
             var top = new Label();
             var cont = new Label();
@@ -2604,7 +2604,7 @@ namespace SlimCs
         }
 
         /// <summary>for: a rotated loop; invariants widened (WidenInvariants).</summary>
-        void For(ForStmt f)
+        void CompileFor(ForStmt f)
         {
             int mark = PushScope();
             foreach (var x in f.Init) Statement(x);
@@ -2636,7 +2636,7 @@ namespace SlimCs
         }
 
         /// <summary>switch: the value in a hidden local, a test per label, then the sections in order (fall through to break).</summary>
-        void Switch(SwitchStmt sw)
+        void CompileSwitch(SwitchStmt sw)
         {
             int mark = PushScope();
             var vt = Bind(sw.Value);
@@ -2672,7 +2672,7 @@ namespace SlimCs
         }
 
         /// <summary>throw x; / throw; (in a catch).</summary>
-        void Throw(ThrowStmt th)
+        void CompileThrow(ThrowStmt th)
         {
             if (th.Value == null)
             {
@@ -2737,25 +2737,25 @@ namespace SlimCs
                     EndStatement();
                     return;
                 case DeclStmt d:
-                    Decl(d);
+                    CompileDecl(d);
                     return;
                 case IfStmt i:
-                    If(i);
+                    CompileIf(i);
                     return;
                 case WhileStmt w:
-                    While(w);
+                    CompileWhile(w);
                     return;
                 case ForStmt f:
-                    For(f);
+                    CompileFor(f);
                     return;
                 case SwitchStmt sw:
-                    Switch(sw);
+                    CompileSwitch(sw);
                     return;
                 case TryStmt ts:
                     Try(ts);
                     return;
                 case ThrowStmt th:
-                    Throw(th);
+                    CompileThrow(th);
                     return;
                 case ForeachStmt fe:
                     Foreach(fe);
