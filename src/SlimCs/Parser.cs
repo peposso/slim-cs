@@ -83,7 +83,6 @@ namespace SlimCs
                 list.InsertRange(at, OrderStaticInits(p._staticInits));
             }
             FoldUsings(list);
-            if (p._tupleNames is { Names: { Count: > 0 } } tn) list.Insert(0, tn);
             return list;
         }
 
@@ -1816,10 +1815,6 @@ namespace SlimCs
         }
 
         /// <summary>Index after a type name (Ident(.Ident)*&lt;args&gt;?([])*) starting at Peek(k), or -1.</summary>
-        /// <summary>Tuple element names seen in tuple types (shared with the parsers of interpolation holes).</summary>
-        TupleNamesStmt? _tupleNames; // made on the first tuple type (a parser is made for every re-parse)
-        TupleNamesStmt TupleNames => _tupleNames ??= new TupleNamesStmt();
-
         /// <summary>`(T a, U b)` at Peek(k): the index after it, or -1.</summary>
         int SkipTupleType(int k)
         {
@@ -1835,7 +1830,7 @@ namespace SlimCs
             }
         }
 
-        /// <summary>`(T a, U b)`: "System.ValueTuple&lt;T,U&gt;"; the names go to _tupleNames.</summary>
+        /// <summary>`(T a, U b)`: "System.ValueTuple&lt;T#a,U#b&gt;" (an element's name after '#': the type keeps it, ScriptGenericType.Names).</summary>
         string TupleTypeName()
         {
             Expect("(");
@@ -1843,12 +1838,7 @@ namespace SlimCs
             do
             {
                 parts.Add(Is("(") ? TupleTypeName() : TypeArg());
-                if (Cur.Kind == Tk.Ident)
-                {
-                    var n = Next().Text;
-                    var names = TupleNames.Names;
-                    names[n] = names.TryGetValue(n, out int was) && was != parts.Count ? -1 : parts.Count;
-                }
+                if (Cur.Kind == Tk.Ident) parts[parts.Count - 1] += "#" + Next().Text;
             } while (Accept(","));
             Expect(")");
             return "System.ValueTuple<" + string.Join(",", parts) + ">" + (AcceptNullable() ? "?" : "") + ArraySuffixName();
@@ -2565,7 +2555,7 @@ namespace SlimCs
                 {
                     var h = (InterpHole)part;
                     var toks = new List<Token>(h.Tokens); // lexed with the string (positions in the source); a copy: the parser splits `>>` in its list
-                    var sub = new Parser(toks) { _tupleNames = TupleNames, _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
+                    var sub = new Parser(toks) { _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
                     pe = sub.Expression();
                     if (sub.Cur.Kind != Tk.Eof) throw new SlimCsException($"補間文字列の中に '{sub.Cur.Text}' は書けません", sub.Cur.Pos);
                     if (h.Format != null) pe = Call(pe, "ToString", h.Format, h.Pos);

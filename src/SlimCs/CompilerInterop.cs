@@ -352,8 +352,16 @@ namespace SlimCs
                 if (def == null || !def.IsGenericTypeDefinition) return null;
                 var targs = new Type[args.Count];
                 var sargs = new Type[args.Count];
-                for (int i = 0; i < args.Count; i++) if ((sargs[i] = ResolveTypeArg(args[i])!) == null) return null; else targs[i] = ScriptTypes.Erase(sargs[i]); // List<Enemy>: of ScriptObject
-                try { return ScriptGenericType.Of(def.MakeGenericType(targs), sargs); } // (remembers Enemy: Unerase)
+                string?[]? names = null; // (int a, int b): the elements' names
+                for (int i = 0; i < args.Count; i++)
+                {
+                    var a = args[i];
+                    int h = a.LastIndexOf('#');
+                    if (h > a.LastIndexOf('>')) { (names ??= new string?[args.Count])[i] = a.Substring(h + 1); a = a.Substring(0, h); }
+                    if ((sargs[i] = ResolveTypeArg(a)!) == null) return null;
+                    targs[i] = ScriptTypes.Erase(sargs[i]); // List<Enemy>: of ScriptObject
+                }
+                try { return ScriptGenericType.Of(def.MakeGenericType(targs), sargs, names); } // (remembers Enemy, the names: Unerase)
                 catch (ArgumentException) { return null; } // constraint violation
             }
             var kw = Parser.TypeKeyword(name);
@@ -446,8 +454,6 @@ namespace SlimCs
 
         static Member? MemberOf(Expr e) => e is NameExpr n ? n.M : e is MemberExpr m ? m.M : null;
 
-        readonly Dictionary<string, int> _tupleNames = new Dictionary<string, int>();
-
         Type BindMember(MemberExpr m)
         {
             var tt = Bind(m.Target);
@@ -456,11 +462,10 @@ namespace SlimCs
             else if (m.Decon && ScriptTypes.Erase(tt) is var dt && dt.GetField(m.Name) == null && dt.GetProperty(m.Name) == null)
                 throw new SlimCsException($"{Name(tt)} は分解できません (分解できるのはタプルと KeyValuePair です。Deconstruct メソッドには対応していません)", m.Pos);
             // t.x of a tuple (int x, int y): Item1
-            if (tt.IsGenericType && tt.FullName!.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) && _tupleNames.TryGetValue(m.Name, out int ti))
+            if (tt is ScriptGenericType { Names: { } tn } && System.Array.IndexOf(tn, m.Name) is int ti && ti >= 0)
             {
-                if (ti < 0) throw new SlimCsException($"タプルの要素名 '{m.Name}' は位置が一つに決まりません", m.Pos);
                 Undo(UndoKind.MemberName, m, m.Name);
-                m.Name = "Item" + ti;
+                m.Name = "Item" + (ti + 1);
             }
             var tm = MemberOf(m.Target);
             if (tt == TNamespace)

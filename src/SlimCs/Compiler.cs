@@ -659,6 +659,7 @@ namespace SlimCs
         static bool StdImplicit(Type from, Type to)
         {
             if (from == to) return true;
+            if (from is ScriptGenericType { Names: not null } || to is ScriptGenericType { Names: not null }) return StdImplicit(ScriptGenericType.Unnamed(from), ScriptGenericType.Unnamed(to)); // tuple names: an identity conversion
             if (to is ScriptClassType && from == typeof(ScriptObject)) return true; // a delegate's erased result / parameter (not checked)
             if (to is ScriptClassType { Class: { Value: { } tv } } && ReferenceEquals(from, tv) || from is ScriptClassType { Class: { Value: { } fv } } && ReferenceEquals(to, fv)) return true; // a value struct <-> its BitsN (erased signatures)
             if (from == TNull && to is ScriptClassType { Class: { Value: { } } }) return true; // `default` (StructValue makes it the zero value)
@@ -1777,13 +1778,13 @@ namespace SlimCs
             if (et == TInt && (t == TString || t == typeof(object)) && EnumOf(e) != null && (t == TString || t == typeof(object))) { EmitEnumName(e, dst); return; } // a script enum as a string / object: its name
             if (t == TLong && _widen != null && e is NameExpr { Local: { } wl } && _widen.TryGetValue(wl, out int ws)) { EmitMove(dst, ws, TLong); return; }
             if (et == t || NumConvIsMove(et, t)) { Into(e, dst); return; }
-            if (e is TupleExpr te && t.IsGenericType && t.FullName?.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) == true && et.IsGenericType && t.GetGenericArguments().Length == te.Elems.Count)
+            if (e is TupleExpr te && ScriptTypes.IsTuple(t) && et.IsGenericType && t.GetGenericArguments().Length == te.Elems.Count)
             {
                 // (5, 6) as a (long, int): a tuple of the elements converted (not the int pair's bytes)
                 var ta = t.GetGenericArguments();
                 var conv = new TupleExpr { Pos = te.Pos };
                 for (int i = 0; i < ta.Length; i++) conv.Elems.Add(Bind(te.Elems[i]) == ta[i] ? te.Elems[i] : new CastExpr { Pos = te.Elems[i].Pos, To = ta[i], Operand = te.Elems[i] });
-                if (Bind(conv) == t) { Into(conv, dst); return; }
+                if (ScriptGenericType.Unnamed(Bind(conv)) == ScriptGenericType.Unnamed(t)) { Into(conv, dst); return; }
             }
             if (e is LitExpr lit && lit.Value != null && IsNumeric(et) && IsNumeric(t))
             {
@@ -2524,7 +2525,6 @@ namespace SlimCs
                 }
                 case EmptyStmt _:
                     return;
-                case TupleNamesStmt:
                 case EnumDeclStmt:
                     return;
                 case ClassDeclStmt cd:

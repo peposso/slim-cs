@@ -451,6 +451,9 @@ namespace SlimCs
         /// <summary>t only carries script enums (Kind, Kind[], Kind[][]): its runtime type is the same int type.</summary>
         public static bool IsEnumOnly(Type t) => t is ScriptEnumType || t is ScriptArrayType && IsEnumOnly(t.GetElementType()!);
 
+        /// <summary>t is a ValueTuple (named or not, of script types or not).</summary>
+        public static bool IsTuple(Type t) => Erase(t) is { IsGenericType: true } r && r.FullName!.StartsWith("System.ValueTuple`", StringComparison.Ordinal);
+
         public static bool IsScript(Type t) => t is ScriptClassType || t is ScriptArrayType || t is ScriptGenericType || t is ScriptEnumType;
 
         /// <summary>The runtime type of t (script classes and their arrays → ScriptObject / ScriptObject[]).</summary>
@@ -482,29 +485,47 @@ namespace SlimCs
     internal sealed class ScriptGenericType : TypeDelegator
     {
         public readonly Type[] Args; // the script's arguments (host types as they are)
+        public readonly string?[]? Names; // a tuple's element names ((int a, int b): t.a is t.Item1)
         // per script type among the arguments (the first): a program's types and their constructions go with the program
         static readonly ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>> Cache = new ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>>();
         static readonly ConditionalWeakTable<Type, object> Ids = new ConditionalWeakTable<Type, object>();
         static long _nextId;
         static string Id(Type t) => ((StrongBox<long>)Ids.GetValue(t, _ => new StrongBox<long>(System.Threading.Interlocked.Increment(ref _nextId)))).Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        ScriptGenericType(Type real, Type[] args) : base(real) { Args = args; }
+        ScriptGenericType(Type real, Type[] args, string?[]? names) : base(real) { Args = args; Names = names; }
+        static readonly Dictionary<string, ScriptGenericType> Named = new Dictionary<string, ScriptGenericType>(); // named tuples of host types (any program)
 
         /// <summary>One instance per (runtime type, arguments) (types compare by reference).</summary>
-        public static Type Of(Type real, Type[] args)
+        public static Type Of(Type real, Type[] args, string?[]? names = null)
         {
             Type? owner = null;
             foreach (var a in args) if (ScriptTypes.IsScript(a)) { owner = a; break; }
-            if (owner == null) return real;
+            if (owner == null && names == null) return real;
             lock (Cache)
             {
                 // (ids, not hash codes: two script types may share a hash code)
-                var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => ScriptTypes.IsScript(a) ? "S" + Id(a) : a.AssemblyQualifiedName));
-                var map = Cache.GetValue(owner, _ => new Dictionary<string, ScriptGenericType>());
-                if (!map.TryGetValue(key, out var t)) map[key] = t = new ScriptGenericType(real, args);
+                var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => ScriptTypes.IsScript(a) ? "S" + Id(a) : a.AssemblyQualifiedName))
+                    + (names == null ? "" : "|" + string.Join(",", names));
+                var map = owner == null ? Named : Cache.GetValue(owner, _ => new Dictionary<string, ScriptGenericType>());
+                if (!map.TryGetValue(key, out var t)) map[key] = t = new ScriptGenericType(real, args, names);
                 return t;
             }
         }
-        public override string Name => typeImpl.Name.Split('`')[0] + "<" + string.Join(", ", Array.ConvertAll(Args, a => a.Name)) + ">";
+        public override string Name => Names != null ? TupleName() : typeImpl.Name.Split('`')[0] + "<" + string.Join(", ", Array.ConvertAll(Args, a => a.Name)) + ">";
+        string TupleName()
+        {
+            var parts = new string[Args.Length];
+            for (int i = 0; i < Args.Length; i++) parts[i] = Args[i].Name + (Names![i] is string n ? " " + n : "");
+            return "(" + string.Join(", ", parts) + ")";
+        }
+
+        /// <summary>t without its tuple names ((int a, int b) -> (int, int)): names do not change the type.</summary>
+        public static Type Unnamed(Type t)
+        {
+            if (!(t is ScriptGenericType sg)) return t;
+            var args = Array.ConvertAll(sg.Args, Unnamed); // ((int b, int c) d): nested ones too
+            for (int i = 0; i < args.Length; i++) if (!ReferenceEquals(args[i], sg.Args[i]) || sg.Names != null) return Of(sg.UnderlyingSystemType, args);
+            return t;
+        }
         public override string? FullName => Name;
         public override bool Equals(object? o) => ReferenceEquals(this, o);
         public override bool Equals(Type? o) => ReferenceEquals(this, o);
@@ -515,5 +536,7 @@ namespace SlimCs
         public override bool IsConstructedGenericType => typeImpl.IsConstructedGenericType;
         public override Type GetGenericTypeDefinition() => typeImpl.GetGenericTypeDefinition();
         public override string ToString() => Name;
+        ScriptArrayType? _array;
+        public override Type MakeArrayType() => _array ??= new ScriptArrayType(this, typeImpl.MakeArrayType());
     }
 }
