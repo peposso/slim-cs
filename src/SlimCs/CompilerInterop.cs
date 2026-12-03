@@ -1843,47 +1843,10 @@ namespace SlimCs
         void EmitCallTail(MethodBase method, Expr? receiver, int[] argOps, int dst, List<int> ops, Type ret, bool hasRet, bool discard, Type? recvType, Expr? writeBackTo, int writeBackSlot)
         {
             ops.AddRange(argOps);
-            // kv.Key / kv.Value of a boxed KeyValuePair: BoxedPair.Key<K, V>(object) takes the box as it is (no reflection)
-            if (method is MethodInfo { Name: "get_Key" or "get_Value" } pm && recvType != null && IsBoxed(recvType) && !IsBoxed(ret)
-                && pm.DeclaringType is { IsGenericType: true } pt && pt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
-                && BoxedPairGetter(pm.Name == "get_Key", pt.GetGenericArguments()) is MethodInfo pairGet)
-            {
-                method = pairGet; recvType = null;
-            }
-            int lambdaSkip = -1;
-            if (receiver != null && method.Name == "Invoke" && typeof(Delegate).IsAssignableFrom(method.DeclaringType) && SlimBindings.UseDirectLambdaCalls)
-            {
-                // a delegate value: CallL runs it in place when it turns out to be a lambda of this frame, and skips the regular call below
-                var lps = Params(method);
-                bool direct = true;
-                foreach (var lp in lps) if (lp.ParameterType.IsByRef) direct = false;
-                if (direct)
-                {
-                    _code.Add(Op.CallL);
-                    lambdaSkip = _code.Count; _code.Add(0);
-                    int k = hasRet ? 1 : 0;
-                    _code.Add(ops[k]);
-                    _code.Add(hasRet ? KindCode(ret) : 0); _code.Add(hasRet ? ops[0] : 0);
-                    _code.Add(lps.Length);
-                    for (int i = 0; i < lps.Length; i++) { _code.Add(KindCode(lps[i].ParameterType)); _code.Add(ops[k + 1 + i]); }
-                    _lastInc = _lastMov = -1;
-                }
-            }
-            bool boxedTypes = (hasRet && IsBoxed(ret)) || (recvType != null && IsBoxed(recvType));
-            foreach (var bp in Params(method)) boxedTypes |= IsBoxed(bp.ParameterType.IsByRef ? bp.ParameterType.GetElementType()! : bp.ParameterType);
-            if (boxedTypes)
-            {
-                // boxes travel as objects: only reflection takes them as they are
-                var site = new CallSite
-                {
-                    Kind = method is ConstructorInfo ? SiteKind.Ctor : SiteKind.Method,
-                    Method = method,
-                    ResultType = hasRet ? ret : null,
-                    ReceiverType = recvType,
-                    ArgTypes = Params(method).Select(x => x.ParameterType).ToArray(),
-                };
-                _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
-            }
+            Redirect(ref method, ref recvType, ret);
+            int lambdaSkip = receiver != null ? EmitLambdaShortcut(method, ops, ret, hasRet) : -1;
+            Invoker? dinv;
+            if (HasBoxedTypes(method, ret, hasRet, recvType)) EmitReflectionCall(method, ret, hasRet, recvType, ops); // boxes travel as objects: only reflection takes them as they are
             else if (SlimBindings.UseGeneratedWrappers && SlimBindings.Wrappers.TryGetValue(method, out var fn))
             {
                 long p = (long)fn;
@@ -1892,76 +1855,110 @@ namespace SlimCs
 #endif
                 _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);
             }
-            else if (SlimBindings.UseIl2CppMethodPointers && PtrInvokers.Get(method) is Invoker pinv)
-            {
-                // reference-type args/results travel as raw object pointers in value slots
-                bool isCtor = method is ConstructorInfo;
-                int k = hasRet ? 1 : 0;
-                if (recvType != null)
-                {
-                    if (!recvType.IsValueType)
-                    {
-                        if (receiver is CallExpr && LastPtrToRef(ops[k]) is int raw) { Emit(Op.ChkPtr, raw); ops[k] = raw; } // chained call
-                        else { int t = Temp(TLong); Emit(Op.RecvPtr, t, ops[k]); ops[k] = t; }
-                    }
-                    k++;
-                }
-                var ps = Params(method);
-                for (int i = 0; i < ps.Length; i++, k++)
-                    if (ps[i].ParameterType.IsByRef)
-                    {
-                        // value-type variable: pass its frame address (unmanaged memory, never moves)
-                        int tmp = Temp(TLong);
-                        Emit(Op.LdAddr, tmp, ops[k]);
-                        ops[k] = tmp;
-                    }
-                    else if (!ps[i].ParameterType.IsValueType)
-                    {
-                        int tmp = Temp(TLong);
-                        Emit(Op.RefToPtr, tmp, ops[k]);
-                        ops[k] = tmp;
-                    }
-                int refDst = -1;
-                if (hasRet && !isCtor && !ret.IsValueType) { refDst = ops[0]; ops[0] = Temp(TLong); }
-#if SLIMCS_PROF
-                Prof.ObjMethods[pinv] = method;
-#endif
-                _code.Add(Op.CallD); _code.Add(PoolIndex(pinv)); _code.Add(ops.Count);
-                _code.AddRange(ops);
-                _lastInc = _lastMov = -1;
-                if (refDst >= 0 && !discard) Emit(Op.PtrToRef, refDst, ops[0]); // (a discarded object result stays a raw pointer)
-                if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
-                return;
-            }
-            else if (SlimBindings.UseDelegateInvokers && method is ConstructorInfo mc && ManagedCtors.Get(mc) is Invoker cinv)
+            else if (SlimBindings.UseIl2CppMethodPointers && PtrInvokers.Get(method) is Invoker pinv) { EmitPtrCall(pinv, method, receiver, ops, ret, hasRet, discard, recvType, writeBackTo, writeBackSlot); return; }
+            else if (SlimBindings.UseDelegateInvokers && (dinv = method is ConstructorInfo mc ? ManagedCtors.Get(mc) : DelegateInvokers.Get((MethodInfo)method)) != null)
             {
 #if SLIMCS_PROF
-                Prof.ObjMethods[cinv] = method;
+                Prof.ObjMethods[dinv] = method;
 #endif
-                _code.Add(Op.CallD); _code.Add(PoolIndex(cinv)); _code.Add(ops.Count);
+                _code.Add(Op.CallD); _code.Add(PoolIndex(dinv)); _code.Add(ops.Count);
             }
-            else if (SlimBindings.UseDelegateInvokers && method is MethodInfo dm && DelegateInvokers.Get(dm) is Invoker inv)
-            {
-#if SLIMCS_PROF
-                Prof.ObjMethods[inv] = method;
-#endif
-                _code.Add(Op.CallD); _code.Add(PoolIndex(inv)); _code.Add(ops.Count);
-            }
-            else
-            {
-                var site = new CallSite
-                {
-                    Kind = method is ConstructorInfo ? SiteKind.Ctor : SiteKind.Method,
-                    Method = method,
-                    ResultType = hasRet ? ret : null,
-                    ReceiverType = recvType,
-                    ArgTypes = Params(method).Select(x => x.ParameterType).ToArray(),
-                };
-                _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
-            }
+            else EmitReflectionCall(method, ret, hasRet, recvType, ops);
             _code.AddRange(ops);
             _lastInc = _lastMov = -1;
             if (lambdaSkip >= 0) { _code[lambdaSkip] = _code.Count; _barrier = _code.Count; }
+            if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
+        }
+
+        /// <summary>A method that does the same without reflection: kv.Key / kv.Value of a boxed KeyValuePair is BoxedPair.Key&lt;K, V&gt;(object) (the box as it is).</summary>
+        void Redirect(ref MethodBase method, ref Type? recvType, Type ret)
+        {
+            if (method is MethodInfo { Name: "get_Key" or "get_Value" } pm && recvType != null && IsBoxed(recvType) && !IsBoxed(ret)
+                && pm.DeclaringType is { IsGenericType: true } pt && pt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
+                && BoxedPairGetter(pm.Name == "get_Key", pt.GetGenericArguments()) is MethodInfo pairGet)
+            {
+                method = pairGet; recvType = null;
+            }
+        }
+
+        /// <summary>d(args) of a delegate value: CallL runs it in place when it turns out to be a lambda of this frame and jumps over
+        /// the regular call (the returned operand is patched to the end of it), else -1.</summary>
+        int EmitLambdaShortcut(MethodBase method, List<int> ops, Type ret, bool hasRet)
+        {
+            if (method.Name != "Invoke" || !typeof(Delegate).IsAssignableFrom(method.DeclaringType) || !SlimBindings.UseDirectLambdaCalls) return -1;
+            var lps = Params(method);
+            foreach (var lp in lps) if (lp.ParameterType.IsByRef) return -1;
+            _code.Add(Op.CallL);
+            int skip = _code.Count; _code.Add(0);
+            int k = hasRet ? 1 : 0;
+            _code.Add(ops[k]);
+            _code.Add(hasRet ? KindCode(ret) : 0); _code.Add(hasRet ? ops[0] : 0);
+            _code.Add(lps.Length);
+            for (int i = 0; i < lps.Length; i++) { _code.Add(KindCode(lps[i].ParameterType)); _code.Add(ops[k + 1 + i]); }
+            _lastInc = _lastMov = -1;
+            return skip;
+        }
+
+        bool HasBoxedTypes(MethodBase method, Type ret, bool hasRet, Type? recvType)
+        {
+            if (hasRet && IsBoxed(ret) || recvType != null && IsBoxed(recvType)) return true;
+            foreach (var bp in Params(method)) if (IsBoxed(bp.ParameterType.IsByRef ? bp.ParameterType.GetElementType()! : bp.ParameterType)) return true;
+            return false;
+        }
+
+        /// <summary>CallR: MethodInfo.Invoke (the slowest path: boxes, an object[]).</summary>
+        void EmitReflectionCall(MethodBase method, Type ret, bool hasRet, Type? recvType, List<int> ops)
+        {
+            var site = new CallSite
+            {
+                Kind = method is ConstructorInfo ? SiteKind.Ctor : SiteKind.Method,
+                Method = method,
+                ResultType = hasRet ? ret : null,
+                ReceiverType = recvType,
+                ArgTypes = Params(method).Select(x => x.ParameterType).ToArray(),
+            };
+            _code.Add(Op.CallR); _code.Add(PoolIndex(site)); _code.Add(ops.Count);
+        }
+
+        /// <summary>CallD of an IL2CPP method pointer: reference-type arguments / results travel as raw object pointers in value slots.</summary>
+        void EmitPtrCall(Invoker pinv, MethodBase method, Expr? receiver, List<int> ops, Type ret, bool hasRet, bool discard, Type? recvType, Expr? writeBackTo, int writeBackSlot)
+        {
+            // reference-type args/results travel as raw object pointers in value slots
+            bool isCtor = method is ConstructorInfo;
+            int k = hasRet ? 1 : 0;
+            if (recvType != null)
+            {
+                if (!recvType.IsValueType)
+                {
+                    if (receiver is CallExpr && LastPtrToRef(ops[k]) is int raw) { Emit(Op.ChkPtr, raw); ops[k] = raw; } // chained call
+                    else { int t = Temp(TLong); Emit(Op.RecvPtr, t, ops[k]); ops[k] = t; }
+                }
+                k++;
+            }
+            var ps = Params(method);
+            for (int i = 0; i < ps.Length; i++, k++)
+                if (ps[i].ParameterType.IsByRef)
+                {
+                    // value-type variable: pass its frame address (unmanaged memory, never moves)
+                    int tmp = Temp(TLong);
+                    Emit(Op.LdAddr, tmp, ops[k]);
+                    ops[k] = tmp;
+                }
+                else if (!ps[i].ParameterType.IsValueType)
+                {
+                    int tmp = Temp(TLong);
+                    Emit(Op.RefToPtr, tmp, ops[k]);
+                    ops[k] = tmp;
+                }
+            int refDst = -1;
+            if (hasRet && !isCtor && !ret.IsValueType) { refDst = ops[0]; ops[0] = Temp(TLong); }
+#if SLIMCS_PROF
+            Prof.ObjMethods[pinv] = method;
+#endif
+            _code.Add(Op.CallD); _code.Add(PoolIndex(pinv)); _code.Add(ops.Count);
+            _code.AddRange(ops);
+            _lastInc = _lastMov = -1;
+            if (refDst >= 0 && !discard) Emit(Op.PtrToRef, refDst, ops[0]); // (a discarded object result stays a raw pointer)
             if (writeBackTo != null) StoreBack(writeBackTo, writeBackSlot);
         }
 
