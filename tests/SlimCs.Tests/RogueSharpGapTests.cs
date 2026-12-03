@@ -24,4 +24,12 @@ public class RogueSharpGapTests
     // Activator.CreateInstance<T>() of a script class
     [InlineData("public class Cell { public int X = 9; } public class M<T> where T : Cell { public T Make() => Activator.CreateInstance<T>(); } return new M<Cell>().Make().X;", 9)]
     public void Forms(string code, int expected) => Assert.Equal(expected, SlimScript.Run(U + code));
+
+    [Theory]
+    [InlineData("int Sum(params int[] xs) { int s = 0; foreach (var x in xs) s += x; return s; } return (Sum() + Sum(1) + Sum(2, 3) + Sum(new[] { 10, 20 })).ToString();", "36")]
+    [InlineData("string J(string sep, params string[] xs) => string.Join(sep, xs); return J(\"-\", \"a\", \"b\", \"c\") + J(\"+\") + J(\",\", new[] { \"x\" });", "a-b-cx")]
+    [InlineData("class K { int[] s; public K(params int[] series) { s = series; } public int N => s.Length; } return (new K(1, 2, 3).N * 10 + new K().N).ToString();", "30")]
+    [InlineData("class M { public virtual int F(params int[] a) => a.Length; } class N : M { public override int F(params int[] a) => a.Length * 10; } M m = new N(); return (m.F(1, 2) + new M().F(5)).ToString();", "21")]
+    [InlineData("int C(params object[] xs) => xs.Length; return C(1, \"a\", null).ToString();", "3")]
+    public void Params(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

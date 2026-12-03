@@ -1137,6 +1137,7 @@ namespace SlimCs
                 // default arguments before the branches copy them (each override gets every argument)
                 if (!_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var vl) && vl.Func?.Defaults is Expr?[] vdefs)
                     for (int i = c.Args.Count; i < vdefs.Length && vdefs[i] != null; i++) c.Args.Add(vdefs[i]!);
+                if (!_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var vpl) && vpl.Func is { ParamsLast: true } vpf) ExpandParams(c, vpf); // (each override gets the array)
                 VirtualCall(c, smt.Class, owner, sm.Name);
             }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)
@@ -1155,6 +1156,7 @@ namespace SlimCs
             if (c.Callee is NameExpr sn && _locals.TryGetValue(sn.Name, out var sl) && sl.Func?.SpanAt is bool[] spanAt) ExpandSpanArgs(c, spanAt);
             if (c.Callee is NameExpr en && _locals.TryGetValue(en.Name, out var el) && el.Func?.ElemAt is bool[] elemAt) ExpandElemArgs(c, elemAt);
             if (c.Before == null && c.Callee is NameExpr rn && _locals.TryGetValue(rn.Name, out var rl) && rl.Func?.RefAt is Type?[] refAt) ExpandRefArgs(c, refAt);
+            if (c.Callee is NameExpr pmn && _locals.TryGetValue(pmn.Name, out var pml) && pml.Func is { ParamsLast: true } pmf) ExpandParams(c, pmf); // f(a, b) of f(params T[] xs)
             if (c.Callee is NameExpr dn && _locals.TryGetValue(dn.Name, out var dl) && dl.Func?.Defaults is Expr?[] defs)
                 for (int i = c.Args.Count; i < defs.Length && defs[i] != null; i++) { Snap(c); c.Args.Add(defs[i]!); } // default arguments
             if (c.Callee is NameExpr pn && _locals.TryGetValue(pn.Name, out var pending) && pending.Pending != null)

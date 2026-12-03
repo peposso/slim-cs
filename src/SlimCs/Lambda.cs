@@ -30,6 +30,7 @@ namespace SlimCs
         public CallExpr? ChainOnly; public string[]? ChainParams; // a constructor that only calls another: `C(T[] d) : this(d, 0) { }` (new C(x) calls that one: BindNew) // a nested lambda / function uses its names (an argument's box could outlive the call)
         public System.Collections.Generic.List<(ScriptField Field, int Param, object? Lit)>? InlineCtor; // a constructor that is only field stores (Compiler.IntoNew expands it) // per parameter: changed in place by the function (a struct argument is then copied)
         public Type?[]? RefAt; // per parameter: the element type of an out / ref parameter's cell (its declared type, not erased) // per parameter: the first of a span's three (Compiler.ExpandSpanArgs)
+        public bool ParamsLast; // the last parameter is `params T[]` (Compiler.ExpandParams)
         public Expr?[]? Defaults; // per parameter: the default value (null: required)
         public LambdaExpr? InlineBlock; // a small `{ ... }` body: calls compile a fresh copy of it in place (Compiler.InlineBlockCall)
         public LambdaExpr? InlineLam; // `=> expr` that only reads its parameters: calls compile a copy of it in place

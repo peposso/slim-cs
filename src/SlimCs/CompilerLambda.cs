@@ -602,6 +602,14 @@ namespace SlimCs
                     for (int j = 0; j < ps.Length; j++) { vis.Add(ps[j]); if (f.SpanAt[j]) j += 2; }
                     ps = vis.ToArray();
                 }
+                if (f.ParamsLast && ParamsExpanded(ps, args, ats))
+                {
+                    // the elements of a `params T[]`: compared with T
+                    var el = ps[ps.Length - 1].GetElementType()!;
+                    var exp = new Type[ats.Length];
+                    for (int j = 0; j < exp.Length; j++) exp[j] = j < ps.Length - 1 ? ps[j] : el;
+                    ps = exp;
+                }
                 int req = ps.Length;
                 if (f.Defaults != null && f.SpanAt == null) while (req > 0 && f.Defaults[req - 1] != null) req--;
                 if (ats.Length < req || ats.Length > ps.Length) continue;
@@ -622,6 +630,29 @@ namespace SlimCs
                 if (ok && score > bestScore) { best = n; bestScore = score; }
             }
             return best ?? throw new SlimCsException($"関数 '{names[0]}' に合うオーバーロードがありません", pos);
+        }
+
+        /// <summary>A call of a function whose last parameter is `params T[]` passes the elements (not one T[] / null in its place).</summary>
+        bool ParamsExpanded(Type[] ps, List<Expr> args, Type[] ats)
+        {
+            int last = ps.Length - 1;
+            if (args.Count != ps.Length) return args.Count >= last;
+            return !(ats[last] == TNull || ImplicitlyConvertible(ats[last], ps[last]));
+        }
+
+        /// <summary>f(a, b, c) of `f(params int[] xs)`: the trailing arguments as one new array.</summary>
+        void ExpandParams(CallExpr c, LambdaInfo f)
+        {
+            var ps = f.SigParams ?? Array.ConvertAll(Params(InvokeOf(f.DelegateType)!), p => p.ParameterType);
+            var ats = new Type[c.Args.Count];
+            for (int i = 0; i < ats.Length; i++) ats[i] = c.Args[i] is LambdaExpr || c.Args[i] is RefArgExpr ? TVoid : Bind(c.Args[i]);
+            if (!ParamsExpanded(ps, c.Args, ats)) return;
+            int last = ps.Length - 1;
+            var na = new NewArrayExpr { Pos = c.Pos, Elem = ps[last].GetElementType()!, Init = new List<Expr>() };
+            for (int i = last; i < c.Args.Count; i++) na.Init.Add(c.Args[i]);
+            Snap(c);
+            c.Args.RemoveRange(last, c.Args.Count - last);
+            c.Args.Add(na);
         }
 
         void Hoist(FuncDeclStmt fd)
@@ -675,6 +706,7 @@ namespace SlimCs
             for (int i = 0; i < n; i++)
                 if (lam.Params[i].Name.EndsWith("`r", System.StringComparison.Ordinal) && lam.Params[i].TypeName is string rtn && rtn.StartsWith("SlimCs.Ref<", System.StringComparison.Ordinal))
                     (fd.Info.RefAt ??= new Type?[n])[i] = ResolveTypeOrThrow(rtn.Substring(11, rtn.Length - 12), lam.Params[i].Pos);
+            fd.Info.ParamsLast = lam.ParamsLast;
             if (lam.Defaults != null)
             {
                 fd.Info.Defaults = new Expr?[n];

@@ -1272,6 +1272,7 @@ namespace SlimCs
                 do
                 {
                     if (CellParam(lam)) continue;
+                    if (Cur.Text == "params" && Cur.Kind != Tk.Literal) { Next(); lam.ParamsLast = true; }
                     TypeRef(out var pt, out var ptn);
                     var id = Next();
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
@@ -1563,6 +1564,7 @@ namespace SlimCs
                 do
                 {
                     if (CellParam(lam)) continue;
+                    if (Cur.Text == "params" && Cur.Kind != Tk.Literal) { Next(); lam.ParamsLast = true; }
                     TypeRef(out var pt, out var ptn);
                     var id = Next();
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
