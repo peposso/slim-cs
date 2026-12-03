@@ -78,10 +78,9 @@ namespace SlimCs
             return k;
         }
 
-        public static void Expand(List<Token> t)
+        /// <summary>Cuts out the generic type declarations (by name into types): where each was.</summary>
+        static List<(Decl D, int At)> CutGenericTypes(List<Token> t, Dictionary<string, Decl> types)
         {
-            var types = new Dictionary<string, Decl>();
-            var methods = new List<(Decl D, int At)>();
             // 1. generic type declarations: cut out (their copies go where they were)
             var typeAt = new List<(Decl D, int At)>();
             for (int i = 0; i + 2 < t.Count; i++)
@@ -106,8 +105,13 @@ namespace SlimCs
                 typeAt.Add((d, start));
                 i = start - 1;
             }
+            return typeAt;
+        }
+
+        /// <summary>Cuts out the generic methods (`Type Name&lt;T&gt;(...) [where ...] { ... }` / `=> ...;`) with where each was.</summary>
+        static void CutGenericMethods(List<Token> t, List<(Decl D, int At)> methods, HashSet<string> methodNames, List<(Decl D, int At)> typeAt)
+        {
             // 2. generic methods: `Type Name<T>(...) [where ...] { ... }` / `=> ...;`
-            var methodNames = new HashSet<string>();
             for (int i = 1; i + 2 < t.Count; i++)
             {
                 if (!(Id(t, i) && P(t, i + 1, "<"))) continue;
@@ -148,6 +152,15 @@ namespace SlimCs
                 for (int q = 0; q < typeAt.Count; q++) if (typeAt[q].At > start) typeAt[q] = (typeAt[q].D, typeAt[q].At - (end - start + 1));
                 i = start;
             }
+        }
+
+        public static void Expand(List<Token> t)
+        {
+            var types = new Dictionary<string, Decl>();
+            var methods = new List<(Decl D, int At)>();
+            var typeAt = CutGenericTypes(t, types);
+            var methodNames = new HashSet<string>();
+            CutGenericMethods(t, methods, methodNames, typeAt);
             if (types.Count == 0 && methods.Count == 0) return;
             // 3. type instances, to a fixed point (a copy may use more instances)
             var made = new Dictionary<string, List<List<Token>>>(); // instance name -> its type arguments
