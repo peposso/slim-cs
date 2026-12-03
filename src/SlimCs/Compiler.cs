@@ -1287,9 +1287,25 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         Type BindOfThrowExpr(ThrowExpr te)
         {
-            var tt = Bind(te.Value);
-            if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", te.Value.Pos);
+            CheckThrown(te.Value);
             return te.Type = TNull;
+        }
+
+        /// <summary>A thrown value: an Exception, null, or a script class deriving from one (its relay is thrown); true for that last.</summary>
+        bool CheckThrown(Expr value)
+        {
+            var tt = Bind(value);
+            bool scriptEx = tt is ScriptClassType tsc && tsc.Class.RelayFor(typeof(Exception)) != null;
+            if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull && !scriptEx) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", value.Pos);
+            return scriptEx;
+        }
+
+        /// <summary>Throw value (a script exception: its relay).</summary>
+        void EmitThrow(Expr value, int pos)
+        {
+            Emit(Op.Throw, CheckThrown(value) ? AnyAs(value, typeof(Exception)) : Any(value));
+            MarkPos(pos);
+            _ehOps = true;
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -1959,10 +1975,7 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         void IntoOfThrowExpr(ThrowExpr te, int dst, Type type, Expr e)
         {
-            Emit(Op.Throw, Any(te.Value));
-            MarkPos(te.Pos);
-            _ehOps = true;
-            return;
+            EmitThrow(te.Value, te.Pos);
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -2693,12 +2706,7 @@ namespace SlimCs
             }
             else
             {
-                var tt = Bind(th.Value);
-                bool scriptEx = tt is ScriptClassType tsc && tsc.Class.RelayFor(typeof(Exception)) != null; // (its relay is thrown)
-                if (!typeof(Exception).IsAssignableFrom(tt) && tt != TNull && !scriptEx) throw new SlimCsException($"throw できるのは Exception だけです ({Name(tt)})", th.Value.Pos);
-                Emit(Op.Throw, scriptEx ? AnyAs(th.Value, typeof(Exception)) : Any(th.Value));
-                MarkPos(th.Pos);
-                _ehOps = true;
+                EmitThrow(th.Value, th.Pos);
             }
             EndStatement();
         }

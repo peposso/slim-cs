@@ -1,0 +1,20 @@
+namespace SlimCs.Tests;
+
+/// <summary>Forms SlimCs's own sources use (docs/COMPAT_SELF.md): each as small as it gets.</summary>
+public class SelfHostGapTests
+{
+    const string U = "using System; using System.Collections.Generic; ";
+
+    [Theory]
+    [InlineData("class C { public List<int> L = null!; } string s = null; var c = new C { L = new List<int> { 4 } }; return c.L!.Count.ToString() + (s!?.Length ?? 0);", "10")]
+    [InlineData("var a = new string?[3]; a[1] = \"x\"; var b = new int?[2]; b[0] = 5; return a[1] + a.Length + b[0] + (b[1] == null ? \"n\" : \"v\");", "x35n")]
+    [InlineData("class C { int?[]? a = null; string[]? b = { \"q\" }; public string F() => (a == null ? \"0\" : \"1\") + b![0]; } return new C().F();", "0q")]
+    [InlineData("ref struct P { public int V; public P(int v) { V = v; } public int Twice() => V * 2; } return new P(4).Twice().ToString();", "8")]
+    [InlineData("Span<int> s = stackalloc int[3]; s[1] = 7; return (s[1] + s.Length).ToString();", "10")]
+    [InlineData("int n = 0; try { throw new InvalidOperationException(\"a\"); } catch (Exception e) when (e.Message == \"a\") { n = 1; } try { try { throw new Exception(\"b\"); } catch (Exception e) when (e.Message == \"a\") { n = 9; } } catch (Exception) { n += 10; } return n.ToString();", "11")]
+    [InlineData("class MyErr : Exception { public int Code; public MyErr(string m, int c) : base(m) { Code = c; } } string F(string s) => s ?? throw new MyErr(\"none\", 3); try { F(null); return \"no\"; } catch (MyErr e) { return e.Message + e.Code; }", "none3")]
+    [InlineData("class Outer { static int W(char c) => 1; struct In { public int P; public int W() => P + 5; public int Use() => W(); } public static int R() => new In { P = 1 }.Use(); } return Outer.R().ToString();", "6")]
+    [InlineData("string Hole(ReadOnlySpan<char> src) => $\"[{src.Slice(1, 2).ToString()}]\"; return Hole(\"abcd\");", "[bc]")]
+    [InlineData("int x = 3; return FormattableString.Invariant($\"v={x}\");", "v=3")]
+    public void Forms(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
+}

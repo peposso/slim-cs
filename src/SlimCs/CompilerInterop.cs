@@ -1088,6 +1088,18 @@ namespace SlimCs
                 c.Args.Insert(0, gto.Target);
                 c.Callee = new MemberExpr { Pos = gto.Pos, Target = new NameExpr { Pos = gto.Pos, Name = "SlimCs.ScriptRelays" }, Name = "TypeOf" };
             }
+            if (c.Callee is MemberExpr { Name: "Invariant", Target: NameExpr { Name: "FormattableString" or "System.FormattableString" } } fi && c.Args.Count == 1 && c.Args[0] is BinaryExpr or LitExpr or CallExpr)
+            {
+                // FormattableString.Invariant($"..."): the interpolated string itself (scripts make it a string; numbers in the current culture)
+                Snap(c);
+                c.Callee = new MemberExpr { Pos = fi.Pos, Target = new NameExpr { Pos = fi.Pos, Name = "System.String" }, Name = "Concat" };
+            }
+            if (c.Callee is MemberExpr { Name: "Slice" } ssl && (c.Args.Count == 1 || c.Args.Count == 2) && Bind(ssl.Target) == TString)
+            {
+                // s.Slice(a, n) of a ReadOnlySpan<char> (a string in scripts): Substring
+                Snap(c);
+                c.Callee = new MemberExpr { Pos = ssl.Pos, Target = ssl.Target, Name = "Substring" };
+            }
             if (c.Callee is MemberExpr { Name: "HasFlag" } hf && c.Args.Count == 1 && Bind(hf.Target) == TInt)
             {
                 // a script enum is an int: ScriptRanges.HasFlag(e, f)

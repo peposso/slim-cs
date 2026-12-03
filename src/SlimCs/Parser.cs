@@ -372,6 +372,9 @@ namespace SlimCs
             ExplicitImpls(t);
             NestedNames(t);
             var s = new ScanInfo { Interfaces = interfaces };
+            // `ref struct S`: a struct (stack-only is not checked)
+            for (int i = 1; i + 1 < t.Count; i++)
+                if (t[i].Kind == Tk.Ident && t[i].Text == "struct" && t[i - 1].Text == "ref" && t[i + 1].Kind == Tk.Ident) { t.RemoveAt(i - 1); i--; }
             // `struct S` (not readonly / ref): a class with value semantics
             for (int i = 0; i + 1 < t.Count; i++)
                 if (t[i].Kind == Tk.Ident && t[i].Text == "struct" && t[i + 1].Kind == Tk.Ident && !(i > 0 && t[i - 1].Text == "ref"))
@@ -933,7 +936,12 @@ namespace SlimCs
                     if (Cur.Kind == Tk.Ident) { v = Next().Text; Declared(v); }
                     Expect(")");
                 }
-                ts.Catches.Add((tn, v, Block(), cp));
+                Expr? filter = null;
+                if (Cur.Kind == Tk.Ident && Cur.Text == "when" && IsPunct(1, "(")) { Next(); Next(); filter = Expression(); Expect(")"); }
+                var cb = Block();
+                // catch (E e) when (c) { .. }: { if (!c) throw; .. } (a false filter rethrows: the try's later catches are not tried)
+                if (filter != null) cb.Body.Insert(0, new IfStmt { Pos = filter.Pos, Cond = new UnaryExpr { Pos = filter.Pos, Op = "!", Operand = filter }, Then = new ThrowStmt { Pos = filter.Pos } });
+                ts.Catches.Add((tn, v, cb, cp));
             }
             if (Accept("finally")) ts.Finally = Block();
             if (ts.Catches.Count == 0 && ts.Finally == null) throw new SlimCsException("catch か finally が必要です", Cur.Pos);
@@ -1883,7 +1891,7 @@ namespace SlimCs
                 if (k < 0) return -1;
                 if (Peek(k).Kind == Tk.Ident) k++;
                 if (IsPunct(k, ",")) { commas++; k++; continue; }
-                if (IsPunct(k, ")") && commas > 0) return SkipBrackets(SkipNullable(k + 1));
+                if (IsPunct(k, ")") && commas > 0) return SkipNullable(SkipBrackets(SkipNullable(k + 1)));
                 return -1;
             }
         }
@@ -1912,7 +1920,7 @@ namespace SlimCs
             k = SkipTypeArgs(a);
             if (k < 0) return -1;
             if (nested && k > a) while (IsPunct(k, ".") && Peek(k + 1).Kind == Tk.Ident) k += 2; // Dictionary<K, V>.KeyCollection
-            return SkipBrackets(SkipNullable(k));
+            return SkipNullable(SkipBrackets(SkipNullable(k)));
         }
 
         /// <summary>`Name.Name&lt;T, U&gt;` as a string the compiler resolves (no array suffix).</summary>
@@ -2269,10 +2277,11 @@ namespace SlimCs
         {
             type = null; name = null;
             if (Is("(")) { name = TupleTypeName(); return; }
-            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); }
+            if (Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) is Type kt) { Next(); type = ArraySuffix(AcceptNullable() ? NullableOf(kt) : kt); if (type.IsArray) AcceptNullable(); }
             else
             {
                 name = GenericName(nested: true) + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+                if (name.EndsWith("]", System.StringComparison.Ordinal)) AcceptNullable(); // T[]? (an array: a reference already)
                 if (name.IndexOf('[') < 0 && EnumType(name) is Type et) { type = et; name = ScanOf.Enums.ContainsKey(name) ? name : null; } // (a bare enum keeps its name: Expr.Enum; Kind[] is resolved by the compiler: ScriptEnumType)
             }
         }
@@ -2613,7 +2622,7 @@ namespace SlimCs
                 {
                     var h = (InterpHole)part;
                     var toks = new List<Token>(h.Tokens); // lexed with the string (positions in the source); a copy: the parser splits `>>` in its list
-                    var sub = new Parser(toks) { _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
+                    var sub = new Parser(toks) { _scan = ScanOf, _statics = _statics, _members = _members, _declared = _declared, _spans = _spans, _cells = _cells, _refs = _refs, _maxNesting = _maxNesting, _depth = _depth }; // the hole sees the same names
                     pe = sub.Expression();
                     if (sub.Cur.Kind != Tk.Eof) throw new SlimCsException($"補間文字列の中に '{sub.Cur.Text}' は書けません", sub.Cur.Pos);
                     if (h.Format != null) pe = Call(pe, "ToString", h.Format, h.Pos);
@@ -2705,6 +2714,7 @@ namespace SlimCs
         {
             while (Cur.Kind == Tk.Punct)
             {
+                if (Cur.Text == "!") { Next(); continue; } // x! (null-forgiving): nothing at run time
                 if (Cur.Text == "++" || Cur.Text == "--")
                 {
                     var op = Next();
@@ -2843,6 +2853,7 @@ namespace SlimCs
             // `new[] { ... }`: the element type comes from the initializer
             int tnPos = Cur.Pos;
             string tn = Is("[") ? "" : Is("(") ? TupleTypeName(arraySuffix: false) : Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName(nested: true);
+            if (tn != "" && Is("?") && (IsPunct(1, "[") || IsPunct(1, "("))) { Next(); tn += "?"; } // new string?[n] / new int?[n] (string? is string)
             if (Is("["))
             {
                 Next();
@@ -2888,6 +2899,8 @@ namespace SlimCs
                     return new LitExpr { Pos = tok.Pos, Value = tok.Value, Type = tok.Value?.GetType() ?? typeof(NullType) };
                 case Tk.Interp:
                     return Interpolated(tok);
+                case Tk.Keyword or Tk.Ident when tok.Text == "stackalloc":
+                    return ParseNew(tok); // stackalloc T[n]: an array (spans are arrays in scripts)
                 case Tk.Ident when tok.Text == "nameof" && Is("("):
                 {
                     Next();
@@ -2925,7 +2938,7 @@ namespace SlimCs
                 case Tk.Ident when ScanOf.Classes.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)) && !(_members != null && _members.Contains(tok.Text)):
                     Next();
                     { var mn = Next(); return StaticUse(tok.Text + "." + mn.Text, tok.Pos); } // a static member
-                case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)):
+                case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)) && !(_members != null && _members.Contains(tok.Text)): // (a member of the class hides an outer class's static)
                     return StaticUse(sname, tok.Pos);
                 case Tk.Ident when (tok.Text == "Activator" || tok.Text == "System") && ActivatorNew() is NewExpr an:
                     return an; // Activator.CreateInstance<T>() is new T() (T may be a script class)
