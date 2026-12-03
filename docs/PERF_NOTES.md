@@ -1789,3 +1789,5 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - **`RuntimeType.IsPointer` は安くない**: `PickExact` の 1/3。`IsSupported` がポインタを弾くので外した。
   - **割り当て**: `ParserGenerics.MethodTuples` の `Exists(x => SameArgs(x, args))` のクロージャが、走査するトークンごとに作られていた（ループ本体のスコープで作られる、16%）。`RenameMember` の `GetGenericArguments()`（メンバーのたびに配列）、`FindProperty` の `GetProperties()`。
 - 初回と定常の差（1.6 s と 0.42 s）は主に CoreCLR の段階的 JIT（5 回ほどで速くなる）。IL2CPP / Mono には無い差。
+- 続き（603e280）: `ResolveType` の結果をコンパイルごとに覚える（見つかった型だけ。クラス / using / 別名 / enum が増えたら消す）、`ScriptGenericType.Of` のキーを文字列から (型, 引数, 名前, 別名) の構造体に、`MethodTuples` の `Name<` 探しをリストごとの索引に（追記分だけ走査）、トークンのリストを 3 文字に 1 トークンで確保。割り当て 138 → 124 MB、定常 約 400 ms。
+- IL2CPP Win x64 の StbCompile（`-Base feabd84`、ABBA 7 回）: 105.6 → 104.8 ms（-0.8%、揺れの範囲）。今回効いた箇所（スクリプトのクラスの型判定、ジェネリックの展開、ロック）は大きなスクリプト・クラスの多いスクリプトでの話で、Stb（関数中心、約 5k 行）のコンパイルにはほぼ出てこない。
