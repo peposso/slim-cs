@@ -3,13 +3,13 @@
 SlimCs が中規模の普通の C# をどこまで受け付けるかの調査。[COMPAT_MINISCRIPT.md](COMPAT_MINISCRIPT.md) の続き。
 
 - 対象: [FaronBracy/RogueSharp](https://github.com/FaronBracy/RogueSharp)（MIT）の `RogueSharp/` 46 ファイル、約 7,000 行（コメント込み）。ローグライク向けのマップ生成・視界・経路探索・ダイス。
-- 方法: 全ファイルをつなげ、ドライバ（下）を足して `SlimScript.Compile` に渡す。同じドライバをネイティブでも動かし、結果を比べる。止まったら、SlimCs を直すか、ソースのコピーを書き換えて先へ進め、書き換えた箇所を記録した。
+- 方法: 全ファイルをつなげ、ドライバ（下）を足して `SlimScript.Compile` に渡す。同じドライバをネイティブでも動かし、結果を比べる。止まったら SlimCs を直した（最初の調査ではソースのコピーを書き換えて先へ進め、あとから SlimCs を直して書き換えをなくした）。
 
 ## 結果（2026-12-03 時点）
 
-- 下の 6 か所をソースで書き換えれば、コンパイルできて、結果がネイティブと一致する。コンパイルは約 350 ms。
+- ソースを書き換えずに、コンパイルできて、結果がネイティブと一致する。コンパイルは約 400 ms。
 - ドライバ: 部屋型のマップ（50×30、乱数の種を固定）と洞窟型のマップの生成、視界（`ComputeFov` / `AppendFov`）、経路探索 3 種（`PathFinder`、`DijkstraPathFinder`、`GoalMap`）、ダイス（`Dice.Roll` / `Dice.Parse`、不正な式の例外）、`WeightedPool`。結果をハッシュにまとめて比べる。
-- 速さ（.NET 10、2 回目以降の 7 回の最小値）: ネイティブ 9.7 ms、SlimCs 45 ms（4.7 倍）。
+- 速さ（.NET 10、2 回目以降の 7 回の最小値）: ネイティブ 10.6 ms、SlimCs 55 ms（5.1 倍）。2 次元配列の要素はインデクサの呼び出しなので、まだ速くしていない。
 
 ## SlimCs で直したもの
 
@@ -25,18 +25,18 @@ SlimCs が中規模の普通の C# をどこまで受け付けるかの調査。
 | 反復子（`yield`）の中にインライン展開された関数の `return` | 「反復子では return ではなく yield break」のエラー |
 | `Activator.CreateInstance<T>()`（T がスクリプトのクラス） | 実行時に `ScriptObject` を作ろうとして失敗。`new T()` にした |
 
-## ソースを書き換えたもの（未対応）
+## 最初の調査でソースを書き換え、あとで SlimCs で対応したもの
 
-| # | 書き方 | 箇所 | 書き換え |
+| # | 書き方 | 箇所 | 対応 |
 |---|---|---|---|
-| 1 | 型引数が 2 つ以上のジェネリックメソッド | `Map.Create<TMap, TCell>` | 削除（ドライバは 1 つの版を使う） |
-| 2 | LINQ のクエリ構文 | `DiceTerm.GetResults` の `from i in ... select new TermResult { ... }` | `.Select(i => ...)` |
-| 3 | 多次元配列（`int[,]`、`TCell[,]`） | `GoalMap`、`Map`（約 30 か所） | 配列の配列 |
-| 4 | インターフェースで宣言するジェネリックメソッド | `IMap.Clone<TMap>()` | 削除 |
-| 5 | スクリプトのメソッドの `params` | `GetCellsInRows` / `GetCellsInColumns`、`KnownSeriesRandom` | `params` を外し、呼び出し側で配列を作る |
-| 6 | ジェネリック型の中のジェネリックメソッド | `Map<TCell>.Clone<TMap>()` | 呼び出し側（`CaveMapCreationStrategy`）に非ジェネリックで移した |
+| 1 | 型引数が 2 つ以上のジェネリックメソッド | `Map.Create<TMap, TCell>` | 引数の型に出てくるジェネリック型のインスタンス（`IMapCreationStrategy<Map, Cell>`）から型引数の組を集めて展開 |
+| 2 | LINQ のクエリ構文 | `DiceTerm.GetResults` | 構文解析の前に、トークンの上でメソッド呼び出しに書き換える（`from` / `where` / `orderby` / `select`） |
+| 3 | 2 次元配列（`int[,]`、`TCell[,]`） | `GoalMap`、`Map`（約 30 か所） | `SlimCs.Array2<T>`（1 次元の配列と幅・高さ） |
+| 4 | インターフェースで宣言するジェネリックメソッド | `IMap.Clone<TMap>()` | 本体のない宣言も展開。型引数が引数に出てこないものは、呼び出しの型引数ごとに `Clone<Map>` という名前の版を作る |
+| 5 | スクリプトのメソッドの `params` | `GetCellsInRows` など | 呼び出しが要素を並べたら、配列にまとめて渡す |
+| 6 | ジェネリック型の中のジェネリックメソッド | `Map<TCell>.Clone<TMap>()` | 型の展開のあとで、その中のジェネリックメソッドも展開 |
 
 ## 次にやるとよいこと
 
-- ゲームのコードでよく使うものから対応する: 多次元配列（3）、`params`（5）、クエリ構文の単純な形（`from` / `where` / `select`、2）。
-- 1・4・6 はジェネリックメソッドの展開方法（型引数の組み合わせを、使われた箇所から集める）を見直す必要がある。
+- 速さ: 2 次元配列の要素の読み書きを命令にする（今はインデクサの呼び出し）。hostprof で重い呼び出しを調べる。
+- RogueSharp の付属テスト（RogueSharp.Test）も動かして、ドライバで通らない経路を確かめる。

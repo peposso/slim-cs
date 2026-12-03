@@ -51,4 +51,15 @@ public class RogueSharpGapTests
     [InlineData("var a = new int[2, 2]; try { a[2, 0] = 1; return \"no\"; } catch (IndexOutOfRangeException) { return \"oob\"; }", "oob")]
     [InlineData("double[,] w = new double[2, 3]; w[1, 2] = 1.5; double s = 0; foreach (var v in w) s += v; return s.ToString();", "1.5")]
     public void TwoDimensionalArrays(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + "using System.Linq; " + code)!.ToString());
+
+    [Theory]
+    // two type parameters, inferred from the generic type instances the parameters name
+    [InlineData("public interface IMake<TA, TB> { TA Make(TB b); } public class M : IMake<string, int> { public string Make(int b) => \"m\" + b; } public static class F { public static TA Run<TA, TB>(IMake<TA, TB> m, TB b) => m.Make(b); } return F.Run(new M(), 4);", "m4")]
+    // explicit type arguments of two
+    [InlineData("public static class F { public static string Pair<TA, TB>(TA a, TB b) => a + \"/\" + b; } return F.Pair<int, string>(1, \"x\") + F.Pair<string, int>(\"y\", 2);", "1/xy/2")]
+    // type parameters not in the parameters: a copy per call's type arguments
+    [InlineData("public static class F { public static string Name<T>() => typeof(T).Name; } return F.Name<int>() + F.Name<string>();", "Int32String")]
+    // a generic method of a generic class, and one an interface declares
+    [InlineData("public interface IBox<T> { TOut Conv<TOut>() where TOut : new(); } public class P { public int V = 5; } public class Box<T> : IBox<T> { public TOut Conv<TOut>() where TOut : new() => new TOut(); } IBox<int> b = new Box<int>(); return b.Conv<P>().V.ToString() + new Box<string>().Conv<P>().V;", "55")]
+    public void GenericMethods(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

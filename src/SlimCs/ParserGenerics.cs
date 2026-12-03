@@ -141,10 +141,11 @@ namespace SlimCs
                 }
                 int after = rp + 1;
                 int where = -1;
-                if (Id(t, after) && t[after].Text == "where") { where = after; while (after < t.Count && !P(t, after, "{") && !P(t, after, "=>")) after++; }
-                if (!P(t, after, "{") && !P(t, after, "=>")) continue;
+                if (Id(t, after) && t[after].Text == "where") { where = after; while (after < t.Count && !P(t, after, "{") && !P(t, after, "=>") && !P(t, after, ";")) after++; }
+                if (!P(t, after, "{") && !P(t, after, "=>") && !P(t, after, ";")) continue;
                 int end;
-                if (P(t, after, "{")) end = CloseBrace(t, after);
+                if (P(t, after, ";")) end = after; // an abstract / interface method: no body
+                else if (P(t, after, "{")) end = CloseBrace(t, after);
                 else { end = after; int pd = 0; while (end < t.Count && !(pd == 0 && P(t, end, ";"))) { if (P(t, end, "(") || P(t, end, "{") || P(t, end, "[")) pd++; else if (P(t, end, ")") || P(t, end, "}") || P(t, end, "]")) pd--; end++; } }
                 // the declaration starts after the previous `;` / `{` / `}` (modifiers, return type)
                 int start = i - 1;
@@ -171,60 +172,165 @@ namespace SlimCs
             var methodNames = new HashSet<string>();
             CutGenericMethods(t, methods, methodNames);
             if (types.Count == 0 && methods.Count == 0) return;
-            // 3. type instances, to a fixed point (a copy may use more instances)
+            // 3. type and method copies, to a fixed point (a copy may use more instances, and has its generic methods cut out)
             var made = new Dictionary<string, List<List<Token>>>(); // instance name -> its type arguments
             var order = new List<(string Name, Decl D)>();
             var copies = new Dictionary<Decl, List<Token>>();
-            Instances(t, types, made, order);
-            var argsSeen = new List<List<Token>>(); // every single type argument (generic methods are made for each)
-            for (int w = 0; w < order.Count; w++)
-            {
-                var (iname, d) = order[w];
-                var args = made[iname];
-                foreach (var a in args) if (!argsSeen.Exists(x => SameText(x, a))) argsSeen.Add(a);
-                var c = Substitute(d, args, iname);
-                Instances(c, types, made, order);
-                if (!copies.TryGetValue(d, out var list)) copies[d] = list = new List<Token>();
-                list.AddRange(c);
-            }
-            // 4. generic methods: one overload per type argument seen (T must be in the parameters, else just the first)
             var puts = new Dictionary<string, List<Token>>(); // a cut declaration's mark -> its copies
-            foreach (var (d, at) in methods)
+            var mangled = new HashSet<string>(); // "M<X>" copies of methods whose type parameters are not in their parameters
+            var argsSeen = new List<List<Token>>(); // every single type argument (one-parameter generic methods are made for each)
+            Instances(t, types, made, order);
+            for (int w = 0, mi = 0; ; )
             {
-                var all = new List<Token>();
-                if (d.Params.Count != 1) throw new SlimCsException($"型引数が 2 つ以上のジェネリックメソッド '{d.Name}' はまだ使えません", d.Tokens[d.NameAt].Pos);
-                bool inParams = false;
-                for (int k = d.NameAt + 1; k < d.Tokens.Count && !P(d.Tokens, k, ")"); k++) if (d.Tokens[k].Kind == Tk.Ident && d.Tokens[k].Text == d.Params[0]) inParams = true;
-                var targs = argsSeen.Count > 0 ? argsSeen : new List<List<Token>> { new List<Token> { new Token(Tk.Ident, "object", null, d.Tokens[d.NameAt].Pos) } };
-                foreach (var a in inParams ? targs : targs.GetRange(0, 1))
+                for (; w < order.Count; w++)
                 {
-                    var c = Substitute(d, new List<List<Token>> { a }, null);
+                    var (iname, d) = order[w];
+                    var args = made[iname];
+                    foreach (var a in args) if (!argsSeen.Exists(x => SameText(x, a))) argsSeen.Add(a);
+                    var c = Substitute(d, args, iname);
                     Instances(c, types, made, order);
-                    all.AddRange(c);
+                    CutGenericMethods(c, methods, methodNames); // (Map<Cell>.Clone<TMap>: a method of the copy)
+                    if (!copies.TryGetValue(d, out var list)) copies[d] = list = new List<Token>();
+                    list.AddRange(c);
                 }
-                puts[at] = all;
+                if (mi == methods.Count) break;
+                // 4. generic methods: a copy per type-argument list (MethodTuples)
+                for (; mi < methods.Count; mi++)
+                {
+                    var (d, at) = methods[mi];
+                    var lists = new List<List<Token>> { t };
+                    lists.AddRange(copies.Values);
+                    var all = new List<Token>();
+                    foreach (var (targs, name) in MethodTuples(d, lists, types, made, order, argsSeen))
+                    {
+                        var c = Substitute(d, targs, null, name);
+                        if (name != null) mangled.Add(name);
+                        Instances(c, types, made, order);
+                        all.AddRange(c);
+                    }
+                    puts[at] = all;
+                }
             }
-            // type instances made by the method copies
-            for (int w = 0; w < order.Count; w++)
-            {
-                var (iname, d) = order[w];
-                if (copies.TryGetValue(d, out var have) && ContainsName(have, iname)) continue;
-                var c = Substitute(d, made[iname], iname);
-                Instances(c, types, made, order);
-                if (!copies.TryGetValue(d, out var list)) copies[d] = list = new List<Token>();
-                list.AddRange(c);
-            }
-            // 5. put the copies where the declarations were (from the back: indexes stay right)
+            // 5. put the copies where the declarations were (a copy may hold marks of its own methods)
             foreach (var (d, at) in typeAt) puts[at] = copies.TryGetValue(d, out var c) ? c : new List<Token>();
-            for (int i = t.Count - 1; i >= 0; i--)
-                if (IsMark(t[i])) { var toks = puts[t[i].Text]; t.RemoveAt(i); t.InsertRange(i, toks); }
-            // 6. M<X>(...) calls of generic methods: the overload by argument types
+            for (bool any = true; any; )
+            {
+                any = false;
+                for (int i = t.Count - 1; i >= 0; i--)
+                    if (IsMark(t[i])) { var toks = puts[t[i].Text]; t.RemoveAt(i); t.InsertRange(i, toks); any = true; }
+            }
+            // 6. M<X>(...) calls of generic methods: the copy named "M<X>", else the overload by argument types
             for (int i = 0; i + 1 < t.Count; i++)
                 if (Id(t, i) && methodNames.Contains(t[i].Text) && P(t, i + 1, "<"))
                 {
                     int close = CloseAngle(t, i + 1);
-                    if (close > 0 && P(t, close + 1, "(")) t.RemoveRange(i + 1, close - i);
+                    if (close < 0 || !P(t, close + 1, "(")) continue;
+                    var name = t[i].Text + "<" + Text(t, i + 2, close - 1) + ">";
+                    if (mangled.Contains(name)) { var pos = t[i].Pos; t.RemoveRange(i, close - i + 1); t.Insert(i, new Token(Tk.Ident, name, null, pos)); }
+                    else t.RemoveRange(i + 1, close - i);
                 }
+        }
+
+        /// <summary>
+        /// The type-argument lists to copy generic method d for, each with the copy's name (null: d's own name, an overload).
+        /// - its type parameters all in its parameters: overloads (the call picks one by its argument types, Compiler.PickScriptOverload)
+        ///   for the lists `M&lt;X, ...&gt;(` calls name, and one parameter: every type argument the source uses; more: those of the generic
+        ///   type instances its parameters name (`Create&lt;TMap, TCell&gt;(IMapCreationStrategy&lt;TMap, TCell&gt; s)`: IMapCreationStrategy&lt;Map, Cell&gt;);
+        /// - else (`T Get&lt;T&gt;()`): a copy named "M&lt;X&gt;" for each list a call names (the call goes to it), else one overload of the first type argument.
+        /// </summary>
+        static List<(List<List<Token>> Args, string? Name)> MethodTuples(Decl d, List<List<Token>> lists, Dictionary<string, Decl> types,
+            Dictionary<string, List<List<Token>>> made, List<(string Name, Decl D)> order, List<List<Token>> argsSeen)
+        {
+            int n = d.Params.Count;
+            var explicitArgs = new List<List<List<Token>>>();
+            foreach (var l in lists)
+                for (int i = 0; i + 1 < l.Count; i++)
+                {
+                    if (!(Id(l, i) && l[i].Text == d.Name && P(l, i + 1, "<"))) continue;
+                    int close = CloseAngle(l, i + 1);
+                    if (close < 0 || !P(l, close + 1, "(")) continue;
+                    var args = SplitArgs(l, i + 2, close);
+                    if (args.Count == n && !explicitArgs.Exists(x => SameArgs(x, args))) explicitArgs.Add(args);
+                }
+            // where each type parameter appears in the parameter list
+            int pend = d.NameAt + 1, depth = 0;
+            for (; pend < d.Tokens.Count; pend++) { if (P(d.Tokens, pend, "(")) depth++; else if (P(d.Tokens, pend, ")") && --depth == 0) break; }
+            bool inParams = true;
+            foreach (var tp in d.Params)
+            {
+                bool found = false;
+                for (int k = d.NameAt + 1; k < pend && !found; k++) found = d.Tokens[k].Kind == Tk.Ident && d.Tokens[k].Text == tp;
+                inParams &= found;
+            }
+            var r = new List<(List<List<Token>>, string?)>();
+            if (!inParams)
+            {
+                foreach (var a in explicitArgs) r.Add((a, d.Name + "<" + JoinArgs(a) + ">"));
+                if (r.Count == 0 && n == 1)
+                    r.Add((new List<List<Token>> { argsSeen.Count > 0 ? argsSeen[0] : new List<Token> { new Token(Tk.Ident, "object", null, d.Tokens[d.NameAt].Pos) } }, null));
+                return r;
+            }
+            var lists2 = new List<List<List<Token>>>(explicitArgs);
+            void Add(List<List<Token>> a) { if (!lists2.Exists(x => SameArgs(x, a))) lists2.Add(a); }
+            if (n == 1) foreach (var a in argsSeen) Add(new List<List<Token>> { a });
+            else
+            {
+                // `G<T1, U>` in the parameters: the type parameters from each instance of G
+                for (int k = d.NameAt + 1; k < pend; k++)
+                {
+                    if (!(Id(d.Tokens, k) && P(d.Tokens, k + 1, "<"))) continue;
+                    int close = CloseAngle(d.Tokens, k + 1);
+                    if (close < 0) continue;
+                    var pat = SplitArgs(d.Tokens, k + 2, close);
+                    foreach (var (iname, gd) in order)
+                    {
+                        if (gd.Name != d.Tokens[k].Text || gd.Params.Count != pat.Count) continue;
+                        var ia = made[iname];
+                        var bound = new List<Token>?[n];
+                        bool ok = true;
+                        for (int j = 0; j < pat.Count && ok; j++)
+                        {
+                            int tp = pat[j].Count == 1 ? d.Params.IndexOf(pat[j][0].Text) : -1;
+                            if (tp >= 0) { if (bound[tp] != null && !SameText(bound[tp]!, ia[j])) ok = false; else bound[tp] = ia[j]; }
+                            else if (!SameText(pat[j], ia[j])) ok = false;
+                        }
+                        if (ok && Array.TrueForAll(bound, x => x != null)) Add(new List<List<Token>>(bound!));
+                    }
+                }
+            }
+            if (lists2.Count == 0) lists2.Add(new List<List<Token>>(Array.ConvertAll(new int[n], _ => new List<Token> { new Token(Tk.Ident, "object", null, d.Tokens[d.NameAt].Pos) })));
+            foreach (var a in lists2) r.Add((a, null));
+            return r;
+        }
+
+        /// <summary>The comma-separated type arguments in l[from, to) (nested &lt;&gt; kept together).</summary>
+        static List<List<Token>> SplitArgs(List<Token> l, int from, int to)
+        {
+            var args = new List<List<Token>>();
+            var cur = new List<Token>();
+            int depth = 0;
+            for (int k = from; k < to; k++)
+            {
+                if (P(l, k, "<")) depth++; else if (P(l, k, ">")) depth--;
+                if (depth == 0 && P(l, k, ",")) { args.Add(cur); cur = new List<Token>(); continue; }
+                cur.Add(l[k]);
+            }
+            args.Add(cur);
+            return args;
+        }
+
+        static bool SameArgs(List<List<Token>> a, List<List<Token>> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (!SameText(a[i], b[i])) return false;
+            return true;
+        }
+
+        static string JoinArgs(List<List<Token>> a)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < a.Count; i++) { if (i > 0) sb.Append(','); foreach (var x in a[i]) sb.Append(x.Text); }
+            return sb.ToString();
         }
 
         static bool SameText(List<Token> a, List<Token> b)
@@ -232,12 +338,6 @@ namespace SlimCs
             if (a.Count != b.Count) return false;
             for (int i = 0; i < a.Count; i++) if (a[i].Text != b[i].Text) return false;
             return true;
-        }
-
-        static bool ContainsName(List<Token> t, string name)
-        {
-            for (int i = 0; i + 1 < t.Count; i++) if ((t[i].Text == "class" || t[i].Text == "struct" || t[i].Text == "interface") && t[i + 1].Text == name) return true;
-            return false;
         }
 
         /// <summary>`Name&lt;args&gt;` of the generic types in t: the single token "Name&lt;args&gt;" (new ones go to made / order).</summary>
@@ -271,12 +371,13 @@ namespace SlimCs
         }
 
         /// <summary>A copy of d with its type parameters replaced by args; a type gets the name iname (its own bare name too: constructors).</summary>
-        static List<Token> Substitute(Decl d, List<List<Token>> args, string? iname)
+        static List<Token> Substitute(Decl d, List<List<Token>> args, string? iname, string? rename = null)
         {
             var r = new List<Token>();
             for (int k = 0; k < d.Tokens.Count; k++)
             {
                 var x = d.Tokens[k];
+                if (rename != null && k == d.NameAt) { r.Add(new Token(Tk.Ident, rename, null, x.Pos)); continue; } // a method copy's own name ("M<X>")
                 if (iname != null && k == d.NameAt)
                 {
                     r.Add(new Token(Tk.Ident, iname, null, x.Pos));
