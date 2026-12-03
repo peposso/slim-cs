@@ -32,6 +32,7 @@ namespace SlimCs
         public Type?[]? RefAt; // per parameter: the element type of an out / ref parameter's cell (its declared type, not erased) // per parameter: the first of a span's three (Compiler.ExpandSpanArgs)
         public bool ParamsLast; // the last parameter is `params T[]` (Compiler.ExpandParams)
         public Expr?[]? Defaults; // per parameter: the default value (null: required)
+        public string[]? ParamNames; // for named arguments (Compiler.PlaceNamed)
         public LambdaExpr? InlineBlock; // a small `{ ... }` body: calls compile a fresh copy of it in place (Compiler.InlineBlockCall)
         public LambdaExpr? InlineLam; // `=> expr` that only reads its parameters: calls compile a copy of it in place
         public int Entry;

@@ -86,6 +86,31 @@ namespace SlimCs
         // open generic host type (IEqualityComparer<>) -> its open generic relay (EqualityComparerRelay<>)
         internal readonly Dictionary<Type, Type> OpenRelays = new Dictionary<Type, Type>();
 
+        // built in (CollectionRelays.cs), for every engine and SlimScript.Compile: class X : List<T> / HashSet<T> / Dictionary<K, V>
+        static readonly Dictionary<Type, Type> BuiltinOpen = new Dictionary<Type, Type>
+        {
+            [typeof(System.Collections.Generic.List<>)] = typeof(ListRelay<>),
+            [typeof(System.Collections.Generic.HashSet<>)] = typeof(HashSetRelay<>),
+            [typeof(System.Collections.Generic.Dictionary<,>)] = typeof(DictionaryRelay<,>),
+        };
+        static readonly Dictionary<Type, (int Id, Type Relay)> BuiltinClosed = new Dictionary<Type, (int, Type)>();
+
+        /// <summary>A built-in relay of t (List&lt;X&gt; and the like), or null.</summary>
+        internal static (int Id, Type Relay)? BuiltinRelayOf(Type t)
+        {
+            var real = t is ScriptGenericType sg ? sg.UnderlyingSystemType : t;
+            if (!real.IsGenericType || !BuiltinOpen.TryGetValue(real.GetGenericTypeDefinition(), out var open)) return null;
+            lock (BuiltinClosed)
+            {
+                if (BuiltinClosed.TryGetValue(real, out var r)) return r;
+                Type closed;
+                try { closed = open.MakeGenericType(real.GetGenericArguments()); }
+                catch (ArgumentException) { return null; }
+                BuiltinClosed[real] = r = (ScriptRelays.Add(closed, (o, a) => MakeRelay(closed, o, a)), closed);
+                return r;
+            }
+        }
+
         /// <summary>
         /// Registers the relay TRelay for script classes that list TBase as their base (a host class, abstract or not, or a
         /// host interface): make(scriptObject, baseConstructorArguments) returns it (<see cref="IScriptRelay"/>). The script sees
@@ -146,7 +171,7 @@ namespace SlimCs
             if (Relays.TryGetValue(t, out var r)) return r;
             var real = t is ScriptGenericType sg ? sg.UnderlyingSystemType : t;
             if (Relays.TryGetValue(real, out r)) return r; // (IPair<P> of a script class: closed over its runtime IPair<ScriptObject>, one per engine)
-            if (!real.IsGenericType || !OpenRelays.TryGetValue(real.GetGenericTypeDefinition(), out var open)) return null;
+            if (!real.IsGenericType || !OpenRelays.TryGetValue(real.GetGenericTypeDefinition(), out var open)) return BuiltinRelayOf(real);
             Type closed;
             try { closed = open.MakeGenericType(real.GetGenericArguments()); }
             catch (ArgumentException) { return null; } // (a constraint the base allows and the relay does not)

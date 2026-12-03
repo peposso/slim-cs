@@ -1217,6 +1217,8 @@ namespace SlimCs
                     return si.Type = TInt;
                 case LambdaExpr lam:
                     return lam.Type = lam.DelegateType ??= NaturalLambdaType(lam);
+                case NamedArgExpr nae:
+                    throw new SlimCsException($"名前付き引数 {nae.Name}: はこの呼び出しでは使えません", nae.Pos);
                 case RefArgExpr ra:
                     if (ra.Operand == null) throw new SlimCsException("out の変数の宣言は、メソッドの引数にだけ書けます", ra.Pos);
                     return ra.Type = Bind(ra.Operand);
@@ -1233,7 +1235,7 @@ namespace SlimCs
                 case IsExpr ie:
                     return BindIs(ie);
                 case TypeExpr te:
-                    te.T ??= ResolveTypeOrThrow(te.TName!, te.Pos);
+                    te.T ??= !te.Default && te.TName!.Contains("`") && ResolveType(te.TName) is { IsGenericTypeDefinition: true } gd ? gd : ResolveTypeOrThrow(te.TName!, te.Pos); // typeof(List<>)
                     return te.Type = te.Default ? te.T : typeof(Type);
                 case HoleExpr h:
                     return h.Type!;
@@ -1501,7 +1503,7 @@ namespace SlimCs
         Type BindIs(IsExpr ie)
         {
             var ot = Bind(ie.Operand);
-            var t = ie.T ??= ResolveTypeOrThrow(ie.TName!, ie.Pos);
+            var t = ie.T ??= ie.TName == null ? ot : ResolveTypeOrThrow(ie.TName, ie.Pos); // (no type: `{ .. } m`, m of the operand's type)
             if (ot == TVoid || IsMarker(ot)) throw new SlimCsException("値のない式です", ie.Pos);
             if (ie.As)
             {
@@ -1511,7 +1513,7 @@ namespace SlimCs
             }
             if (ie.DeclName != null)
             {
-                if (!IsRef(ot)) throw new SlimCsException($"is で変数に受けられるのは参照型の値だけです ({Name(ot)})", ie.Pos);
+                if (!IsRef(ot) && !ie.Var) throw new SlimCsException($"is で変数に受けられるのは参照型の値だけです ({Name(ot)})", ie.Pos);
                 // locals live below the temps: a declaration after temps were taken would overlap them
                 if (_val != _localVal || _ref != _localRef) throw new SlimCsException("ここでは is の変数は使えません (先に変数を宣言します)", ie.Pos);
                 ie.Decl = Declare(ie.DeclName, t, ie.Pos);
@@ -1525,6 +1527,7 @@ namespace SlimCs
             var t = ie.T!;
             if (dst < 0) dst = Temp(ie.Type!);
             if (ie.As) { Emit(Op.AsRef, dst, Any(ie.Operand), PoolIndex(t)); return; }
+            if (ie.Var) { IntoAs(ie.Operand, ie.Decl!.Slot, ot); EmitConst(dst, true, TBool); return; }
             if (!IsRef(ot))
             {
                 // a value's type is known: evaluate the operand for its effects, the answer is a constant
@@ -2693,12 +2696,56 @@ namespace SlimCs
             var brk = new Label();
             Label? def = null;
             var entries = new Label[sw.Sections.Count];
+            var decls = new (string Name, Type Type, int Slot)?[sw.Sections.Count]; // a section's pattern variable
             for (int i = 0; i < entries.Length; i++)
             {
                 entries[i] = new Label();
                 foreach (var lab in sw.Sections[i].Labels)
                 {
                     if (lab == null) { def = entries[i]; continue; }
+                    if (lab is PatternLabel pl)
+                    {
+                        pl.Hole.Slot = local.Slot; pl.Hole.Type = vt;
+                        if (pl.Decl == null && pl.Guard == null && pl.Test != null)
+                        {
+                            if (Bind(pl.Test) != TBool) throw new SlimCsException("このパターンは値と比べられません", pl.Pos);
+                            Jump(pl.Test, true, entries[i]);
+                            EndStatement();
+                            continue;
+                        }
+                        var next = new Label();
+                        if (pl.Test != null)
+                        {
+                            if (Bind(pl.Test) != TBool) throw new SlimCsException("このパターンは値と比べられません", pl.Pos);
+                            Jump(pl.Test, false, next);
+                        }
+                        int m = PushScope();
+                        if (pl.Decl != null)
+                        {
+                            var dt = pl.DeclType == null ? vt : ResolveTypeOrThrow(pl.DeclType, pl.Pos);
+                            if (sw.Sections[i].Labels.Count > 1) throw new SlimCsException("変数を宣言する case は 1 つのセクションに 1 つだけです", pl.Pos);
+                            int slot = local.Slot;
+                            if (pl.DeclType != null && !IsRef(dt) && dt != vt)
+                            {
+                                // case int i: on an object: i is its own local, unboxed once the test passed
+                                var own = Declare("$case" + _hidden++, dt, pl.Pos);
+                                IntoAs(new CastExpr { Pos = pl.Pos, Operand = pl.Hole, To = dt }, own.Slot, dt);
+                                slot = own.Slot;
+                            }
+                            Alias(pl.Decl, dt, slot);
+                            decls[i] = (pl.Decl, dt, slot);
+                        }
+                        if (pl.Guard != null)
+                        {
+                            if (Bind(pl.Guard) != TBool) throw new SlimCsException("when の条件は bool でなければなりません", pl.Guard.Pos);
+                            Jump(pl.Guard, false, next);
+                        }
+                        PopAliases(m);
+                        EmitJump(Op.Jmp, entries[i]);
+                        Mark(next);
+                        EndStatement();
+                        continue;
+                    }
                     Jump(new BinaryExpr { Pos = lab.Pos, Op = "==", Left = new NameExpr { Pos = lab.Pos, Name = name }, Right = lab }, true, entries[i]);
                     EndStatement();
                 }
@@ -2708,7 +2755,14 @@ namespace SlimCs
             for (int i = 0; i < entries.Length; i++)
             {
                 Mark(entries[i]);
-                foreach (var x in sw.Sections[i].Body) Statement(x);
+                if (decls[i] is (string dn, Type dty, int dslot))
+                {
+                    int m = PushScope();
+                    Alias(dn, dty, dslot);
+                    foreach (var x in sw.Sections[i].Body) Statement(x);
+                    PopScope(m);
+                }
+                else foreach (var x in sw.Sections[i].Body) Statement(x);
             }
             _loops.RemoveAt(_loops.Count - 1);
             Mark(brk);

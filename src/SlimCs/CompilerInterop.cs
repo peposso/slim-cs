@@ -1072,8 +1072,71 @@ namespace SlimCs
             return best;
         }
 
+        static bool HasNamed(CallExpr c)
+        {
+            foreach (var a in c.Args) if (a is NamedArgExpr) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// f(a, name: v, ...): the arguments in the parameters' order (names: the parameters'), the ones left out from defaults
+        /// (defaultOf: null when a parameter has none). False when a name or a required parameter does not fit.
+        /// </summary>
+        static bool PlaceNamed(List<Expr> args, IList<string> names, Func<int, Expr?> defaultOf, out List<Expr> placed)
+        {
+            var at = new Expr?[names.Count];
+            placed = new List<Expr>();
+            int k = 0;
+            for (; k < args.Count && !(args[k] is NamedArgExpr); k++) { if (k >= at.Length) return false; at[k] = args[k]; }
+            for (; k < args.Count; k++)
+            {
+                if (!(args[k] is NamedArgExpr na)) return false; // (positional after named: not handled)
+                int i = names.IndexOf(na.Name);
+                if (i < 0 || at[i] != null) return false;
+                at[i] = na.Value;
+            }
+            int last = at.Length - 1;
+            while (last >= 0 && at[last] == null && defaultOf(last) != null) last--; // trailing defaults: left out (the call fills them)
+            for (int i = 0; i <= last; i++)
+            {
+                var e = at[i] ?? defaultOf(i);
+                if (e == null) return false;
+                placed.Add(e);
+            }
+            return true;
+        }
+
+        /// <summary>A script function's call with named arguments: in its parameters' order.</summary>
+        void NamedToScript(CallExpr c, LambdaInfo f, int skip)
+        {
+            if (!HasNamed(c) || f.ParamNames == null) return;
+            var names = new List<string>(f.ParamNames);
+            if (!PlaceNamed(c.Args, names, i => f.Defaults != null && i < f.Defaults.Length ? f.Defaults[i] : null, out var placed))
+                throw new SlimCsException("名前付き引数が引数に合いません", c.Pos);
+            Snap(c); c.Args.Clear(); c.Args.AddRange(placed);
+        }
+
+        /// <summary>A host method's call with named arguments: the first overload whose parameter names take them, in its order.</summary>
+        void NamedToHost(CallExpr c, IEnumerable<MethodBase> methods, int skip)
+        {
+            if (!HasNamed(c)) return;
+            foreach (var m in methods)
+            {
+                var ps = m.GetParameters();
+                var names = new List<string>(); for (int i = 0; i < skip; i++) names.Add("\0this" + i);
+                foreach (var p in ps) names.Add(p.Name ?? "");
+                if (PlaceNamed(c.Args, names, i => i >= skip && ps[i - skip].IsOptional ? DefaultArg(ps[i - skip]) : null, out var placed))
+                {
+                    Snap(c); c.Args.Clear(); c.Args.AddRange(placed);
+                    return;
+                }
+            }
+            throw new SlimCsException("名前付き引数が引数に合いません", c.Pos);
+        }
+
         Type BindCall(CallExpr c)
         {
+            if (HasNamed(c) && c.Callee is NameExpr nfn && !_overloads.ContainsKey(nfn.Name) && _locals.TryGetValue(nfn.Name, out var nfl) && nfl.Func is LambdaInfo nf) NamedToScript(c, nf, 0);
             RewriteCallee(c);
             if (!(c.Callee is MemberExpr callee) || Bind(callee) != TMethodGroup) return BindInvoke(c); // d(args) == d.Invoke(args)
             return BindMethodCall(c, callee);
@@ -1142,6 +1205,12 @@ namespace SlimCs
                     Snap(c);
                     c.Callee = new MemberExpr { Pos = bm.Pos, Target = new MemberExpr { Pos = bm.Pos, Target = self, Name = brf }, Name = "Base" + bm.Name };
                 }
+                else if (Bind(self) is ScriptClassType rbt2 && rbt2.Class.Base?.MethodOwner(bm.Name) == null && RelayMember(rbt2, bm.Name) is string brf2)
+                {
+                    // base.M(..) of a relay without BaseM (a collection's Add: not virtual): the relay's own M
+                    Snap(c);
+                    c.Callee = new MemberExpr { Pos = bm.Pos, Target = new MemberExpr { Pos = bm.Pos, Target = self, Name = brf2 }, Name = bm.Name };
+                }
                 else
                 {
                     if (!(Bind(self) is ScriptClassType bt) || bt.Class.Base?.MethodOwner(bm.Name) is not ScriptType bo)
@@ -1172,6 +1241,7 @@ namespace SlimCs
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
                 c.Callee = new NameExpr { Pos = sm.Pos, Name = owner.Name + "." + sm.Name };
+                if (HasNamed(c) && !_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var nml) && nml.Func is LambdaInfo nmf) NamedToScript(c, nmf, 1);
                 // default arguments before the branches copy them (each override gets every argument)
                 if (!_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var vl) && vl.Func?.Defaults is Expr?[] vdefs)
                     for (int i = c.Args.Count; i < vdefs.Length && vdefs[i] != null; i++) c.Args.Add(vdefs[i]!);
@@ -1262,6 +1332,7 @@ namespace SlimCs
             MethodInfo? method = null;
             var savedOwner = _pickOwner;
             _pickOwner = g.IsStatic ? null : callee.Target.Type; // instance methods: the receiver's type un-erases lambda parameter types (LambdaScore)
+            if (g.Extensions == null && HasNamed(c)) NamedToHost(c, MethodsNamed(g.DeclaringType!, flags, callee.Name), 0);
             if (g.Extensions == null)
                 method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, c.Args), c.Args);
             _pickOwner = savedOwner;

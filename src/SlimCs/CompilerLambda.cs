@@ -707,6 +707,8 @@ namespace SlimCs
                 if (lam.Params[i].Name.EndsWith("`r", System.StringComparison.Ordinal) && lam.Params[i].TypeName is string rtn && rtn.StartsWith("SlimCs.Ref<", System.StringComparison.Ordinal))
                     (fd.Info.RefAt ??= new Type?[n])[i] = ResolveTypeOrThrow(rtn.Substring(11, rtn.Length - 12), lam.Params[i].Pos);
             fd.Info.ParamsLast = lam.ParamsLast;
+            fd.Info.ParamNames = new string[n];
+            for (int i = 0; i < n; i++) { var pn = lam.Params[i].Name; int q = pn.IndexOf('`'); fd.Info.ParamNames[i] = q < 0 ? pn : pn.Substring(0, q); }
             if (lam.Defaults != null)
             {
                 fd.Info.Defaults = new Expr?[n];
@@ -1103,7 +1105,7 @@ namespace SlimCs
                 if (b == cd.BaseClass || _classes.ContainsKey(b)) continue;
                 Type? ht = null;
                 try { ht = ResolveType(b); } catch (SlimCsException) { }
-                if (ht != null && _engine != null && _engine.RelayOf(ht) is { } rel) own.Add((rel.Relay, "`relay" + own.Count, rel.Id)); // (the field: the relay's type)
+                if (ht != null && (_engine != null ? _engine.RelayOf(ht) : SlimScript.BuiltinRelayOf(ht)) is { } rel) own.Add((rel.Relay, "`relay" + own.Count, rel.Id)); // (the field: the relay's type)
                 else if (ht == typeof(Exception)) own.Add((typeof(ScriptExceptionRelay), "`relay" + own.Count, ScriptExceptionRelay.Id)); // (built in: no engine needed)
             }
             if (own.Count == 0)

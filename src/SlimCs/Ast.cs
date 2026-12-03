@@ -101,7 +101,7 @@ namespace SlimCs
     internal sealed class IsExpr : Expr
     {
         public Expr Operand = null!; public Type? T; public string? TName;
-        public bool As, Not; public string? DeclName; public Local? Decl;
+        public bool As, Not, Var; public string? DeclName; public Local? Decl; // Var: `var x` in a pattern (always true, x: the value)
     }
     /// <summary>`typeof(T)` / `default(T)`.</summary>
     internal sealed class TypeExpr : Expr { public Type? T; public string? TName; public bool Default; }
@@ -143,6 +143,16 @@ namespace SlimCs
         public BlockStmt Try = null!;
         public List<(string? TypeName, string? Var, BlockStmt Body, int Pos)> Catches = new List<(string?, string?, BlockStmt, int)>();
         public BlockStmt? Finally;
+    }
+    /// <summary>
+    /// A switch statement's pattern label (`case T x when c:`, `case var x:`, `case > 3:`): Test is on Hole (the switch's value; null:
+    /// `var x`), Decl names Hole's slot (a reference type, or the value's own type) for Guard and the section's statements.
+    /// </summary>
+    /// <summary>`name: value` in a call's arguments: the call puts it at that parameter (Compiler.PlaceNamed).</summary>
+    internal sealed class NamedArgExpr : Expr { public string Name = ""; public Expr Value = null!; }
+    internal sealed class PatternLabel : Expr
+    {
+        public HoleExpr Hole = null!; public Expr? Test, Guard; public string? Decl, DeclType;
     }
     internal sealed class SwitchStmt : Stmt
     {

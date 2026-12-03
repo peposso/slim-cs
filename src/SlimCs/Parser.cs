@@ -907,7 +907,7 @@ namespace SlimCs
                 var labels = new List<Expr?>();
                 while (Is("case") || (Is("default") && IsPunct(1, ":")))
                 {
-                    if (Next().Text == "case") labels.Add(Expression()); else labels.Add(null);
+                    if (Next().Text == "case") labels.Add(CaseLabel()); else labels.Add(null);
                     Expect(":");
                 }
                 if (labels.Count == 0) throw new SlimCsException("case か default が必要です", Cur.Pos);
@@ -921,6 +921,38 @@ namespace SlimCs
             }
             Next();
             return sw;
+        }
+
+        /// <summary>
+        /// A case label: a constant (an expression compared with ==), or a pattern (PatternLabel): `T x`, a bare type of a keyword /
+        /// a script class, `var x`, a value pattern (`> 3`, `not null`), each with `when c`.
+        /// </summary>
+        Expr CaseLabel()
+        {
+            int pos = Cur.Pos;
+            var hole = new HoleExpr { Pos = pos };
+            var pl = new PatternLabel { Pos = pos, Hole = hole };
+            if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && Peek(1).Kind == Tk.Ident && (IsPunct(2, ":") || IsWhen(2))) { Next(); pl.Decl = Next().Text; }
+            else if (PropPattern(hole, ":", out var ppt, out var ppd, out var ppdt)) { pl.Test = ppt; pl.Decl = ppd; pl.DeclType = ppdt; }
+            else if (TypePattern(out var tt, out var tn, out var name, ":"))
+            {
+                pl.Test = new IsExpr { Pos = pos, Operand = hole, T = tt, TName = tn };
+                if (name != null) { pl.Decl = name; pl.DeclType = tn ?? tt!.FullName; }
+            }
+            else if (!Is("(") && !(Cur.Kind == Tk.Literal && !IsPatWord(1)) && (IsValuePattern() || Cur.Kind == Tk.Ident && Cur.Text == "not")) pl.Test = PatOr(hole); // ((1) * 8 + 2), "x": constants
+            else
+            {
+                var e = Expression();
+                bool more = Cur.Kind == Tk.Ident && (Cur.Text == "or" || Cur.Text == "and");
+                if (!IsWhen(0) && !more) return e;
+                Expr r = new BinaryExpr { Pos = pos, Op = "==", Left = hole, Right = e };
+                // case A or B: the rest are patterns of the value too
+                while (Cur.Kind == Tk.Ident && Cur.Text == "and") { var o = Next(); r = new BinaryExpr { Pos = o.Pos, Op = "&&", Left = r, Right = PatNot(hole) }; }
+                while (Cur.Kind == Tk.Ident && Cur.Text == "or") { var o = Next(); r = new BinaryExpr { Pos = o.Pos, Op = "||", Left = r, Right = PatAnd(hole) }; }
+                pl.Test = r;
+            }
+            if (IsWhen(0)) { Next(); pl.Guard = Expression(); }
+            return pl;
         }
 
         /// <summary>`try { } catch (T e) { } finally { }`.</summary>
@@ -1696,7 +1728,8 @@ namespace SlimCs
                     }
                     SkipAttributes();
                     bool isStatic = false, isConst = false, isVirtual = false;
-                    while (Cur.Kind == Tk.Ident && (Modifiers.Contains(Cur.Text) || Cur.Text == "static" || Cur.Text == "const"))
+                    while (Cur.Kind == Tk.Ident && (Modifiers.Contains(Cur.Text) || Cur.Text == "static" || Cur.Text == "const")
+                        || Cur.Kind == Tk.Keyword && Cur.Text == "new" && (Peek(1).Kind == Tk.Ident || Peek(1).Kind == Tk.Keyword)) // new: hides a base member
                     {
                         var mt = Next();
                         if (mt.Text == "virtual" || mt.Text == "override" || mt.Text == "abstract") isVirtual = true;
@@ -2363,8 +2396,40 @@ namespace SlimCs
                         left = new BinaryExpr { Pos = kw.Pos, Op = not ? "!=" : "==", Left = left, Right = new LitExpr { Pos = Next().Pos, Value = null, Type = typeof(NullType) } };
                         continue;
                     }
+                    if (kw.Text == "is" && Is("{"))
+                    {
+                        // x is { P: .. } [m]
+                        ElemTypePattern(left, out var pt);
+                        left = not ? new UnaryExpr { Pos = kw.Pos, Op = "!", Operand = pt } : pt;
+                        continue;
+                    }
                     var ie = new IsExpr { Pos = kw.Pos, Operand = left, As = kw.Text == "as", Not = not };
                     TypeRef(out ie.T, out ie.TName);
+                    if (kw.Text == "is" && !not && Is("{"))
+                    {
+                        // x is T { P: .. } [m]: x is T m && m.P .. (no name: through a cast of x)
+                        int bp = _p;
+                        int depth = 0;
+                        do { if (Is("{")) depth++; else if (Is("}")) depth--; _p++; } while (depth > 0 && Cur.Kind != Tk.Eof);
+                        if (Cur.Kind == Tk.Ident && Cur.Text != "when" && Cur.Text != "and" && Cur.Text != "or") ie.DeclName = Cur.Text;
+                        int after = ie.DeclName != null ? _p + 1 : _p;
+                        _p = bp;
+                        Expr subj = ie.DeclName != null ? new NameExpr { Pos = kw.Pos, Name = ie.DeclName } : new CastExpr { Pos = kw.Pos, Operand = left, To = ie.T!, ToName = ie.TName };
+                        if (ie.DeclName != null) Declared(ie.DeclName);
+                        var props = PropTest(subj);
+                        _p = after;
+                        left = new BinaryExpr { Pos = kw.Pos, Op = "&&", Left = ie, Right = props };
+                        continue;
+                    }
+                    if (!ie.As && Cur.Kind == Tk.Ident && (Cur.Text == "or" || Cur.Text == "and"))
+                    {
+                        // x is int or long, x is not A and not B: the rest are patterns of x too
+                        Expr r = ie;
+                        while (Cur.Kind == Tk.Ident && Cur.Text == "and") { var o = Next(); r = new BinaryExpr { Pos = o.Pos, Op = "&&", Left = r, Right = PatNot(left) }; }
+                        while (Cur.Kind == Tk.Ident && Cur.Text == "or") { var o = Next(); r = new BinaryExpr { Pos = o.Pos, Op = "||", Left = r, Right = PatAnd(left) }; }
+                        left = r;
+                        continue;
+                    }
                     if (!ie.As && !not && Cur.Kind == Tk.Ident) ie.DeclName = Next().Text;
                     left = ie;
                     continue;
@@ -2396,6 +2461,7 @@ namespace SlimCs
                 Expr? test = null; string? decl = null, declType = null;
                 if (Cur.Kind == Tk.Ident && Cur.Text == "_" && (IsPunct(1, "=>") || IsWhen(1))) Next();
                 else if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && Peek(1).Kind == Tk.Ident && (IsPunct(2, "=>") || IsWhen(2))) { Next(); decl = Next().Text; }
+                else if (PropPattern(hole, "=>", out var ppt, out var ppd, out var ppdt)) { test = ppt; decl = ppd; declType = ppdt; }
                 else if (TypePattern(out var tt, out var tn, out var name))
                 {
                     var ie = new IsExpr { Pos = pos, Operand = hole, T = tt, TName = tn };
@@ -2423,7 +2489,7 @@ namespace SlimCs
         /// A type pattern at the cursor: `T name` (then =>, when), or a bare `T` that is a keyword type or a script class
         /// (other names are values: Color.Red). Leaves the cursor where it was when it is not one.
         /// </summary>
-        bool TypePattern(out Type? type, out string? typeName, out string? name)
+        bool TypePattern(out Type? type, out string? typeName, out string? name, string end = "=>")
         {
             type = null; typeName = null; name = null;
             int at = _p, depth = _depth;
@@ -2432,8 +2498,8 @@ namespace SlimCs
             if (!(Cur.Kind == Tk.Ident || keyword) || Cur.Kind == Tk.Literal) return false;
             try { TypeRef(out type, out typeName); }
             catch (SlimCsException) { _p = at; _depth = depth; return false; }
-            if (Cur.Kind == Tk.Ident && Cur.Text != "when" && Cur.Text != "and" && Cur.Text != "or" && (IsPunct(1, "=>") || IsWhen(1))) { name = Next().Text; return true; }
-            if ((Is("=>") || IsWhen(0)) && (keyword || ScanOf.Classes.Contains(first))) return true;
+            if (Cur.Kind == Tk.Ident && Cur.Text != "when" && Cur.Text != "and" && Cur.Text != "or" && (IsPunct(1, end) || IsWhen(1))) { name = Next().Text; return true; }
+            if ((Is(end) || IsWhen(0)) && (keyword || ScanOf.Classes.Contains(first))) return true;
             _p = at; _depth = depth; type = null; typeName = null;
             return false;
         }
@@ -2447,6 +2513,160 @@ namespace SlimCs
             return t.Kind == Tk.Punct && (t.Text == "<" || t.Text == ">" || t.Text == "<=" || t.Text == ">=" || t.Text == "-");
         }
         bool IsPatWord(int k) => Peek(k).Kind == Tk.Ident && (Peek(k).Text == "and" || Peek(k).Text == "or");
+
+        /// <summary>
+        /// `{ P: pattern, Q: pattern }` (at `{`): s is not null and s.P matches, s.Q matches (s: re-read for each). `{ }`: not null.
+        /// </summary>
+        Expr PropTest(Expr s)
+        {
+            int pos = Expect("{").Pos;
+            Expr all = new BinaryExpr { Pos = pos, Op = "!=", Left = s, Right = new LitExpr { Pos = pos, Value = null, Type = typeof(NullType) } };
+            while (!Is("}"))
+            {
+                var name = Next();
+                if (name.Kind != Tk.Ident) throw new SlimCsException("プロパティ名が必要です", name.Pos);
+                Expect(":");
+                var t = PatOr(new MemberExpr { Pos = name.Pos, Target = s, Name = name.Text });
+                all = new BinaryExpr { Pos = name.Pos, Op = "&&", Left = all, Right = t };
+                if (!Accept(",")) break;
+            }
+            Expect("}");
+            return all;
+        }
+
+        /// <summary>`T { ... }` at the cursor (or `{ ... }`): s is a T and its properties match; the cursor stays when it is not one.</summary>
+        bool TypedProps(Expr s, out Expr test, out Type? type, out string? typeName)
+        {
+            test = null!; type = null; typeName = null;
+            if (Is("{")) { test = PropTest(s); return true; }
+            if (!(Cur.Kind == Tk.Ident || Cur.Kind == Tk.Keyword)) return false;
+            int at = _p, depth = _depth;
+            try { TypeRef(out type, out typeName); }
+            catch (SlimCsException) { _p = at; _depth = depth; type = null; typeName = null; return false; }
+            if (!Is("{")) { _p = at; _depth = depth; type = null; typeName = null; return false; }
+            int pos = Cur.Pos;
+            var cast = new CastExpr { Pos = pos, Operand = s, To = type!, ToName = typeName };
+            test = new BinaryExpr { Pos = pos, Op = "&&", Left = new IsExpr { Pos = pos, Operand = s, T = type, TName = typeName }, Right = PropTest(cast) };
+            return true;
+        }
+
+        /// <summary>`typeof(List&lt;&gt;)`, `typeof(Dictionary&lt;,&gt;)`: the definition's name ("List`1"), past it; null (cursor kept) otherwise.</summary>
+        string? UnboundGeneric()
+        {
+            int k = 0;
+            var name = new System.Text.StringBuilder();
+            while (Peek(k).Kind == Tk.Ident)
+            {
+                name.Append(Peek(k).Text);
+                if (Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == ".") { name.Append('.'); k += 2; continue; }
+                break;
+            }
+            if (name.Length == 0 || !(Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "<")) return null;
+            int n = 1, j = k + 2;
+            while (Peek(j).Kind == Tk.Punct && Peek(j).Text == ",") { n++; j++; }
+            if (!(Peek(j).Kind == Tk.Punct && Peek(j).Text == ">")) return null;
+            _p += j + 1;
+            return name + "`" + n;
+        }
+
+        bool PatEnd(int k)
+        {
+            var t = Peek(k);
+            return t.Kind == Tk.Punct && (t.Text == "," || t.Text == "}" || t.Text == ")" || t.Text == "=>" || t.Text == ":" || t.Text == "&&" || t.Text == "||")
+                || t.Kind == Tk.Ident && (t.Text == "and" || t.Text == "or" || t.Text == "when") || t.Kind == Tk.Eof;
+        }
+
+        /// <summary>
+        /// A type in a pattern (inside `{ P: .. }`, after and / or): `{ .. }`, `T { .. } [m]`, `T m` (m declared: an IsExpr), a bare `T`
+        /// of a keyword or a script class. The cursor stays when it is not one.
+        /// </summary>
+        bool ElemTypePattern(Expr s, out Expr test)
+        {
+            test = null!;
+            if (Is("{"))
+            {
+                int ppos = Cur.Pos;
+                test = PropTest(s);
+                if (Cur.Kind == Tk.Ident && !PatEnd(0))
+                {
+                    // { .. } m: m is the value, of its own type
+                    var name = Next().Text; Declared(name);
+                    test = new BinaryExpr { Pos = ppos, Op = "&&", Left = test, Right = new IsExpr { Pos = ppos, Operand = s, DeclName = name } };
+                }
+                return true;
+            }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "_" && PatEnd(1)) { test = new LitExpr { Pos = Next().Pos, Value = true, Type = typeof(bool) }; return true; }
+            if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && Peek(1).Kind == Tk.Ident && PatEnd(2))
+            {
+                int vp = Next().Pos; var vn = Next().Text; Declared(vn);
+                test = new IsExpr { Pos = vp, Operand = s, DeclName = vn, Var = true };
+                return true;
+            }
+            if (!(Cur.Kind == Tk.Ident || Cur.Kind == Tk.Keyword) || Cur.Kind == Tk.Ident && (Cur.Text == "not" || Cur.Text == "_")) return false;
+            int at = _p, depth = _depth, pos = Cur.Pos;
+            bool keyword = Cur.Kind == Tk.Keyword; string first = Cur.Text;
+            if (keyword && TypeKeyword(first) is Type kt && IsPunct(1, "?") && !PatEnd(2))
+            {
+                // x is float ? a : b: float, then the conditional
+                Next();
+                test = new IsExpr { Pos = pos, Operand = s, T = kt };
+                return true;
+            }
+            Type? t; string? tn;
+            try { TypeRef(out t, out tn); }
+            catch (SlimCsException) { _p = at; _depth = depth; return false; }
+            if (Is("{"))
+            {
+                int bp = _p, d = 0;
+                do { if (Is("{")) d++; else if (Is("}")) d--; _p++; } while (d > 0 && Cur.Kind != Tk.Eof);
+                string? decl = Cur.Kind == Tk.Ident && !PatEnd(0) ? Cur.Text : null;
+                int after = decl != null ? _p + 1 : _p;
+                _p = bp;
+                if (decl != null) Declared(decl);
+                var ie = new IsExpr { Pos = pos, Operand = s, T = t, TName = tn, DeclName = decl };
+                var props = PropTest(decl != null ? new NameExpr { Pos = pos, Name = decl } : new CastExpr { Pos = pos, Operand = s, To = t!, ToName = tn });
+                _p = after;
+                test = new BinaryExpr { Pos = pos, Op = "&&", Left = ie, Right = props };
+                return true;
+            }
+            if (Cur.Kind == Tk.Ident && !PatEnd(0) && PatEnd(1))
+            {
+                var name = Next().Text; Declared(name);
+                test = new IsExpr { Pos = pos, Operand = s, T = t, TName = tn, DeclName = name };
+                return true;
+            }
+            if (PatEnd(0) && (keyword || ScanOf.Classes.Contains(first)))
+            {
+                test = new IsExpr { Pos = pos, Operand = s, T = t, TName = tn };
+                return true;
+            }
+            _p = at; _depth = depth;
+            return false;
+        }
+
+        /// <summary>A switch arm / case label `T { ... } [name]` / `{ ... } [name]` (then end or when): name is the subject's (a reference type).</summary>
+        bool PropPattern(Expr hole, string end, out Expr test, out string? decl, out string? declType)
+        {
+            decl = declType = null;
+            if (!TypedProps(hole, out test, out var t, out var tn)) return false;
+            if (Cur.Kind == Tk.Ident && Cur.Text != "when" && (IsPunct(1, end) || IsWhen(1))) { decl = Next().Text; declType = t == null && tn == null ? null : tn ?? t!.FullName; }
+            return true;
+        }
+
+        /// <summary>At `(`: a comma inside it at its own depth (a tuple, not a parenthesized pattern).</summary>
+        bool TupleAhead()
+        {
+            int depth = 0;
+            for (int k = 0; ; k++)
+            {
+                var t = Peek(k);
+                if (t.Kind == Tk.Eof) return false;
+                if (t.Kind != Tk.Punct) continue;
+                if (t.Text == "(" || t.Text == "[" || t.Text == "{") depth++;
+                else if (t.Text == ")" || t.Text == "]" || t.Text == "}") { if (--depth == 0) return false; }
+                else if (t.Text == "," && depth == 1) return true;
+            }
+        }
 
         Expr PatOr(Expr x)
         {
@@ -2466,6 +2686,25 @@ namespace SlimCs
         {
             int pos = Cur.Pos;
             if (Cur.Kind == Tk.Ident && Cur.Text == "not") { Next(); return new UnaryExpr { Pos = pos, Op = "!", Operand = PatNot(x) }; }
+            if (ElemTypePattern(x, out var pt)) return pt; // { P: .. } / T { P: .. } [m] / T m / T
+            if (Is("(") && TupleAhead())
+            {
+                // (p1, p2, ...): a positional pattern of a tuple, x.Item1 matching p1 and so on (`_`: anything)
+                Next();
+                Expr? all = null;
+                for (int i = 0; ; i++)
+                {
+                    if (Cur.Kind == Tk.Ident && Cur.Text == "_" && (IsPunct(1, ",") || IsPunct(1, ")"))) Next();
+                    else
+                    {
+                        var t = PatOr(new MemberExpr { Pos = Cur.Pos, Target = x, Name = "Item" + (i + 1) });
+                        all = all == null ? t : new BinaryExpr { Pos = t.Pos, Op = "&&", Left = all, Right = t };
+                    }
+                    if (!Accept(",")) break;
+                }
+                Expect(")");
+                return all ?? new LitExpr { Pos = pos, Value = true, Type = typeof(bool) };
+            }
             if (Accept("(")) { var e = PatOr(x); Expect(")"); return e; }
             string op = "==";
             if (Cur.Kind == Tk.Punct && (Cur.Text == "<" || Cur.Text == ">" || Cur.Text == "<=" || Cur.Text == ">=")) op = Next().Text;
@@ -2578,6 +2817,22 @@ namespace SlimCs
                 if (Cur.Kind == Tk.Ident && IsPunct(1, "="))
                 {
                     var name = Next(); Next();
+                    if (Accept("{"))
+                    {
+                        // Args = { a, b }: Add calls on the member's own collection
+                        while (!Is("}"))
+                        {
+                            int ep = Cur.Pos;
+                            var add = new CallExpr { Pos = ep, Callee = new MemberExpr { Pos = ep, Target = new MemberExpr { Pos = pos, Target = hole, Name = name.Text }, Name = "Add" } };
+                            if (Accept("{")) { do add.Args.Add(Expression()); while (Accept(",")); Expect("}"); }
+                            else add.Args.Add(Expression());
+                            n.Init.Add(add);
+                            if (!Accept(",")) break;
+                        }
+                        Expect("}");
+                        if (!Accept(",")) break;
+                        continue;
+                    }
                     n.Init.Add(new AssignExpr { Pos = pos, Op = "=", Target = new MemberExpr { Pos = pos, Target = hole, Name = name.Text }, Value = Expression() });
                 }
                 else if (Is("["))
@@ -2774,6 +3029,7 @@ namespace SlimCs
 
         Expr Argument()
         {
+            if (Cur.Kind == Tk.Ident && IsPunct(1, ":")) { var nt = Next(); Next(); return new NamedArgExpr { Pos = nt.Pos, Name = nt.Text, Value = Argument() }; }
             if (!(Cur.Kind == Tk.Keyword && (Cur.Text == "ref" || Cur.Text == "out" || Cur.Text == "in"))) return Expression();
             var mod = Next();
             var ra = new RefArgExpr { Pos = mod.Pos, Mod = mod.Text };
@@ -2961,6 +3217,7 @@ namespace SlimCs
                 {
                     Next();
                     var te = new TypeExpr { Pos = tok.Pos, Default = tok.Text == "default" };
+                    if (!te.Default && UnboundGeneric() is string ug) { te.TName = ug; Expect(")"); return te; }
                     TypeRef(out te.T, out te.TName);
                     Expect(")");
                     return te;

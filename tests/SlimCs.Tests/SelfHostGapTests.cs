@@ -31,4 +31,39 @@ public class SelfHostGapTests
     [InlineData("ulong v = 5; return (v <= int.MaxValue ? \"i\" : \"x\") + (v <= long.MaxValue ? \"l\" : \"x\");", "il")]
     [InlineData("decimal m; ReadOnlySpan<char> t = \"1.5\"; return decimal.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out m) ? m.ToString(System.Globalization.CultureInfo.InvariantCulture) : \"no\";", "1.5")]
     public void CharSpans(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
+
+    // switch statements with patterns: case T x [when c], case T, case var x, value patterns; constants keep ==
+    [Theory]
+    [InlineData("class A {} class B : A { public int V = 3; } class C : A {} string F(A a) { switch (a) { case B b when b.V > 5: return \"big\"; case B b: return \"B\" + b.V; case C: return \"C\"; default: return \"?\"; } } return F(new B()) + F(new C()) + F(null);", "B3C?")]
+    [InlineData("string F(object o) { switch (o) { case string s: return \"s\" + s; case int i when i > 100: return \"I\" + i; case int i: return \"i\" + (i + 1); case null: return \"null\"; default: return \"?\"; } } return F(\"x\") + F(41) + F(500) + F(null) + F(2.0);", "sxi42I500null?")]
+    [InlineData("string F(int n) { switch (n) { case < 0: return \"neg\"; case 0: return \"zero\"; case > 0 and < 10: return \"small\"; default: return \"big\"; } } return F(-1) + F(0) + F(5) + F(50);", "negzerosmallbig")]
+    [InlineData("string F(int n) { switch (n) { case 1: return \"one\"; case var x when x > 5: return \"big\" + x; } return \"none\"; } return F(1) + F(9) + F(3);", "onebig9none")]
+    [InlineData("int s = 0; foreach (object o in new object[] { 1, \"ab\", 2 }) { switch (o) { case int i: s += i; break; case string t: s += t.Length * 10; continue; } s += 100; } return s.ToString();", "223")]
+    [InlineData("int F(int a, int b) { switch (a * 8 + b) { case ((1) * 8 + (2)): return 12; case 3 * 8: return 30; default: return 0; } } return (F(1, 2) + F(3, 0)).ToString();", "42")]
+    public void SwitchPatterns(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
+
+    // named arguments: script functions, script methods, host methods (in any order; the rest from defaults)
+    [Theory]
+    [InlineData("string F(int a, int b = 2, bool top = false) => a + \",\" + b + \",\" + top; return F(1, top: true) + \"|\" + F(b: 5, a: 3);", "1,2,True|3,5,False")]
+    [InlineData("class C { public int K = 10; public string M(int x, bool flag = false, int y = 7) => (K + x) + \",\" + flag + \",\" + y; } var c = new C(); return c.M(1, y: 3) + \"|\" + c.M(x: 2, flag: true);", "11,False,3|12,True,7")]
+    [InlineData("return string.Join(values: new[] { \"a\", \"b\" }, separator: \"-\") + \"|\" + Math.Round(2.567, digits: 1) + \"|\" + \"abc\".IndexOf(value: 'c', startIndex: 1);", "a-b|2.6|2")]
+    public void NamedArguments(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
+
+    // property / positional / type-or patterns, `new` members, member collection initializers, typeof(G<>), collection bases (relays)
+    const string PE = "class E {} class M : E { public string Name = \"\"; public E T; } class N : E { public string Name = \"\"; } ";
+    [Theory]
+    [InlineData(PE + "E e = new M { Name = \"Add\", T = new N { Name = \"u\" } }; return (e is M { Name: \"Add\" or \"Sub\" } m && m.T is N { Name: \"u\" }).ToString() + (e is N { Name: \"Add\" });", "TrueFalse")]
+    [InlineData("var l = new List<int> { 1 }; List<int> z = null; return (l is { Count: > 0 }).ToString() + (z is { Count: > 0 }) + (z is not { });", "TrueFalseTrue")]
+    [InlineData(PE + "string F(E e) => e switch { M { Name: \"a\" } m => \"Ma\" + m.Name, M { T: N } => \"MN\", { } => \"some\", _ => \"null\" }; return F(new M { Name = \"a\" }) + F(new M { T = new N() }) + F(new N()) + F(null);", "MaaMNsomenull")]
+    [InlineData(PE + "string F(E e) { switch (e) { case M { Name: \"a\" } m: return \"Ma\" + m.Name; case N { Name: string q }: return \"N\" + q; default: return \"?\"; } } return F(new M { Name = \"a\" }) + F(new N { Name = \"z\" }) + F(new M());", "MaaNz?")]
+    [InlineData(PE + "E e = new M { T = new N { Name = \"k\" } }; string r = \"\"; if (e is M { T: N { Name: var nm } n, Name: _ } && n.Name == \"k\") r = nm; return r;", "k")]
+    [InlineData("class B { public List<string> Body = new List<string> { \"q\" }; } object o = new B(); return (o is B { Body: { Count: 1 } b } && b[0] == \"q\").ToString();", "True")]
+    [InlineData("string F(string op, int n) => (op, n) switch { (\"+\", 2) => \"add\", (\"-\", _) => \"sub\", (_, > 2) => \"many\", _ => \"?\" }; return F(\"+\", 2) + F(\"-\", 1) + F(\"*\", 5) + F(\"*\", 1);", "addsubmany?")]
+    [InlineData("object a = 3L, b = \"s\", c = 2.0f; return (a is int or long).ToString() + (b is int or long) + (c is double or float ? \"f\" : \"n\") + (b is not int and not long);", "TrueFalsefTrue")]
+    [InlineData("enum K { A, B, C } string F(K k, string t) { switch (k) { case K.A or K.B when t == \"x\": return \"ab-x\"; case K.A or K.B: return \"ab\"; default: return \"c\"; } } return F(K.A, \"x\") + F(K.B, \"y\") + F(K.C, \"x\");", "ab-xabc")]
+    [InlineData("return typeof(Nullable<>).MakeGenericType(typeof(int)).Name + typeof(Dictionary<,>).Name + typeof(System.Collections.Generic.List<>).IsGenericTypeDefinition;", "Nullable`1Dictionary`2True")]
+    [InlineData("class C { public List<int> L = new List<int>(); public Dictionary<string, int> D = new Dictionary<string, int>(); public int X; } var c = new C { X = 1, L = { 2, 3 }, D = { { \"a\", 4 } } }; return c.X + \",\" + c.L.Count + c.L[1] + \",\" + c.D[\"a\"];", "1,23,4")]
+    [InlineData("class Scoped : HashSet<string> { public List<string> Log = new List<string>(); public Scoped() { } public Scoped(IEnumerable<string> o) : base(o) { } public new bool Add(string n) { if (!base.Add(n)) return false; Log.Add(n); return true; } } var a = new Scoped { \"this\" }; a.Add(\"x\"); a.Add(\"x\"); var b = new Scoped(a); b.Add(\"y\"); HashSet<string> h = b; return a.Count + \",\" + a.Log.Count + \",\" + b.Count + b.Contains(\"x\") + \",\" + h.Contains(\"y\") + b.Log.Count;", "2,2,3True,True1")]
+    [InlineData("class Stack2 : List<int> { public int Top => this[Count - 1]; public void Push(int v) => Add(v); } var s = new Stack2(); s.Push(3); s.Push(5); return s.Top + \",\" + s.Count;", "5,2")]
+    public void Patterns(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

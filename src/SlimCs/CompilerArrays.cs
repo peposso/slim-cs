@@ -37,6 +37,12 @@ namespace SlimCs
                 if (ist.Class.MethodOwner("get_Item") == null) throw new SlimCsException("この インデクサには get がありません", ix.Pos);
                 return ix.Type = Bind(ix.ScriptGet);
             }
+            if (tt is ScriptClassType rst && RelayMember(rst, "Item") is string rf)
+            {
+                // x[i] of a class deriving from a host collection: its relay's indexer (the relay is the same object to the host)
+                ix.Target = new MemberExpr { Pos = ix.Pos, Target = ix.Target, Name = rf };
+                tt = Bind(ix.Target);
+            }
             if (tt.IsArray)
             {
                 if (tt.GetArrayRank() != 1 || ix.Args.Count != 1) throw new SlimCsException("配列は 1 次元だけです", ix.Pos);

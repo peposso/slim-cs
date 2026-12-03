@@ -92,6 +92,9 @@ namespace SlimCs
                 case MemberExpr x:
                     if (x.Target != null) into.Add(x.Target);
                     break;
+                case NamedArgExpr x:
+                    if (x.Value != null) into.Add(x.Value);
+                    break;
                 case NewArrayExpr x:
                     if (x.Size != null) into.Add(x.Size);
                     if (x.Init != null) foreach (var e in x.Init) if (e != null) into.Add(e);
@@ -106,6 +109,11 @@ namespace SlimCs
                     if (x.Target != null) into.Add(x.Target);
                     if (x.Hole != null) into.Add(x.Hole);
                     if (x.Access != null) into.Add(x.Access);
+                    break;
+                case PatternLabel x:
+                    if (x.Hole != null) into.Add(x.Hole);
+                    if (x.Test != null) into.Add(x.Test);
+                    if (x.Guard != null) into.Add(x.Guard);
                     break;
                 case RefArgExpr x:
                     if (x.Operand != null) into.Add(x.Operand);
