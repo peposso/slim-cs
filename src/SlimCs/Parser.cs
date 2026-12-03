@@ -1822,21 +1822,33 @@ namespace SlimCs
 
         int SkipBrackets(int k)
         {
-            while (Peek(k).Kind == Tk.Punct && Peek(k).Text == "[" && Peek(k + 1).Kind == Tk.Punct && Peek(k + 1).Text == "]") k += 2;
-            return k;
+            while (true)
+            {
+                if (IsPunct(k, "[") && IsPunct(k + 1, "]")) k += 2;
+                else if (IsPunct(k, "[") && IsPunct(k + 1, ",") && IsPunct(k + 2, "]")) k += 3; // T[,]
+                else return k;
+            }
         }
 
         Type ArraySuffix(Type t)
         {
-            while (Is("[") && Peek(1).Kind == Tk.Punct && Peek(1).Text == "]") { _p += 2; t = t.MakeArrayType(); }
-            return t;
+            while (true)
+            {
+                if (Is("[") && IsPunct(1, "]")) { _p += 2; t = t.MakeArrayType(); }
+                else if (Is("[") && IsPunct(1, ",") && IsPunct(2, "]")) { _p += 3; t = typeof(Array2<>).MakeGenericType(t); } // T[,]
+                else return t;
+            }
         }
 
         string ArraySuffixName()
         {
             var s = "";
-            while (Is("[") && Peek(1).Kind == Tk.Punct && Peek(1).Text == "]") { _p += 2; s += "[]"; }
-            return s;
+            while (true)
+            {
+                if (Is("[") && IsPunct(1, "]")) { _p += 2; s += "[]"; }
+                else if (Is("[") && IsPunct(1, ",") && IsPunct(2, "]")) { _p += 3; s += "[,]"; } // (Compiler.ResolveType: Array2<T>)
+                else return s;
+            }
         }
 
         /// <summary>Index after `&lt;type, ...&gt;` starting at Peek(k), or -1. Only type-like tokens may appear inside.</summary>
@@ -2836,6 +2848,14 @@ namespace SlimCs
                 Next();
                 var na = new NewArrayExpr { Pos = tok.Pos };
                 if (!Is("]")) na.Size = Expression();
+                if (na.Size != null && Accept(","))
+                {
+                    // new T[w, h]: a two-dimensional array (Array2<T>)
+                    var n2 = new NewExpr { Pos = tnPos, TypeName = "SlimCs.Array2<" + tn + ">" };
+                    n2.Args.Add(na.Size); n2.Args.Add(Expression());
+                    Expect("]");
+                    return n2;
+                }
                 Expect("]");
                 na.ElemTypeName = tn + ArraySuffixName();
                 if (Accept("{"))

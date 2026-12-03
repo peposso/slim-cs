@@ -46,7 +46,7 @@ namespace SlimCs
         {
             if (_nopFn == IntPtr.Zero)
             {
-                if (BuiltinHintsNever) BuiltinHints.All(); // keeps the common shapes compiled into players
+                if (BuiltinHintsNever) { BuiltinHints.All(); Array2Keep.All(); } // keeps the common shapes compiled into players
                 Nop(IntPtr.Zero);
                 _nopMi = typeof(PtrInvokers).GetMethod(nameof(Nop), BindingFlags.NonPublic | BindingFlags.Static)!.MethodHandle.Value;
                 _nopFn = *(IntPtr*)_nopMi;

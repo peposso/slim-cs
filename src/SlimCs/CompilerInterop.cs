@@ -323,6 +323,7 @@ namespace SlimCs
                 return at != null && _delegateDefaults.ContainsKey(name) ? ScriptGenericType.Of(ScriptTypes.Erase(at), at is ScriptGenericType asg ? asg.Args : at.GetGenericArguments(), null, name) : at; // (its defaults: DelegateDefaults)
             }
             if (name.EndsWith("[]", System.StringComparison.Ordinal)) return ResolveTypeArg(name.Substring(0, name.Length - 2))?.MakeArrayType(); // (Kind[]: remembers Kind)
+            if (name.EndsWith("[,]", System.StringComparison.Ordinal)) return ResolveType("SlimCs.Array2<" + name.Substring(0, name.Length - 3) + ">"); // T[,]
             if (name.EndsWith("?", System.StringComparison.Ordinal))
             {
                 // T?: Nullable<T> of a value type (a reference type stays itself)

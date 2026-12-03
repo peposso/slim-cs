@@ -41,4 +41,14 @@ public class RogueSharpGapTests
     [InlineData("object[] os = { 1, 2 }; return (from int i in os select i + 1).Sum().ToString();", "5")]
     [InlineData("var r = (from x in new[] { 1, 2, 3 } select (from y in new[] { 10, 20 } select x * y).Sum()).ToList(); return string.Join(\",\", r);", "30,60,90")]
     public void QuerySyntax(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + "using System.Linq; " + code)!.ToString());
+
+    [Theory]
+    [InlineData("var a = new int[3, 4]; for (int x = 0; x < 3; x++) for (int y = 0; y < 4; y++) a[x, y] = x * 10 + y; return (a[2, 3] + a.GetLength(0) * 1000 + a.GetLength(1) * 100 + a.Length * 10000).ToString();", "123423")]
+    [InlineData("int[,] a = new int[2, 2]; a[1, 0] += 5; a[1, 0]++; return a[1, 0].ToString();", "6")]
+    [InlineData("class C { public int V; } var g = new C[2, 3]; g[1, 2] = new C { V = 7 }; g[1, 2].V += 1; return (g[1, 2].V + (g[0, 0] == null ? 100 : 0)).ToString();", "108")]
+    [InlineData("class M<T> where T : new() { T[,] cells; public M(int w, int h) { cells = new T[w, h]; for (int x = 0; x < w; x++) for (int y = 0; y < h; y++) cells[x, y] = new T(); } public T Get(int x, int y) => cells[x, y]; } class Cell { public int X = 3; } return new M<Cell>(2, 2).Get(1, 1).X.ToString();", "3")]
+    [InlineData("var a = new string[2, 2]; a[0, 1] = \"b\"; a[1, 0] = \"c\"; return string.Join(\",\", a.Select(s => s ?? \"-\"));", "-,b,c,-")]
+    [InlineData("var a = new int[2, 2]; try { a[2, 0] = 1; return \"no\"; } catch (IndexOutOfRangeException) { return \"oob\"; }", "oob")]
+    [InlineData("double[,] w = new double[2, 3]; w[1, 2] = 1.5; double s = 0; foreach (var v in w) s += v; return s.ToString();", "1.5")]
+    public void TwoDimensionalArrays(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + "using System.Linq; " + code)!.ToString());
 }
