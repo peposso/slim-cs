@@ -67,5 +67,13 @@ public class SelfHostGapTests
     [InlineData("class Stack2 : List<int> { public int Top => this[Count - 1]; public void Push(int v) => Add(v); } var s = new Stack2(); s.Push(3); s.Push(5); return s.Top + \",\" + s.Count;", "5,2")]
     [InlineData("class Names : List<string> { } var n = new Names(); n.Add(\"a\"); n.Add(\"b\"); return string.Join(\"-\", n) + \",\" + n.Select(x => x + \"!\").First() + \",\" + Enumerable.Count(n);", "a-b,a!,2")]
     [InlineData("class Ints : HashSet<int> { } var s = new Ints(); s.Add(4); s.Add(4); s.Add(1); return s.Sum() + \",\" + string.Join(\"+\", s.OrderBy(x => x));", "5,1+4")]
+    [InlineData("object o = 3; return o is var v && v != null ? \"y\" + v : \"n\";", "y3")]
+    [InlineData("object o = \"ab\"; if (o is not string s) return \"no\"; return s + s.Length;", "ab2")]
+    [InlineData("object o = 3; if (o is not string s) return \"no\"; return s;", "no")]
+    [InlineData("int[]? a = null; int[]? b = new[] { 4, 5 }; string[]? c = null; return (a?[1] ?? -1) + \",\" + (b?[1] ?? -1) + (c == null);", "-1,5True")]
+    [InlineData("bool c = true; int[] a = c ? new[] { 1 } : new int[0]; return a.Length + \"\";", "1")]
+    [InlineData("return (typeof(void) == typeof(void)) + \",\" + typeof(void).Name;", "True,Void")]
+    [InlineData("delegate TR SF1<T1, TR>(T1 a); delegate void A0<T>(T x); SF1<int, string> f = x => \"v\" + x; SF1<string, int> g = s => s.Length; int n = 0; A0<int> h = x => n += x; h(5); return f(g(f(42))) + n;", "v35")]
+    [InlineData("unsafe class K { static int X; static K() => X = 5; public static unsafe int Get() => X; } return K.Get() + \"\";", "5")]
     public void Patterns(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

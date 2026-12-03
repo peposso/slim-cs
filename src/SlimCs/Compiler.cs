@@ -1541,7 +1541,7 @@ namespace SlimCs
             if (ie.Decl != null)
             {
                 var skip = new Label();
-                EmitJump(Op.JmpIfNot, skip, dst);
+                EmitJump(ie.Not ? Op.JmpIf : Op.JmpIfNot, skip, dst); // (x is not T c: c is set when x is a T)
                 if (IsRef(t)) Emit(Op.MovRef, ie.Decl.Slot, src);
                 else Emit(Op.Unbox, ie.Decl.Slot, src, PoolIndex(ScriptTypes.Erase(t)));
                 Mark(skip);

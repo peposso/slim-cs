@@ -1164,7 +1164,7 @@ namespace SlimCs
             return new ExprStmt { Pos = pos, E = e };
         }
 
-        static readonly HashSet<string> TypeModifiers = new HashSet<string> { "public", "private", "protected", "internal", "sealed", "static", "abstract", "partial", "readonly" };
+        static readonly HashSet<string> TypeModifiers = new HashSet<string> { "public", "private", "protected", "internal", "sealed", "static", "abstract", "partial", "readonly", "unsafe" };
 
         /// <summary>Modifiers then `class Name` / `enum Name`: the number of modifier tokens, else -1.</summary>
         int TypeDeclAt()
@@ -1370,7 +1370,7 @@ namespace SlimCs
             return new TypeAliasStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
         }
 
-        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new", "event" }; // event: a field-like event is a delegate field; override: of object (ToString, Equals): a script method script calls see
+        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new", "event", "unsafe", "extern" }; // event: a field-like event is a delegate field; override: of object (ToString, Equals): a script method script calls see
 
         /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
         Stmt ClassDecl()
@@ -1811,7 +1811,7 @@ namespace SlimCs
         bool IsDeclStart()
         {
             if (Cur.Kind == Tk.Keyword)
-                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipBrackets(SkipNullable(1))).Kind == Tk.Ident;
+                return (Cur.Text == "var" || TypeKeyword(Cur.Text) != null) && Peek(SkipNullable(SkipBrackets(SkipNullable(1)))).Kind == Tk.Ident;
             if (IsPunct(0, "("))
             {
                 // a tuple type: (int, (string, int))[] name = / ; / ,
@@ -1854,6 +1854,22 @@ namespace SlimCs
             var u = Peek(k + 2);
             return u.Kind == Tk.Eof || (u.Kind == Tk.Punct && (u.Text == "=" || u.Text == ";" || u.Text == "," || u.Text == ")" || u.Text == "=>" || u.Text == "{" || _declHead && u.Text == "("))
                 || (u.Kind == Tk.Keyword && u.Text == "in");
+        }
+
+        /// <summary>At `?` `[`: whether a ':' at depth 0 follows the brackets (c ? [1, 2] : x: a conditional).</summary>
+        bool CondAhead()
+        {
+            int depth = 0;
+            for (int k = 1; ; k++)
+            {
+                var t = Peek(k);
+                if (t.Kind == Tk.Eof) return false;
+                if (t.Kind != Tk.Punct) continue;
+                if (t.Text is "(" or "[" or "{") depth++;
+                else if (t.Text is ")" or "]" or "}") { if (--depth < 0) return false; }
+                else if (depth == 0 && t.Text == ":") return true;
+                else if (depth == 0 && t.Text is ";" or "," or "?") return false;
+            }
         }
 
         int SkipNullable(int k) => NullableAt(k) ? k + 1 : k;
@@ -1948,7 +1964,7 @@ namespace SlimCs
         int SkipTypeName(int k, bool nested = true)
         {
             if (IsPunct(k, "(")) return SkipTupleType(k);
-            if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipBrackets(SkipNullable(k + 1)) : -1;
+            if (Peek(k).Kind == Tk.Keyword) return TypeKeyword(Peek(k).Text) != null ? SkipNullable(SkipBrackets(SkipNullable(k + 1))) : -1;
             if (Peek(k).Kind != Tk.Ident) return -1;
             while (IsPunct(k + 1, ".") && Peek(k + 2).Kind == Tk.Ident) k += 2;
             int a = k + 1;
@@ -2043,10 +2059,15 @@ namespace SlimCs
             {
                 // static Name() { ... }: with the class's static initializers (StaticInits), after its static fields
                 Next(); Next(); Next();
-                if (collectOnly) { SkipBalanced(); return; }
+                bool arrow = Is("=>");
+                if (collectOnly) { if (arrow) { while (!Is(";") && Cur.Kind != Tk.Eof) { if (Is("{")) SkipBalanced(); else Next(); } Next(); } else SkipBalanced(); return; }
                 var om = _members; var od = _declared;
                 _members = null; _declared = null;
-                try { _staticInits.Add((cd.Name, new List<Stmt> { Block() })); }
+                try
+                {
+                    if (arrow) { int ap = Next().Pos; var e = Expression(); Expect(";"); _staticInits.Add((cd.Name, new List<Stmt> { new ExprStmt { Pos = ap, E = e } })); } // static K() => X = 5;
+                    else _staticInits.Add((cd.Name, new List<Stmt> { Block() }));
+                }
                 finally { _members = om; _declared = od; }
                 return;
             }
@@ -2189,8 +2210,13 @@ namespace SlimCs
             {
                 var kw = Next();
                 d = new DeclStmt { Pos = kw.Pos, DeclType = kw.Text == "var" ? null : ArraySuffix(AcceptNullable() ? NullableOf(TypeKeyword(kw.Text)!) : TypeKeyword(kw.Text)!) };
+                if (d.DeclType != null && d.DeclType.IsArray) AcceptNullable(); // int[]? (an array: a reference already)
             }
-            else d = new DeclStmt { Pos = pos, DeclTypeName = (Is("(") ? TupleTypeName() : GenericName(nested: true)) + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
+            else
+            {
+                d = new DeclStmt { Pos = pos, DeclTypeName = (Is("(") ? TupleTypeName() : GenericName(nested: true)) + (AcceptNullable() ? "?" : "") + ArraySuffixName() };
+                if (d.DeclTypeName.EndsWith("]", System.StringComparison.Ordinal)) AcceptNullable();
+            }
             if (SpanArr(d.DeclTypeName) != null || (d.DeclType == null && d.DeclTypeName == null && IsSpanVarInit()))
             {
                 // span variables: `var s`a = ..., s`o = ..., s`n = ...`
@@ -2396,6 +2422,13 @@ namespace SlimCs
                         left = new BinaryExpr { Pos = kw.Pos, Op = not ? "!=" : "==", Left = left, Right = new LitExpr { Pos = Next().Pos, Value = null, Type = typeof(NullType) } };
                         continue;
                     }
+                    if (kw.Text == "is" && !not && Cur.Kind == Tk.Keyword && Cur.Text == "var" && Peek(1).Kind == Tk.Ident)
+                    {
+                        // x is var v: always true, v = x
+                        Next(); var vn = Next();
+                        left = new IsExpr { Pos = kw.Pos, Operand = left, DeclName = vn.Text, Var = true };
+                        continue;
+                    }
                     if (kw.Text == "is" && Is("{"))
                     {
                         // x is { P: .. } [m]
@@ -2430,7 +2463,7 @@ namespace SlimCs
                         left = r;
                         continue;
                     }
-                    if (!ie.As && !not && Cur.Kind == Tk.Ident) ie.DeclName = Next().Text;
+                    if (!ie.As && Cur.Kind == Tk.Ident) ie.DeclName = Next().Text; // (x is not T c: c after a false test)
                     left = ie;
                     continue;
                 }
@@ -2997,6 +3030,13 @@ namespace SlimCs
                     e = new NullCondExpr { Pos = q.Pos, Target = e, Hole = hole, Access = Postfix(MemberAfter(hole, q.Pos)) };
                 }
                 else if (Cur.Text == "[") e = Indexing(e);
+                else if (Cur.Text == "?" && IsPunct(1, "[") && Cur.Kind == Tk.Punct && !CondAhead())
+                {
+                    // a?[i]: as a?.x
+                    var q = Next();
+                    var hole = new HoleExpr { Pos = q.Pos };
+                    e = new NullCondExpr { Pos = q.Pos, Target = e, Hole = hole, Access = Postfix(Indexing(hole)) };
+                }
                 else if (Cur.Text == "(")
                 {
                     if (e is MemberExpr sp && sp.Name == "AsSpan" && !(sp.Target is SpanExpr))
@@ -3218,6 +3258,7 @@ namespace SlimCs
                     Next();
                     var te = new TypeExpr { Pos = tok.Pos, Default = tok.Text == "default" };
                     if (!te.Default && UnboundGeneric() is string ug) { te.TName = ug; Expect(")"); return te; }
+                    if (!te.Default && Cur.Kind == Tk.Keyword && Cur.Text == "void") { Next(); te.T = typeof(void); Expect(")"); return te; }
                     TypeRef(out te.T, out te.TName);
                     Expect(")");
                     return te;

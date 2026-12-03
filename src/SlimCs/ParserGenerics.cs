@@ -96,6 +96,22 @@ namespace SlimCs
             var typeAt = new List<(Decl D, string Mark)>();
             for (int i = 0; i + 2 < t.Count; i++)
             {
+                if (t[i].Text == "delegate" && t[i].Kind != Tk.Literal && DelegateName(t, i) is int dn)
+                {
+                    // delegate R D<T>(..);: a copy per use, as a type's (D<int> is the alias "D<int>")
+                    int dclose = CloseAngle(t, dn + 1), semi = dclose;
+                    while (semi < t.Count && !P(t, semi, ";")) semi++;
+                    var dd = new Decl { Name = t[dn].Text };
+                    for (int k = dn + 2; k < dclose; k++) if (t[k].Kind == Tk.Ident) dd.Params.Add(t[k].Text);
+                    int dstart = DeclStart(t, i);
+                    dd.Tokens = t.GetRange(dstart, semi - dstart + 1);
+                    dd.NameAt = dn - dstart;
+                    types[dd.Name + "`" + dd.Params.Count] = dd;
+                    t.RemoveRange(dstart, semi - dstart + 1);
+                    typeAt.Add((dd, Mark(t, dstart)));
+                    i = dstart;
+                    continue;
+                }
                 if (!(t[i].Kind == Tk.Ident && (t[i].Text == "class" || t[i].Text == "struct" || t[i].Text == "interface") && Id(t, i + 1) && P(t, i + 2, "<"))) continue;
                 int close = CloseAngle(t, i + 2);
                 if (close < 0) continue;
@@ -117,6 +133,15 @@ namespace SlimCs
                 i = start;
             }
             return typeAt;
+        }
+
+        /// <summary>At `delegate` (a declaration, not an anonymous method): the index of a generic name `D` of `D&lt;..&gt;(`, or null.</summary>
+        static int? DelegateName(List<Token> t, int i)
+        {
+            if (P(t, i + 1, "(") || P(t, i + 1, "{")) return null;
+            for (int k = i + 1; k + 1 < t.Count && !P(t, k, ";") && !P(t, k, "{") && !P(t, k, "("); k++)
+                if (Id(t, k) && P(t, k + 1, "<") && CloseAngle(t, k + 1) is int c && c > 0 && P(t, c + 1, "(")) return k;
+            return null;
         }
 
         /// <summary>Cuts out the generic methods (`Type Name&lt;T&gt;(...) [where ...] { ... }` / `=> ...;`) with where each was.</summary>
