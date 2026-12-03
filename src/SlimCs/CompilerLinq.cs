@@ -83,7 +83,7 @@ namespace SlimCs
             bool hasWhere = stages.Exists(s => s.Where);
             // the source's length when it has one (an array, a List<T> ...): ToArray / ToList size their result by it
             Expr? count = st.IsArray ? new MemberExpr { Pos = pos, Target = Nm(srcL.Name), Name = "Length" }
-                : !st.IsInterface && typeof(ICollection<>).MakeGenericType(et).IsAssignableFrom(st) ? new MemberExpr { Pos = pos, Target = Nm(srcL.Name), Name = "Count" } : null;
+                : !st.IsInterface && typeof(ICollection<>).MakeGenericType(ScriptTypes.Erase(et)).IsAssignableFrom(ScriptTypes.Erase(st)) ? new MemberExpr { Pos = pos, Target = Nm(srcL.Name), Name = "Count" } : null;
             string r = N("r"), h = N("h"), e = N("e"), i = N("i"), b = N("b");
             var body = new List<Stmt>();
             var before = new List<Stmt>();
@@ -182,8 +182,8 @@ namespace SlimCs
                     {
                         // no length known: a List, then its array
                         string l = N("l");
-                        Declare(l, typeof(List<>).MakeGenericType(tin), pos);
-                        before.Add(Set(l, new NewExpr { Pos = pos, TypeName = TypeNameOf(typeof(List<>).MakeGenericType(tin)) }));
+                        Declare(l, ScriptGenericType.Of(Generic(typeof(List<>), ScriptTypes.Erase(tin)), new[] { tin }), pos); // (List<(int a, int b)>: keeps the names)
+                        before.Add(Set(l, new NewExpr { Pos = pos, TypeName = "System.Collections.Generic.List<" + TypeNameOf(tin) + ">" }));
                         body.Add(new ExprStmt { Pos = pos, E = Call(Nm(l), "Add", Nm(cur)) });
                         after.Add(Set(r, Call(Nm(l), "ToArray")));
                     }
@@ -245,6 +245,13 @@ namespace SlimCs
         static Type? ElemOf(Type t)
         {
             if (t.IsArray) return t.GetElementType();
+            if (t is ScriptGenericType sg && ScriptGenericType.Untagged(t) is var plain && !(plain is ScriptGenericType))
+            {
+                // only names among the arguments (List<(int a, int b)>): a host type; the element keeps its names
+                var pe = ElemOf(plain);
+                foreach (var a in sg.Args) if (pe != null && ScriptGenericType.Untagged(a) == pe) return a;
+                return pe;
+            }
             if (t is ScriptClassType || t is ScriptGenericType) return null;
             if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IEnumerable<>)) return t.GetGenericArguments()[0];
             Type? found = null;
@@ -254,6 +261,6 @@ namespace SlimCs
         }
 
         /// <summary>A host type (not a script class / struct, not erased to object).</summary>
-        static bool PlainElem(Type t) => !(t is ScriptClassType) && !(t is ScriptGenericType) && t != typeof(object) && !typeof(ScriptObject).IsAssignableFrom(t) && !IsNullable(t);
+        static bool PlainElem(Type t) => !(t is ScriptClassType) && !(ScriptGenericType.Untagged(t) is ScriptGenericType) && t != typeof(object) && !typeof(ScriptObject).IsAssignableFrom(t) && !IsNullable(t);
     }
 }

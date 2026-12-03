@@ -1088,6 +1088,8 @@ namespace SlimCs
             if (t.IsArray) return TypeNameOf(t.GetElementType()!) + "[]";
             if (!t.IsGenericType) return t.FullName!.Replace('+', '.');
             var d = t.GetGenericTypeDefinition().FullName!;
+            if (t is ScriptGenericType { Names: { } names } sg) // (int a, int b): "System.ValueTuple<int#a,int#b>" (Parser.TupleTypeName)
+                return d.Substring(0, d.IndexOf('`')) + "<" + string.Join(",", System.Linq.Enumerable.Select(sg.Args, (a, i) => TypeNameOf(a) + (names[i] is string n ? "#" + n : ""))) + ">";
             return d.Substring(0, d.IndexOf('`')) + "<" + string.Join(",", Array.ConvertAll(t.GetGenericArguments(), TypeNameOf)) + ">";
         }
 
