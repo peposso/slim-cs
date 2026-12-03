@@ -274,7 +274,8 @@ namespace SlimCs
                     { t[k] = new Token(Tk.Ident, nw, null, t[k].Pos); t.RemoveRange(k + 1, 2); }
         }
 
-        static ScanInfo Scan(List<Token> t)
+        /// <summary>`interface I { ... }` → a class whose members are abstract (the interfaces' names).</summary>
+        static HashSet<string> Interfaces(List<Token> t)
         {
             // `readonly struct S` is a struct like any other (unmanaged fields: held as its bytes, Compiler.DeclareValueStructs)
             // `interface I { R M(...); T P { get; } T this[..] { get; } }`: a class whose members are all abstract (their bodies
@@ -317,6 +318,11 @@ namespace SlimCs
                     t.Insert(k, new Token(Tk.Ident, "abstract", null, x.Pos)); k++;
                 }
             }
+            return interfaces;
+        }
+
+        static void OperatorNames(List<Token> t)
+        {
             // `static R operator +(A a, B b)`: a static method op_Addition (unary - / + with one parameter: op_UnaryNegation / op_UnaryPlus)
             for (int i = 0; i + 2 < t.Count; i++)
             {
@@ -334,6 +340,34 @@ namespace SlimCs
                     t.RemoveAt(i + 1);
                 }
             }
+        }
+
+        /// <summary>The members of `enum E { A, B = 5 }` at t[i] (`enum`): name → value.</summary>
+        static Dictionary<string, int> EnumValues(List<Token> t, int i)
+        {
+            var m = new Dictionary<string, int>();
+            int v = 0;
+            for (int k = i + (t[i + 2].Text == "{" ? 3 : 5); k < t.Count && t[k].Text != "}"; k++)
+            {
+                if (t[k].Kind != Tk.Ident) continue;
+                string name = t[k].Text;
+                if (t[k + 1].Text == "=")
+                {
+                    bool neg = t[k + 2].Text == "-";
+                    var lit = t[k + (neg ? 3 : 2)];
+                    if (lit.Kind != Tk.Literal) throw new SlimCsException("enum の値は整数リテラルにしてください", lit.Pos);
+                    v = Convert.ToInt32(lit.Value) * (neg ? -1 : 1);
+                    k += neg ? 3 : 2;
+                }
+                m[name] = v++;
+            }
+            return m;
+        }
+
+        static ScanInfo Scan(List<Token> t)
+        {
+            var interfaces = Interfaces(t);
+            OperatorNames(t);
             ExplicitImpls(t);
             NestedNames(t);
             var s = new ScanInfo { Interfaces = interfaces };
@@ -360,25 +394,7 @@ namespace SlimCs
                         if (t[k + 1].Text != ".") break;
                     }
                 else if (t[i].Text == "enum" && i + 2 < t.Count && (t[i + 2].Text == "{" || t[i + 2].Text == ":" && i + 4 < t.Count && t[i + 4].Text == "{"))
-                {
-                    var m = new Dictionary<string, int>();
-                    int v = 0;
-                    for (int k = i + (t[i + 2].Text == "{" ? 3 : 5); k < t.Count && t[k].Text != "}"; k++)
-                    {
-                        if (t[k].Kind != Tk.Ident) continue;
-                        string name = t[k].Text;
-                        if (t[k + 1].Text == "=")
-                        {
-                            bool neg = t[k + 2].Text == "-";
-                            var lit = t[k + (neg ? 3 : 2)];
-                            if (lit.Kind != Tk.Literal) throw new SlimCsException("enum の値は整数リテラルにしてください", lit.Pos);
-                            v = Convert.ToInt32(lit.Value) * (neg ? -1 : 1);
-                            k += neg ? 3 : 2;
-                        }
-                        m[name] = v++;
-                    }
-                    s.Enums[t[i + 1].Text] = m;
-                }
+                    s.Enums[t[i + 1].Text] = EnumValues(t, i);
             }
             Scans.AddOrUpdate(t, s);
             return s;
