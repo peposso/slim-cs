@@ -1740,3 +1740,10 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - .NET 10: 145〜153 ms → 136〜139 ms（7 回の最小値、3 回）。
   - IL2CPP Win x64: 165.6 ms → 146.0 ms（−11.8%、ABBA 5 回の中央値）。ネイティブ 110.5 ms の 1.32 倍。足りない AotHint はなし。
 - 残りのホスト呼び出しの時間は `CallD` が全体の 2〜3 割。MiniScript で多いのは `Queue.Count` / `Peek`、`Stack.Count` / `Peek`、`Stopwatch.Elapsed`。`List<T>` の添字と Count はすでに命令にしている（`ListRead`）ので、Queue / Stack の Count / Peek も同じようにできる。
+
+## コンパイラの整理で速度を落とさない確かめ方（2026-12-03）
+
+- タプルの要素名を型に持たせたとき（`ScriptGenericType.Names`）、`l.Sum(t => t.b)` のループ展開が外れ、ラムダを作ってホストの `Sum` を呼ぶコードになっていた。テストはすべて通っていたので、結果だけでは気付けない。
+  - 原因: LINQ の展開（`CompilerLinq.ElemOf` / `PlainElem`）が `ScriptGenericType` を一律に「スクリプトの型」として除外していた。名前だけを持つ型は、実行時にはホストの型そのものなので、展開の対象に戻した。
+- 確かめ方: 変更の前後で `ScriptProgram.Disassemble()` の出力を比べる。整理だけの変更なら、命令列は 1 命令も変わらないはず。
+  - MiniScript 全体（`"string suite = \"\";\n" + MiniScriptBench.Script` を `Parse`）で 36,246 行が一致した。同じ命令列での実行時間の差（126 ms と 135 ms）は計測のぶれ。
