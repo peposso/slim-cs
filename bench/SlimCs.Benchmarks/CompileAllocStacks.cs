@@ -31,6 +31,7 @@ static class CompileAllocStacks
         Action work = () => SlimScript.Compile<int, long>("n", src);
         if (workload == "clong") work = () => SlimScript.Compile<int, int>("n", CompileLong.Src); // (the compile of the 25-function script)
         else if (workload == "cshort") work = () => SlimScript.Compile<int, int>("n", CompileLong.Short);
+        else if (workload == "cself") { var self = CompileSelf.Source(); work = () => SlimScript.Compile<int>(self); } // (src/SlimCs as one script)
         else if (workload != null)
         {
             var (name, wsrc, n) = Array.Find(Programs, p => p.Name == workload);
@@ -45,7 +46,7 @@ static class CompileAllocStacks
             new EventPipeProvider("Microsoft-Windows-DotNETRuntime", EventLevel.Verbose,
                 (long)(ClrTraceEventParser.Keywords.GC | ClrTraceEventParser.Keywords.Jit | ClrTraceEventParser.Keywords.Loader | ClrTraceEventParser.Keywords.Stack)),
         };
-        const int N = 5;
+        int N = workload == "cself" ? 2 : 5;
         var client = new DiagnosticsClient(Environment.ProcessId);
         using (var session = client.StartEventPipeSession(providers, requestRundown: true))
         {

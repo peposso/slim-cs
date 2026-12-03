@@ -15,6 +15,8 @@ namespace SlimCs
 
         readonly List<int> _code = new List<int>(256);
         readonly List<object?> _pool = new List<object?>();
+        readonly Dictionary<object, int> _poolIndex = new Dictionary<object, int>(); // _pool's entries (PoolIndex: List.IndexOf was 7% of a large compile)
+        int _poolNull = -1;
         readonly Dictionary<string, Local> _locals = new Dictionary<string, Local>();
         readonly List<string> _scopeNames = new List<string>();
         List<(Label Break, Label Continue, int Fin)> _loops = new List<(Label, Label, int)>(); // Fin: finally depth at the loop
@@ -488,19 +490,45 @@ namespace SlimCs
         // IsSupported / IsBoxed / IsNullable of a runtime type, per thread: they read IsValueType, IsEnum, IsByRefLike,
         // Nullable.GetUnderlyingType, ... (calls into the runtime on IL2CPP) and the binder asks for every node.
         // Script types (made per compile) are not kept.
-        const int FKnown = 1, FSupported = 2, FBoxed = 4, FNullable = 8;
+        // Script types (made per compile) keep theirs in a field (ScriptClassType.Flags, ..): a TypeDelegator answers each of
+        // these through its runtime type, and the self-compile asks about its classes millions of times.
+        // Bits 8 and up: KindOf (without a script value struct's own kind, which KindOf checks first).
+        const int FKnown = 1, FSupported = 2, FBoxed = 4, FNullable = 8, FRefLike = 16, FPointer = 32, KindShift = 8;
         [ThreadStatic] static Dictionary<Type, int>? _typeFlags;
         static readonly Type RuntimeTypeType = typeof(int).GetType();
 
         static int Flags(Type t)
         {
-            if (t.GetType() != RuntimeTypeType) return 0;
+            if (t.GetType() != RuntimeTypeType)
+            {
+                switch (t)
+                {
+                    case ScriptClassType c: return c.Flags != 0 ? c.Flags : c.Flags = FlagsCore(t);
+                    case ScriptGenericType g: return g.Flags != 0 ? g.Flags : g.Flags = FlagsCore(t);
+                    case ScriptArrayType a: return a.Flags != 0 ? a.Flags : a.Flags = FlagsCore(t);
+                    case ScriptEnumType e: return e.Flags != 0 ? e.Flags : e.Flags = FlagsCore(t);
+                    default: return 0;
+                }
+            }
             var map = _typeFlags ??= new Dictionary<Type, int>();
             if (map.TryGetValue(t, out int f)) return f;
-            f = FKnown | (SupportedCore(t) ? FSupported : 0) | (BoxedCore(t) ? FBoxed : 0) | (t.IsValueType && Nullable.GetUnderlyingType(t) != null ? FNullable : 0);
+            f = FlagsCore(t);
             map[t] = f;
             return f;
         }
+
+        static int FlagsCore(Type t)
+        {
+            bool boxed = BoxedCore(t);
+            return FKnown | (SupportedCore(t) ? FSupported : 0) | (boxed ? FBoxed : 0) | (t.IsValueType && Nullable.GetUnderlyingType(t) != null ? FNullable : 0)
+                | (PtrInvokers.RefLike(t) ? FRefLike : 0) | (t.IsPointer ? FPointer : 0) | (int)KindCore(t, boxed) << KindShift;
+        }
+
+        /// <summary>PtrInvokers.RefLike, cached.</summary>
+        static bool RefLike(Type t) { int f = Flags(t); return f != 0 ? (f & FRefLike) != 0 : PtrInvokers.RefLike(t); }
+
+        /// <summary>A pointer or a ref struct (a field / slot the compiler does not touch in place).</summary>
+        static bool PtrOrRefLike(Type t) { int f = Flags(t); return f != 0 ? (f & (FRefLike | FPointer)) != 0 : t.IsPointer || PtrInvokers.RefLike(t); }
 
         internal static bool IsSupported(Type t) { int f = Flags(t); return f != 0 ? (f & FSupported) != 0 : SupportedCore(t); }
 
@@ -538,8 +566,17 @@ namespace SlimCs
             // byte / ushort / char are kept zero-extended; of sbyte / short only the low bits are defined (sign-extended when widened)
             int n = Num(t);
             if (n > 0) return n >= 8 ? Kind.I64 : Kind.I32;
+            int f = Flags(t);
+            return f != 0 ? (Kind)(f >> KindShift) : KindCore(t, IsBoxed(t));
+        }
+
+        static Kind KindCore(Type t, bool boxed)
+        {
+            int n = Num(t);
+            if (n > 0) return n >= 8 ? Kind.I64 : Kind.I32;
+            if (t == TBool) return Kind.I32;
             if (t.IsEnum) return Num(Enum.GetUnderlyingType(t)) >= 8 ? Kind.I64 : Kind.I32;
-            if (t.IsValueType && !t.IsPrimitive && t != TNull) return IsBoxed(t) ? Kind.Ref : Kind.Struct;
+            if (t.IsValueType && !t.IsPrimitive && t != TNull) return boxed ? Kind.Ref : Kind.Struct;
             return Kind.Ref;
         }
 
@@ -812,9 +849,20 @@ namespace SlimCs
 
         int PoolIndex(object? v)
         {
-            int i = _pool.IndexOf(v);
-            if (i < 0) { i = _pool.Count; _pool.Add(v); }
+            if (v == null) { if (_poolNull < 0) { _poolNull = _pool.Count; _pool.Add(null); } return _poolNull; }
+            if (_poolIndex.TryGetValue(v, out int i)) return i;
+            i = _pool.Count;
+            _pool.Add(v);
+            _poolIndex.Add(v, i);
             return i;
+        }
+
+        /// <summary>Drops the pool's entries from n on (a compile thrown away).</summary>
+        void TruncatePool(int n)
+        {
+            for (int i = n; i < _pool.Count; i++) if (_pool[i] is { } o) _poolIndex.Remove(o);
+            if (_poolNull >= n) _poolNull = -1;
+            _pool.RemoveRange(n, _pool.Count - n);
         }
 
         int Temp(Type t)

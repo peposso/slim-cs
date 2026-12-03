@@ -321,6 +321,15 @@ namespace SlimCs
         /// </summary>
         internal static int ClassFieldOffset(Type concrete, FieldInfo f)
         {
+            var seen = _classOffsetsSeen ??= new Dictionary<FieldInfo, int>(); // (per thread, in front of the lock)
+            if (seen.TryGetValue(f, out int r)) return r;
+            return seen[f] = ClassFieldOffsetLocked(concrete, f);
+        }
+
+        [ThreadStatic] static Dictionary<FieldInfo, int>? _classOffsetsSeen;
+
+        static int ClassFieldOffsetLocked(Type concrete, FieldInfo f)
+        {
             lock (ClassOffsets)
             {
                 if (!ClassOffsets.TryGetValue(f, out int at))

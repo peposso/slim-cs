@@ -56,7 +56,7 @@ namespace SlimCs
         }
 
         /// <summary>Bytes a value of t occupies in the value area (multiple of 8).</summary>
-        static int SlotBytes(Type t) => PtrInvokers.RefLike(t) ? 24 : IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8; // (a span argument: SpanArgExpr)
+        static int SlotBytes(Type t) => RefLike(t) ? 24 : IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8; // (a span argument: SpanArgExpr)
 
         static bool IsMarker(Type t) => t == TTypeRef || t == TNamespace || t == TMethodGroup;
 
@@ -71,7 +71,21 @@ namespace SlimCs
         static int _nsVersion;
         static Compiler() => AppDomain.CurrentDomain.AssemblyLoad += (_, __) => System.Threading.Interlocked.Increment(ref _asmVersion);
 
+        // per thread, in front of the lock: a found type stays (ShowInternalTypes only adds), a miss holds until an assembly
+        // loads (or ClearTypeCache)
+        [ThreadStatic] static Dictionary<string, (Type? T, int Ver)>? _typeHits;
+
         static Type? FindType(string fullName)
+        {
+            var hits = _typeHits ??= new Dictionary<string, (Type?, int)>();
+            if (hits.TryGetValue(fullName, out var h) && (h.T != null || h.Ver == _asmVersion)) return h.T;
+            int ver = _asmVersion;
+            var r = FindTypeLocked(fullName);
+            hits[fullName] = (r, ver);
+            return r;
+        }
+
+        static Type? FindTypeLocked(string fullName)
         {
             lock (TypeCache)
             {
@@ -92,7 +106,7 @@ namespace SlimCs
         }
 
         internal static readonly HashSet<System.Reflection.Assembly> InternalAsms = new HashSet<System.Reflection.Assembly>(); // SlimScript.ShowInternalTypes
-        internal static void ClearTypeCache() { lock (TypeCache) TypeCache.Clear(); }
+        internal static void ClearTypeCache() { lock (TypeCache) { TypeCache.Clear(); System.Threading.Interlocked.Increment(ref _asmVersion); } }
 
         static bool IsNamespace(string ns)
         {
@@ -157,24 +171,24 @@ namespace SlimCs
         /// method's own parameter (Enumerable.First&lt;TSource&gt;) is mapped when its value is one of owner's erased arguments.
         /// </summary>
         /// <summary>t with the tuple element names a host member declares ([TupleElementNames]: List&lt;(string Type, int Pos)&gt;), so .Type reads Item1.</summary>
-        static readonly Dictionary<MemberInfo, IList<CustomAttributeTypedArgument>?> TupleNameCache = new Dictionary<MemberInfo, IList<CustomAttributeTypedArgument>?>();
+        [ThreadStatic] static Dictionary<MemberInfo, IList<CustomAttributeTypedArgument>?>? _tupleNameCache; // (per thread: no lock)
 
         static Type TupleNames(Type t, MemberInfo? m)
         {
             if (m == null || t is ScriptGenericType || !t.IsGenericType && !t.IsArray) return t;
             IList<CustomAttributeTypedArgument>? names;
-            lock (TupleNameCache)
-                if (!TupleNameCache.TryGetValue(m, out names))
+            var cache = _tupleNameCache ??= new Dictionary<MemberInfo, IList<CustomAttributeTypedArgument>?>();
+            if (!cache.TryGetValue(m, out names))
+            {
+                try
                 {
-                    try
-                    {
-                        var attrs = m is MethodInfo mi ? mi.ReturnParameter.GetCustomAttributesData() : m.GetCustomAttributesData();
-                        foreach (var a in attrs)
-                            if (a.AttributeType.FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute" && a.ConstructorArguments.Count == 1 && a.ConstructorArguments[0].Value is IList<CustomAttributeTypedArgument> l) names = l;
-                    }
-                    catch (Exception) { }
-                    TupleNameCache[m] = names;
+                    var attrs = m is MethodInfo mi ? mi.ReturnParameter.GetCustomAttributesData() : m.GetCustomAttributesData();
+                    foreach (var a in attrs)
+                        if (a.AttributeType.FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute" && a.ConstructorArguments.Count == 1 && a.ConstructorArguments[0].Value is IList<CustomAttributeTypedArgument> l) names = l;
                 }
+                catch (Exception) { }
+                cache[m] = names;
+            }
             if (names == null) return t;
             int at = 0;
             return Named(t);
@@ -560,7 +574,7 @@ namespace SlimCs
                 m.Name = "Item" + (ti + 1);
             }
             // t.Item8 (or a later element's name) of a tuple of 8 or more: t.Rest.Item1
-            if (ScriptTypes.Erase(tt) is { IsGenericType: true } lt8 && lt8.GetGenericArguments().Length == 8 && ScriptTypes.IsTuple(tt) && lt8.GetField(m.Name) == null
+            if (ScriptTypes.Erase(tt) is { IsGenericType: true } lt8 && lt8.GetGenericTypeDefinition() == typeof(ValueTuple<,,,,,,,>) && lt8.GetField(m.Name) == null
                 && (m.Name.StartsWith("Item", StringComparison.Ordinal) && int.TryParse(m.Name.Substring(4), out int k8) && k8 >= 8 || !m.Name.StartsWith("Item", StringComparison.Ordinal)))
             {
                 Undo(UndoKind.MemberTarget, m, m.Target);
@@ -701,7 +715,17 @@ namespace SlimCs
             return owner.GetField(name, flags | BindingFlags.FlattenHierarchy);
         }
 
+        [ThreadStatic] static Dictionary<(Type, string, BindingFlags), PropertyInfo?>? _propCache; // runtime types' (GetProperties makes an array per call)
+
         static PropertyInfo? FindProperty(Type owner, string name, BindingFlags flags)
+        {
+            if (owner.GetType() != RuntimeTypeType) return FindPropertyCore(owner, name, flags);
+            var map = _propCache ??= new Dictionary<(Type, string, BindingFlags), PropertyInfo?>();
+            if (!map.TryGetValue((owner, name, flags), out var p)) map[(owner, name, flags)] = p = FindPropertyCore(owner, name, flags);
+            return p;
+        }
+
+        static PropertyInfo? FindPropertyCore(Type owner, string name, BindingFlags flags)
         {
             for (Type? t = owner; t != null; t = t.BaseType)
                 foreach (var p in t.GetProperties(flags | BindingFlags.DeclaredOnly))
@@ -760,16 +784,15 @@ namespace SlimCs
             return t;
         }
 
-        static readonly Dictionary<MethodBase, ParameterInfo[]> ParamCache = new Dictionary<MethodBase, ParameterInfo[]>();
+        // per thread: the lock of a shared one was 12% of a large compile (Monitor.Enter_Slowpath)
+        [ThreadStatic] static Dictionary<MethodBase, ParameterInfo[]>? _paramCache;
 
         /// <summary>m.GetParameters(), cached (it copies the array on every call). Shared: do not change it.</summary>
         internal static ParameterInfo[] Params(MethodBase m)
         {
-            lock (ParamCache)
-            {
-                if (!ParamCache.TryGetValue(m, out var ps)) ParamCache[m] = ps = m.GetParameters();
-                return ps;
-            }
+            var map = _paramCache ??= new Dictionary<MethodBase, ParameterInfo[]>();
+            if (!map.TryGetValue(m, out var ps)) map[m] = ps = m.GetParameters();
+            return ps;
         }
 
         static readonly Dictionary<(Type, BindingFlags, string), MethodInfo[]> MethodsByName = new Dictionary<(Type, BindingFlags, string), MethodInfo[]>();
@@ -1068,7 +1091,7 @@ namespace SlimCs
                     if (i < fixedCount)
                     {
                         var p = ps[i];
-                        if (p.ParameterType.IsPointer || (!p.ParameterType.IsByRef && !IsSupported(p.ParameterType))) s = -1;
+                        if (!p.ParameterType.IsByRef && !IsSupported(p.ParameterType)) s = -1; // (a pointer is not supported)
                         else s = ArgScore(args[i], p);
                     }
                     else s = args[i] is RefArgExpr || args[i] is LambdaExpr ? -1 : ArgScore(args[i], elem!);
@@ -1185,7 +1208,7 @@ namespace SlimCs
                 for (int i = 0; i < ps.Length; i++)
                 {
                     var p = ps[i]; var a = args[i];
-                    if (p.ParameterType.IsPointer || (!p.ParameterType.IsByRef && !IsSupported(p.ParameterType))) { score = -1; break; }
+                    if (!p.ParameterType.IsByRef && !IsSupported(p.ParameterType)) { score = -1; break; } // (a pointer is not supported)
                     int s = ArgScore(a, p);
                     if (s < 0) { score = -1; break; }
                     score += s;
@@ -1895,7 +1918,7 @@ namespace SlimCs
                 case MemberKind.Field:
                     // a host static readonly field (TimeSpan.Zero, Vector3 statics): fixed once its class is initialized, so
                     // read now and kept as a constant. Through CallR every read boxed a value type (24 B per read).
-                    if (mm.IsStatic && mm.Field!.IsInitOnly && !IsBoxed(mm.Field.FieldType) && !mm.Field.FieldType.IsPointer && !PtrInvokers.RefLike(mm.Field.FieldType))
+                    if (mm.IsStatic && mm.Field!.IsInitOnly && !IsBoxed(mm.Field.FieldType) && !PtrOrRefLike(mm.Field.FieldType))
                     {
                         if (dst >= 0) EmitConst(dst, ConstOf(mm.Field.GetValue(null), m.Type!), m.Type!);
                         return;
@@ -2413,7 +2436,7 @@ namespace SlimCs
                 var rt = Bind(receiver);
                 bool set = kind == SiteKind.FieldSet;
                 // an object's field of a plain type: in place. (Structs kept as boxes, and writes to readonly fields, go through reflection.)
-                if (!rt.IsValueType && rt != TNull && !IsBoxed(ft) && !ft.IsPointer && !PtrInvokers.RefLike(ft) && !(set && field.IsInitOnly)
+                if (!rt.IsValueType && rt != TNull && !IsBoxed(ft) && !PtrOrRefLike(ft) && !(set && field.IsInitOnly)
                     && SlimBindings.ClassFieldOffset(rt, field) is int off && off >= 0)
                 {
                     int nb = NarrowBytes(ft);
@@ -2434,7 +2457,7 @@ namespace SlimCs
                 // a host static field in place: its storage never moves (IL2CPP: parent->static_fields + offset)
                 var ft = field.FieldType;
                 bool set = kind == SiteKind.FieldSet;
-                if (!IsBoxed(ft) && !ft.IsPointer && !PtrInvokers.RefLike(ft) && !(set && field.IsInitOnly) && StaticAddress(field, addrOf) is long a && a != 0)
+                if (!IsBoxed(ft) && !PtrOrRefLike(ft) && !(set && field.IsInitOnly) && StaticAddress(field, addrOf) is long a && a != 0)
                 {
                     int nb = NarrowBytes(ft);
                     bool sz = false;

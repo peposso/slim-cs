@@ -14,6 +14,7 @@ if (args.Length > 0 && args[0] == "ctime") { for (int i = 0; i < 8; i++) { long 
 if (args.Length > 0 && args[0] == "clong") { CompileLong.Run(args.Length > 1 ? double.Parse(args[1]) : 3); return; }
 // cshort [seconds]: the same with the single Fib function (Compile.SlimCs of the Unity comparison): the fixed cost of a compile
 if (args.Length > 0 && args[0] == "cshort") { CompileLong.Run(args.Length > 1 ? double.Parse(args[1]) : 3, CompileLong.Short, 55); return; }
+if (args.Length > 0 && args[0] == "cself") { CompileSelf.Run(args.Length > 1 ? int.Parse(args[1]) : 5); return; }
 if (args.Length > 0 && args[0] == "chash") { CodeHash.Run(); return; }
 if (args.Length > 0 && args[0] == "ctypes") { CompileAllocs.Run(args.Length > 1 ? int.Parse(args[1]) : 30); return; }
 if (args.Length > 0 && args[0] == "cstacks") { CompileAllocStacks.Run(args.Length > 1 ? int.Parse(args[1]) : 30, args.Length > 2 ? int.Parse(args[2]) : 2, args.Length > 3 ? args[3] : null); return; }

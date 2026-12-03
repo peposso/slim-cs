@@ -160,7 +160,7 @@ namespace SlimCs
             {
                 _code.RemoveRange(code, _code.Count - code);
                 while (_posMap.Count > 0 && _posMap[_posMap.Count - 2] > code) _posMap.RemoveRange(_posMap.Count - 2, 2);
-                _pool.RemoveRange(pool, _pool.Count - pool);
+                TruncatePool(pool);
                 _lamSizes.RemoveRange(lams, _lamSizes.Count - lams);
                 _capSizes.RemoveRange(lams, _capSizes.Count - lams);
                 _eh.RemoveRange(eh, _eh.Count - eh);

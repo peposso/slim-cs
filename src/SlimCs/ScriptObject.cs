@@ -376,9 +376,10 @@ namespace SlimCs
     {
         public readonly ScriptType Class;
         ScriptArrayType? _array;
+        internal int Flags; // Compiler.Flags of this type (0: not yet)
         public ScriptClassType(ScriptType c) : base(typeof(ScriptObject)) { Class = c; }
         /// <summary>From now on a value of bits (a BitsN): sizes, value-type checks and reflection see that type.</summary>
-        internal void HoldAs(Type bits) { Class.Value = bits; typeImpl = bits; }
+        internal void HoldAs(Type bits) { Class.Value = bits; typeImpl = bits; Flags = 0; }
         public override string Name => Class.Name;
         public override string? FullName => Class.Name;
         public override string? Namespace => null;
@@ -407,6 +408,7 @@ namespace SlimCs
     {
         readonly Type _elem; // a ScriptClassType, or a ScriptArrayType (T[][]: ScriptObject[][] at run time)
         ScriptArrayType? _array;
+        internal int Flags; // Compiler.Flags
         public ScriptArrayType(Type e, Type runtime) : base(runtime) { _elem = e; }
         public override Type MakeArrayType() => _array ??= new ScriptArrayType(this, UnderlyingSystemType.MakeArrayType());
         public override string Name => _elem.Name + "[]";
@@ -430,6 +432,7 @@ namespace SlimCs
     {
         readonly string _name;
         ScriptArrayType? _array;
+        internal int Flags; // Compiler.Flags
         ScriptEnumType(string name) : base(typeof(int)) { _name = name; }
         static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ScriptEnumType> All = new System.Collections.Concurrent.ConcurrentDictionary<string, ScriptEnumType>();
         /// <summary>One per name for every compile (an int at run time; the names table is the compile's own): a tree reused
@@ -488,6 +491,7 @@ namespace SlimCs
         public readonly Type[] Args; // the script's arguments (host types as they are)
         public readonly string?[]? Names; // a tuple's element names ((int a, int b): t.a is t.Item1)
         public readonly string? Alias; // a delegate type's name (`delegate int D(int x = 1)`: its defaults, Compiler.DelegateDefaults)
+        internal int Flags; // Compiler.Flags
         public bool Tagged => Names != null || Alias != null; // names only: the same type as without them
         // per script type among the arguments (the first): a program's types and their constructions go with the program
         static readonly ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>> Cache = new ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>>();

@@ -266,6 +266,13 @@ namespace SlimCs
         ///   type instances its parameters name (`Create&lt;TMap, TCell&gt;(IMapCreationStrategy&lt;TMap, TCell&gt; s)`: IMapCreationStrategy&lt;Map, Cell&gt;);
         /// - else (`T Get&lt;T&gt;()`): a copy named "M&lt;X&gt;" for each list a call names (the call goes to it), else one overload of the first type argument.
         /// </summary>
+        // (a loop, not Exists with a lambda: the lambda's closure was made for every token of the scan, 16% of a large compile's allocations)
+        static bool ContainsArgs(List<List<List<Token>>> lists, List<List<Token>> args)
+        {
+            foreach (var x in lists) if (SameArgs(x, args)) return true;
+            return false;
+        }
+
         static List<(List<List<Token>> Args, string? Name)> MethodTuples(Decl d, List<List<Token>> lists, Dictionary<string, Decl> types,
             Dictionary<string, List<List<Token>>> made, List<(string Name, Decl D)> order, List<List<Token>> argsSeen)
         {
@@ -278,7 +285,7 @@ namespace SlimCs
                     int close = CloseAngle(l, i + 1);
                     if (close < 0 || !P(l, close + 1, "(")) continue;
                     var args = SplitArgs(l, i + 2, close);
-                    if (args.Count == n && !explicitArgs.Exists(x => SameArgs(x, args))) explicitArgs.Add(args);
+                    if (args.Count == n && !ContainsArgs(explicitArgs, args)) explicitArgs.Add(args);
                 }
             // where each type parameter appears in the parameter list
             int pend = d.NameAt + 1, depth = 0;

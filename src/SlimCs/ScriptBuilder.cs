@@ -108,6 +108,8 @@ namespace SlimCs
         {
             if (_built) throw new InvalidOperationException("Build の後には追加できません");
             int at = _map.Add(name, code);
+            int need = _tokens.Count + code.Length / 5 + 16; // (about one token per 5-6 characters: no regrowing copies of a large script)
+            if (_tokens.Capacity < need) _tokens.Capacity = need;
             try { Lexer.Lex(code, _names, at, _tokens); }
             catch (SlimCsException e) when (e.Line == 0) { throw _map.At(at + Math.Max(0, e.Position), e.Text); }
             _tokens.RemoveAt(_tokens.Count - 1); // Eof
