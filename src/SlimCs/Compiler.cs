@@ -1530,6 +1530,75 @@ namespace SlimCs
             return null;
         }
 
+        /// <summary>x ?? y: null ?? y, x ?? throw e, T? ?? T (a T), else the type both convert to (a reference / nullable one).</summary>
+        Type BindCoalesce(BinaryExpr b, Type l, Type r)
+        {
+            if (l == TNull && r != TNull && !IsMarker(r)) { b.Lifted = b.Right; return b.Type = r; }
+            if (b.Right is ThrowExpr && IsRef(l) && !IsMarker(l) && l != TNull)
+            {
+                b.OpType = l; // x ?? throw e: x's value (T? gives a T)
+                return b.Type = IsNullable(l) ? Nullable.GetUnderlyingType(l)! : l;
+            }
+            if (!IsRef(l) || IsMarker(l) || r == TVoid || IsMarker(r)) throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
+            if (IsNullable(l) && !IsNullable(r) && r != TNull && ImplicitlyConvertible(r, Nullable.GetUnderlyingType(l)!))
+            {
+                b.OpType = l; // T? ?? T is a T
+                return b.Type = Nullable.GetUnderlyingType(l)!;
+            }
+            if (l == TNull || ImplicitlyConvertible(r, l) && l != TNull) b.OpType = l == TNull ? r : l;
+            else if (IsRef(r) && ImplicitlyConvertible(l, r)) b.OpType = r;
+            else throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
+            if (!IsRef(b.OpType)) throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
+            return b.Type = b.OpType;
+        }
+
+        /// <summary>x op y with a T? operand: == / != compare the boxes; others run on the values, null when one is null (a comparison: false).</summary>
+        Type BindLifted(BinaryExpr b, Type l, Type r)
+        {
+            if (b.Op == "==" || b.Op == "!=")
+            {
+                // both sides as the same T? (null, or a boxed T): equal when both are null or the values are equal
+                var nt = IsNullable(l) ? l : r;
+                if ((l != nt && !ImplicitlyConvertible(l, nt)) || (r != nt && !ImplicitlyConvertible(r, nt)))
+                    throw new SlimCsException($"{Name(l)} {b.Op} {Name(r)} は計算できません", b.Pos);
+                if (l != nt) { Undo(UndoKind.BinaryLeft, b, b.Left); b.Left = new CastExpr { Pos = b.Left.Pos, To = nt, Operand = b.Left, Type = nt }; }
+                if (r != nt) { Undo(UndoKind.BinaryRight, b, b.Right); b.Right = new CastExpr { Pos = b.Right.Pos, To = nt, Operand = b.Right, Type = nt }; }
+                b.OpMethod = typeof(VmHelpers).GetMethod(b.Op == "==" ? nameof(VmHelpers.BoxEquals) : nameof(VmHelpers.BoxNotEquals))!;
+                return b.Type = TBool;
+            }
+            // x op y on the values; null when an operand is null (a comparison is then false)
+            HoleExpr? hl = IsNullable(l) ? new HoleExpr { Pos = b.Left.Pos, Type = l } : null;
+            HoleExpr? hr = IsNullable(r) ? new HoleExpr { Pos = b.Right.Pos, Type = r } : null;
+            Expr lifted = new BinaryExpr
+            {
+                Pos = b.Pos, Op = b.Op,
+                Left = hl != null ? new MemberExpr { Pos = b.Left.Pos, Target = hl, Name = "Value" } : b.Left,
+                Right = hr != null ? new MemberExpr { Pos = b.Right.Pos, Target = hr, Name = "Value" } : b.Right,
+            };
+            if (hr != null) lifted = new NullCondExpr { Pos = b.Pos, Target = b.Right, Hole = hr, Access = lifted };
+            if (hl != null) lifted = new NullCondExpr { Pos = b.Pos, Target = b.Left, Hole = hl, Access = lifted };
+            if (IsCompare(b.Op)) lifted = new BinaryExpr { Pos = b.Pos, Op = "??", Left = lifted, Right = new LitExpr { Pos = b.Pos, Value = false, Type = TBool } };
+            b.Lifted = lifted;
+            return b.Type = Bind(lifted);
+        }
+
+        /// <summary>Operators on host enums (== != &amp; | ^ &lt; &gt; -, E + n), else null.</summary>
+        Type? BindEnumOp(BinaryExpr b, Type l, Type r)
+        {
+            if (l == r && (b.Op == "==" || b.Op == "!=")) { b.OpType = KindOf(l) == Kind.I64 ? TLong : TInt; return b.Type = TBool; }
+            if (l == r && (b.Op == "&" || b.Op == "|" || b.Op == "^")) { b.OpType = KindOf(l) == Kind.I64 ? TLong : TInt; return b.Type = l; }
+            // the underlying type decides the comparison (a ulong enum compares unsigned)
+            if (l == r && IsCompare(b.Op)) { b.OpType = UProm(Enum.GetUnderlyingType(l)); return b.Type = TBool; }
+            if (l == r && b.Op == "-") { b.OpType = UProm(Enum.GetUnderlyingType(l)); return b.Type = b.OpType; }
+            if ((b.Op == "+" || b.Op == "-") && l.IsEnum != r.IsEnum && !(b.Op == "-" && r.IsEnum))
+            {
+                // E + n, n + E, E - n: an E
+                var en = l.IsEnum ? l : r; var other = l.IsEnum ? r : l; var u = UProm(Enum.GetUnderlyingType(en));
+                if (IsIntegral(other) && (ImplicitlyConvertible(other, u) || ConstFits(l.IsEnum ? b.Right : b.Left, u))) { b.OpType = u; return b.Type = en; }
+            }
+            return null;
+        }
+
         Type BindBinary(BinaryExpr b)
         {
             var l = Bind(b.Left);
@@ -1547,54 +1616,8 @@ namespace SlimCs
                 b.ScriptOp.Args.Add(b.Left); b.ScriptOp.Args.Add(b.Right);
                 return b.Type = Bind(b.ScriptOp);
             }
-            if (b.Op == "??" && l == TNull && r != TNull && !IsMarker(r)) { b.Lifted = b.Right; return b.Type = r; }
-            if (b.Op == "??" && b.Right is ThrowExpr && IsRef(l) && !IsMarker(l) && l != TNull)
-            {
-                b.OpType = l; // x ?? throw e: x's value (T? gives a T)
-                return b.Type = IsNullable(l) ? Nullable.GetUnderlyingType(l)! : l;
-            }
-            if (b.Op == "??")
-            {
-                if (!IsRef(l) || IsMarker(l) || r == TVoid || IsMarker(r)) throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
-                if (IsNullable(l) && !IsNullable(r) && r != TNull && ImplicitlyConvertible(r, Nullable.GetUnderlyingType(l)!))
-                {
-                    b.OpType = l; // T? ?? T is a T
-                    return b.Type = Nullable.GetUnderlyingType(l)!;
-                }
-                if (l == TNull || ImplicitlyConvertible(r, l) && l != TNull) b.OpType = l == TNull ? r : l;
-                else if (IsRef(r) && ImplicitlyConvertible(l, r)) b.OpType = r;
-                else throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
-                if (!IsRef(b.OpType)) throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
-                return b.Type = b.OpType;
-            }
-            if ((IsNullable(l) || IsNullable(r)) && l != TNull && r != TNull && b.Op != "&&" && b.Op != "||")
-            {
-                if (b.Op == "==" || b.Op == "!=")
-                {
-                    // both sides as the same T? (null, or a boxed T): equal when both are null or the values are equal
-                    var nt = IsNullable(l) ? l : r;
-                    if ((l != nt && !ImplicitlyConvertible(l, nt)) || (r != nt && !ImplicitlyConvertible(r, nt)))
-                        throw new SlimCsException($"{Name(l)} {b.Op} {Name(r)} は計算できません", b.Pos);
-                    if (l != nt) { Undo(UndoKind.BinaryLeft, b, b.Left); b.Left = new CastExpr { Pos = b.Left.Pos, To = nt, Operand = b.Left, Type = nt }; }
-                    if (r != nt) { Undo(UndoKind.BinaryRight, b, b.Right); b.Right = new CastExpr { Pos = b.Right.Pos, To = nt, Operand = b.Right, Type = nt }; }
-                    b.OpMethod = typeof(VmHelpers).GetMethod(b.Op == "==" ? nameof(VmHelpers.BoxEquals) : nameof(VmHelpers.BoxNotEquals))!;
-                    return b.Type = TBool;
-                }
-                // x op y on the values; null when an operand is null (a comparison is then false)
-                HoleExpr? hl = IsNullable(l) ? new HoleExpr { Pos = b.Left.Pos, Type = l } : null;
-                HoleExpr? hr = IsNullable(r) ? new HoleExpr { Pos = b.Right.Pos, Type = r } : null;
-                Expr lifted = new BinaryExpr
-                {
-                    Pos = b.Pos, Op = b.Op,
-                    Left = hl != null ? new MemberExpr { Pos = b.Left.Pos, Target = hl, Name = "Value" } : b.Left,
-                    Right = hr != null ? new MemberExpr { Pos = b.Right.Pos, Target = hr, Name = "Value" } : b.Right,
-                };
-                if (hr != null) lifted = new NullCondExpr { Pos = b.Pos, Target = b.Right, Hole = hr, Access = lifted };
-                if (hl != null) lifted = new NullCondExpr { Pos = b.Pos, Target = b.Left, Hole = hl, Access = lifted };
-                if (IsCompare(b.Op)) lifted = new BinaryExpr { Pos = b.Pos, Op = "??", Left = lifted, Right = new LitExpr { Pos = b.Pos, Value = false, Type = TBool } };
-                b.Lifted = lifted;
-                return b.Type = Bind(lifted);
-            }
+            if (b.Op == "??") return BindCoalesce(b, l, r);
+            if ((IsNullable(l) || IsNullable(r)) && l != TNull && r != TNull && b.Op != "&&" && b.Op != "||") return BindLifted(b, l, r);
             if (b.Op != "&&" && b.Op != "||" && (IsStruct(l) || IsStruct(r) || (IsRef(l) && l != TString && l != TNull) || (IsRef(r) && r != TString && r != TNull)))
             {
                 if (FindOperator(b.Op, b.Left, b.Right) is System.Reflection.MethodInfo op) { b.OpMethod = op; return b.Type = op.ReturnType; }
@@ -1605,20 +1628,7 @@ namespace SlimCs
                     return b.Type = TBool;
                 }
             }
-            if (l.IsEnum || r.IsEnum)
-            {
-                if (l == r && (b.Op == "==" || b.Op == "!=")) { b.OpType = KindOf(l) == Kind.I64 ? TLong : TInt; return b.Type = TBool; }
-                if (l == r && (b.Op == "&" || b.Op == "|" || b.Op == "^")) { b.OpType = KindOf(l) == Kind.I64 ? TLong : TInt; return b.Type = l; }
-                // the underlying type decides the comparison (a ulong enum compares unsigned)
-                if (l == r && IsCompare(b.Op)) { b.OpType = UProm(Enum.GetUnderlyingType(l)); return b.Type = TBool; }
-                if (l == r && b.Op == "-") { b.OpType = UProm(Enum.GetUnderlyingType(l)); return b.Type = b.OpType; }
-                if ((b.Op == "+" || b.Op == "-") && l.IsEnum != r.IsEnum && !(b.Op == "-" && r.IsEnum))
-                {
-                    // E + n, n + E, E - n: an E
-                    var en = l.IsEnum ? l : r; var other = l.IsEnum ? r : l; var u = UProm(Enum.GetUnderlyingType(en));
-                    if (IsIntegral(other) && (ImplicitlyConvertible(other, u) || ConstFits(l.IsEnum ? b.Right : b.Left, u))) { b.OpType = u; return b.Type = en; }
-                }
-            }
+            if ((l.IsEnum || r.IsEnum) && BindEnumOp(b, l, r) is Type et) return et;
             switch (b.Op)
             {
                 case "+" when l == TString || r == TString:
