@@ -718,8 +718,32 @@ namespace SlimCs
         // ---------------- extension methods ----------------
 
         static Dictionary<string, List<MethodInfo>>? _extIndex; // "namespace|name" -> methods
+        static readonly HashSet<System.Reflection.Assembly> _extSeen = new HashSet<System.Reflection.Assembly>();
+        static volatile bool _extNewAssembly; // an assembly loaded after the index was made (AssemblyLoad)
 
-        /// <summary>Extension methods named `name` in the namespaces in scope (`using`).</summary>
+        static void IndexExtensions(System.Reflection.Assembly asm)
+        {
+            if (asm.IsDynamic || !_extSeen.Add(asm)) return;
+            Type[] types;
+            try { types = asm.GetExportedTypes(); } catch { return; }
+            foreach (var t in types)
+            {
+                if (!(t.IsSealed && t.IsAbstract) || t.IsGenericType || t.IsNested) continue;
+                if (!t.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
+                foreach (var mi in t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                {
+                    if (!mi.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
+                    var key = (t.Namespace ?? "") + "|" + mi.Name;
+                    if (!_extIndex!.TryGetValue(key, out var list)) _extIndex[key] = list = new List<MethodInfo>();
+                    list.Add(mi);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Extension methods named name in the usings' namespaces. The index covers the loaded assemblies and those they reference
+        /// (System.Linq before anything has called Enumerable), and takes in assemblies loaded later.
+        /// </summary>
         List<MethodInfo> FindExtensions(string name)
         {
             lock (TypeCache)
@@ -727,24 +751,23 @@ namespace SlimCs
                 if (_extIndex == null)
                 {
                     _extIndex = new Dictionary<string, List<MethodInfo>>();
-                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    AppDomain.CurrentDomain.AssemblyLoad += (_, _) => _extNewAssembly = true;
+                    var loaded = AppDomain.CurrentDomain.GetAssemblies();
+                    foreach (var asm in loaded) IndexExtensions(asm);
+                    foreach (var asm in loaded)
                     {
                         if (asm.IsDynamic) continue;
-                        Type[] types;
-                        try { types = asm.GetExportedTypes(); } catch { continue; }
-                        foreach (var t in types)
-                        {
-                            if (!(t.IsSealed && t.IsAbstract) || t.IsGenericType || t.IsNested) continue;
-                            if (!t.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
-                            foreach (var mi in t.GetMethods(BindingFlags.Public | BindingFlags.Static))
-                            {
-                                if (!mi.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
-                                var key = (t.Namespace ?? "") + "|" + mi.Name;
-                                if (!_extIndex.TryGetValue(key, out var list)) _extIndex[key] = list = new List<MethodInfo>();
-                                list.Add(mi);
-                            }
-                        }
+                        System.Reflection.AssemblyName[] refs;
+                        try { refs = asm.GetReferencedAssemblies(); } catch { continue; }
+                        foreach (var rn in refs)
+                            try { IndexExtensions(System.Reflection.Assembly.Load(rn)); } catch { }
                     }
+                    _extNewAssembly = false;
+                }
+                else if (_extNewAssembly)
+                {
+                    _extNewAssembly = false;
+                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) IndexExtensions(asm);
                 }
                 var r = new List<MethodInfo>();
                 foreach (var ns in _usings)
