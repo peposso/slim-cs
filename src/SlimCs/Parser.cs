@@ -47,6 +47,7 @@ namespace SlimCs
             if (globals != null && globals.Count > 0)
                 foreach (var t in tokens)
                     if (t.Kind == Tk.Ident && globals.ContainsKey(t.Text) && !used!.Contains(t.Text)) used.Add(t.Text);
+            ParserQuery.Expand(tokens);
             ParserGenerics.Expand(tokens);
             return new Prepared { Tokens = tokens, Scan = Scan(tokens) };
         }

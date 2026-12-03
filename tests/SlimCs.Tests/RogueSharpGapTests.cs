@@ -32,4 +32,13 @@ public class RogueSharpGapTests
     [InlineData("class M { public virtual int F(params int[] a) => a.Length; } class N : M { public override int F(params int[] a) => a.Length * 10; } M m = new N(); return (m.F(1, 2) + new M().F(5)).ToString();", "21")]
     [InlineData("int C(params object[] xs) => xs.Length; return C(1, \"a\", null).ToString();", "3")]
     public void Params(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
+
+    [Theory]
+    [InlineData("var r = from x in new[] { 3, 1, 2 } select x * 10; return string.Join(\",\", r);", "30,10,20")]
+    [InlineData("var r = from x in Enumerable.Range(0, 10) where x % 2 == 0 where x > 2 select x; return string.Join(\",\", r);", "4,6,8")]
+    [InlineData("var r = from s in new[] { \"bb\", \"a\", \"ccc\", \"dd\" } orderby s.Length descending, s select s.ToUpper(); return string.Join(\",\", r);", "CCC,BB,DD,A")]
+    [InlineData("class P { public int A; } var ps = new List<P> { new P { A = 2 }, new P { A = 1 } }; return string.Join(\",\", (from p in ps orderby p.A select new P { A = p.A * 3 }).Select(p => p.A));", "3,6")]
+    [InlineData("object[] os = { 1, 2 }; return (from int i in os select i + 1).Sum().ToString();", "5")]
+    [InlineData("var r = (from x in new[] { 1, 2, 3 } select (from y in new[] { 10, 20 } select x * y).Sum()).ToList(); return string.Join(\",\", r);", "30,60,90")]
+    public void QuerySyntax(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + "using System.Linq; " + code)!.ToString());
 }
