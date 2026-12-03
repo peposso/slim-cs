@@ -486,31 +486,33 @@ namespace SlimCs
     {
         public readonly Type[] Args; // the script's arguments (host types as they are)
         public readonly string?[]? Names; // a tuple's element names ((int a, int b): t.a is t.Item1)
+        public readonly string? Alias; // a delegate type's name (`delegate int D(int x = 1)`: its defaults, Compiler.DelegateDefaults)
+        public bool Tagged => Names != null || Alias != null; // names only: the same type as without them
         // per script type among the arguments (the first): a program's types and their constructions go with the program
         static readonly ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>> Cache = new ConditionalWeakTable<Type, Dictionary<string, ScriptGenericType>>();
         static readonly ConditionalWeakTable<Type, object> Ids = new ConditionalWeakTable<Type, object>();
         static long _nextId;
         static string Id(Type t) => ((StrongBox<long>)Ids.GetValue(t, _ => new StrongBox<long>(System.Threading.Interlocked.Increment(ref _nextId)))).Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        ScriptGenericType(Type real, Type[] args, string?[]? names) : base(real) { Args = args; Names = names; }
+        ScriptGenericType(Type real, Type[] args, string?[]? names, string? alias) : base(real) { Args = args; Names = names; Alias = alias; }
         static readonly Dictionary<string, ScriptGenericType> Named = new Dictionary<string, ScriptGenericType>(); // named tuples of host types (any program)
 
         /// <summary>One instance per (runtime type, arguments) (types compare by reference).</summary>
-        public static Type Of(Type real, Type[] args, string?[]? names = null)
+        public static Type Of(Type real, Type[] args, string?[]? names = null, string? alias = null)
         {
             Type? owner = null;
             foreach (var a in args) if (ScriptTypes.IsScript(a)) { owner = a; break; }
-            if (owner == null && names == null) return real;
+            if (owner == null && names == null && alias == null) return real;
             lock (Cache)
             {
                 // (ids, not hash codes: two script types may share a hash code)
                 var key = real.AssemblyQualifiedName + "|" + string.Join(",", Array.ConvertAll(args, a => ScriptTypes.IsScript(a) ? "S" + Id(a) : a.AssemblyQualifiedName))
-                    + (names == null ? "" : "|" + string.Join(",", names));
+                    + (names == null ? "" : "|" + string.Join(",", names)) + (alias == null ? "" : "|=" + alias);
                 var map = owner == null ? Named : Cache.GetValue(owner, _ => new Dictionary<string, ScriptGenericType>());
-                if (!map.TryGetValue(key, out var t)) map[key] = t = new ScriptGenericType(real, args, names);
+                if (!map.TryGetValue(key, out var t)) map[key] = t = new ScriptGenericType(real, args, names, alias);
                 return t;
             }
         }
-        public override string Name => Names != null ? TupleName() : typeImpl.Name.Split('`')[0] + "<" + string.Join(", ", Array.ConvertAll(Args, a => a.Name)) + ">";
+        public override string Name => Alias ?? (Names != null ? TupleName() : typeImpl.Name.Split('`')[0] + "<" + string.Join(", ", Array.ConvertAll(Args, a => a.Name)) + ">");
         string TupleName()
         {
             var parts = new string[Args.Length];
@@ -518,12 +520,12 @@ namespace SlimCs
             return "(" + string.Join(", ", parts) + ")";
         }
 
-        /// <summary>t without its tuple names ((int a, int b) -> (int, int)): names do not change the type.</summary>
-        public static Type Unnamed(Type t)
+        /// <summary>t without its names (tuple elements, a delegate type's): (int a, int b) -> (int, int), D -> Func&lt;int, int&gt;.</summary>
+        public static Type Untagged(Type t)
         {
             if (!(t is ScriptGenericType sg)) return t;
-            var args = Array.ConvertAll(sg.Args, Unnamed); // ((int b, int c) d): nested ones too
-            for (int i = 0; i < args.Length; i++) if (!ReferenceEquals(args[i], sg.Args[i]) || sg.Names != null) return Of(sg.UnderlyingSystemType, args);
+            var args = Array.ConvertAll(sg.Args, Untagged); // ((int b, int c) d): nested ones too
+            for (int i = 0; i < args.Length; i++) if (!ReferenceEquals(args[i], sg.Args[i]) || sg.Tagged) return Of(sg.UnderlyingSystemType, args);
             return t;
         }
         public override string? FullName => Name;

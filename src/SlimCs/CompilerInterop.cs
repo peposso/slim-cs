@@ -317,7 +317,11 @@ namespace SlimCs
         {
             if (_enumNames.Contains(name)) return typeof(int);
             if (_classes.TryGetValue(name, out var gsc)) return gsc; // a generic script type's copy: "Name<byte>"
-            if (_typeAliases.TryGetValue(name, out var alias)) return ResolveType(alias);
+            if (_typeAliases.TryGetValue(name, out var alias))
+            {
+                var at = ResolveType(alias);
+                return at != null && _delegateDefaults.ContainsKey(name) ? ScriptGenericType.Of(ScriptTypes.Erase(at), at is ScriptGenericType asg ? asg.Args : at.GetGenericArguments(), null, name) : at; // (its defaults: DelegateDefaults)
+            }
             if (name.EndsWith("[]", System.StringComparison.Ordinal)) return ResolveTypeArg(name.Substring(0, name.Length - 2))?.MakeArrayType(); // (Kind[]: remembers Kind)
             if (name.EndsWith("?", System.StringComparison.Ordinal))
             {
@@ -391,13 +395,9 @@ namespace SlimCs
             return null;
         }
 
-        // delegate types declared with default values: by their Func / Action type (two of one signature share it)
-        readonly List<(string Alias, List<Expr?> Defaults)> _delegateDefaultsByName = new List<(string, List<Expr?>)>();
-        List<Expr?>? DelegateDefaults(Type dt)
-        {
-            foreach (var (alias, defs) in _delegateDefaultsByName) if (ResolveType(alias) is Type t && (t == dt || ScriptTypes.Erase(t) == ScriptTypes.Erase(dt))) return defs;
-            return null;
-        }
+        // delegate types declared with default values, by name: their type (ResolveType) is the Func / Action named after them
+        readonly Dictionary<string, List<Expr?>> _delegateDefaults = new Dictionary<string, List<Expr?>>();
+        List<Expr?>? DelegateDefaults(Type dt) => dt is ScriptGenericType { Alias: { } a } && _delegateDefaults.TryGetValue(a, out var d) ? d : null;
 
         static List<string> SplitTypeArgs(string s)
         {

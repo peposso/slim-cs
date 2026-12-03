@@ -659,7 +659,7 @@ namespace SlimCs
         static bool StdImplicit(Type from, Type to)
         {
             if (from == to) return true;
-            if (from is ScriptGenericType { Names: not null } || to is ScriptGenericType { Names: not null }) return StdImplicit(ScriptGenericType.Unnamed(from), ScriptGenericType.Unnamed(to)); // tuple names: an identity conversion
+            if (from is ScriptGenericType { Tagged: true } || to is ScriptGenericType { Tagged: true }) return StdImplicit(ScriptGenericType.Untagged(from), ScriptGenericType.Untagged(to)); // names (a tuple's, a delegate type's): an identity conversion
             if (to is ScriptClassType && from == typeof(ScriptObject)) return true; // a delegate's erased result / parameter (not checked)
             if (to is ScriptClassType { Class: { Value: { } tv } } && ReferenceEquals(from, tv) || from is ScriptClassType { Class: { Value: { } fv } } && ReferenceEquals(to, fv)) return true; // a value struct <-> its BitsN (erased signatures)
             if (from == TNull && to is ScriptClassType { Class: { Value: { } } }) return true; // `default` (StructValue makes it the zero value)
@@ -1784,7 +1784,7 @@ namespace SlimCs
                 var ta = t.GetGenericArguments();
                 var conv = new TupleExpr { Pos = te.Pos };
                 for (int i = 0; i < ta.Length; i++) conv.Elems.Add(Bind(te.Elems[i]) == ta[i] ? te.Elems[i] : new CastExpr { Pos = te.Elems[i].Pos, To = ta[i], Operand = te.Elems[i] });
-                if (ScriptGenericType.Unnamed(Bind(conv)) == ScriptGenericType.Unnamed(t)) { Into(conv, dst); return; }
+                if (ScriptGenericType.Untagged(Bind(conv)) == ScriptGenericType.Untagged(t)) { Into(conv, dst); return; }
             }
             if (e is LitExpr lit && lit.Value != null && IsNumeric(et) && IsNumeric(t))
             {
@@ -2526,6 +2526,7 @@ namespace SlimCs
                 case EmptyStmt _:
                     return;
                 case EnumDeclStmt:
+                case TypeAliasStmt:
                     return;
                 case ClassDeclStmt cd:
                     foreach (var (_, f) in cd.Methods) FuncDecl(f);

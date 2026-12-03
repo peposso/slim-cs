@@ -781,13 +781,13 @@ namespace SlimCs
                     bool cell = Cur.Text == "out" || Cur.Text == "ref"; // (a cell, as script functions take them: Compiler.ExpandRefArgs)
                     if (cell) Next();
                     TypeRef(out var pt, out var ptn); var ptName = ptn ?? TypeKeywordName(pt!); ps.Add(cell ? "SlimCs.Ref<" + ptName + ">" : ptName); Next();
-                    if (Accept("=")) { defaults ??= new List<Expr?>(); while (defaults.Count < ps.Count - 1) defaults.Add(null); defaults.Add(Conditional()); } // (a call may leave them out: Compiler._delegateDefaults)
+                    if (Accept("=")) { defaults ??= new List<Expr?>(); while (defaults.Count < ps.Count - 1) defaults.Add(null); defaults.Add(Conditional()); } // (a call may leave them out: Compiler.DelegateDefaults)
                 } while (Accept(","));
             Expect(")");
             Expect(";");
             if (ret != null) ps.Add(ret);
             string alias = ps.Count == 0 ? "System.Action" : (ret != null ? "System.Func<" : "System.Action<") + string.Join(",", ps) + ">";
-            return new EnumDeclStmt { Pos = pos, Name = name.Text, AliasOf = alias, Defaults = defaults };
+            return new TypeAliasStmt { Pos = pos, Name = name.Text, AliasOf = alias, Delegate = true, Defaults = defaults };
         }
 
         Stmt Statement2(bool topLevel)
@@ -1289,7 +1289,7 @@ namespace SlimCs
                 Expect("{");
                 if (!Accept("}") || !System.Linq.Enumerable.SequenceEqual(ps, args)) throw new SlimCsException("例外クラスのコンストラクタは引数をそのまま base に渡すだけにしてください", at.Pos);
             }
-            return new EnumDeclStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
+            return new TypeAliasStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
         }
 
         static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new", "event" }; // event: a field-like event is a delegate field; override: of object (ToString, Equals): a script method script calls see

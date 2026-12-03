@@ -56,9 +56,6 @@ namespace SlimCs
                 case DeclStmt x:
                     if (x.Vars != null) foreach (var e in x.Vars) { if (e.Item2 != null) into.Add(e.Item2); }
                     break;
-                case EnumDeclStmt x:
-                    if (x.Defaults != null) foreach (var e in x.Defaults) if (e != null) into.Add(e);
-                    break;
                 case ExprStmt x:
                     if (x.E != null) into.Add(x.E);
                     break;
@@ -160,6 +157,9 @@ namespace SlimCs
                 case TupleExpr x:
                     if (x.Elems != null) foreach (var e in x.Elems) if (e != null) into.Add(e);
                     if (x.New != null) into.Add(x.New);
+                    break;
+                case TypeAliasStmt x:
+                    if (x.Defaults != null) foreach (var e in x.Defaults) if (e != null) into.Add(e);
                     break;
                 case UnaryExpr x:
                     if (x.Operand != null) into.Add(x.Operand);

@@ -121,7 +121,9 @@ namespace SlimCs
     /// <summary>Statements that belong to the enclosing list (a namespace's body): the parser splices them in.</summary>
     /// <summary>`enum E { ... }`: E is int (the parser turned E.A into constants).</summary>
     /// <summary>Tuple element names of the script ((int x, int y)): x is Item1 on every ValueTuple (Index -1: ambiguous).</summary>
-    internal sealed class EnumDeclStmt : Stmt { public string Name = ""; public Dictionary<string, int>? Values; /* a script enum's members */ public string? AliasOf; public List<Expr?>? Defaults; /* a delegate type's parameter default values (Parser.DelegateDecl) */ /* `class E : SomeException { E(m) : base(m) { } }`: E is that host type */ }
+    internal sealed class EnumDeclStmt : Stmt { public string Name = ""; public Dictionary<string, int>? Values; /* its members */ }
+    /// <summary>A name for a type: a delegate type (`delegate int D(int x = 1)`: a Func / Action, its defaults), an exception class with no members.</summary>
+    internal sealed class TypeAliasStmt : Stmt { public string Name = ""; public string AliasOf = ""; public bool Delegate; public List<Expr?>? Defaults; }
     internal sealed class SpliceStmt : Stmt { public List<Stmt> Body = new List<Stmt>(); }
     internal sealed class ExprStmt : Stmt { public Expr E = null!; public bool IsResult; /* may be the last one a run evaluates: its value is the script's result */ }
     internal sealed class UsingStmt : Stmt { public string Namespace = ""; }

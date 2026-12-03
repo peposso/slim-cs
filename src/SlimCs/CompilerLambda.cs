@@ -452,7 +452,7 @@ namespace SlimCs
         void HoistFunctions(List<Stmt> stmts)
         {
             bool any = false;
-            foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt || s is EnumDeclStmt) { any = true; break; }
+            foreach (var s in stmts) if (s is FuncDeclStmt || s is ClassDeclStmt || s is EnumDeclStmt || s is TypeAliasStmt) { any = true; break; }
             if (!any) return;
             // the types in the signatures may need the usings written above the functions
             foreach (var s in stmts) if (s is UsingStmt us && !_usings.Contains(us.Namespace)) _usings.Add(us.Namespace);
@@ -999,8 +999,9 @@ namespace SlimCs
 
         void DeclareClasses(List<Stmt> stmts)
         {
-            foreach (var s in stmts) if (s is EnumDeclStmt ed) { if (ed.AliasOf != null) _typeAliases[ed.Name] = ed.AliasOf; else { _enumNames.Add(ed.Name); if (ed.Values != null) _enumTables[ed.Name] = EnumTable(ed.Values); } }
-            foreach (var s in stmts) if (s is EnumDeclStmt { Defaults: { } dd } ed2) _delegateDefaultsByName.Add((ed2.AliasOf!, dd)); // (resolved at the first call: the script's classes are not known yet)
+            foreach (var s in stmts)
+                if (s is EnumDeclStmt ed) { _enumNames.Add(ed.Name); if (ed.Values != null) _enumTables[ed.Name] = EnumTable(ed.Values); }
+                else if (s is TypeAliasStmt ta) { _typeAliases[ta.Name] = ta.AliasOf; if (ta.Defaults != null) _delegateDefaults[ta.Name] = ta.Defaults; }
             foreach (var s in stmts)
                 if (s is ClassDeclStmt cd)
                 {
