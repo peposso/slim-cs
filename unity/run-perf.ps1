@@ -135,6 +135,7 @@ function Invoke-Player([string] $dir, [string] $log) {
     if ($p.ExitCode -ne 0) {
         Get-Content $log | Select-String '^\[NG\]' | ForEach-Object { Write-Warning $_.Line }
         Write-Warning "player reported failures: $dir (log: $log)"
+        if ($tag -eq 'cur') { $script:PlayerFailed = $true }
     }
     return $r
 }
@@ -215,6 +216,7 @@ if ($Mode -eq 'rutt') {
     }
     $rows | Format-Table -AutoSize | Out-String | Write-Output
     Write-Host "rounds=$Rounds  history: $history"
+    if ($script:PlayerFailed) { Write-Warning "cur: player tests failed (see player-cur.log)"; exit 3 }
     if ($script:MissingHints.Count -gt 0) {
         Write-Warning ("measured with slow fallbacks (missing AotHints): " + (($script:MissingHints | Sort-Object -Unique) -join ', '))
         exit 2
