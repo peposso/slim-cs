@@ -1728,3 +1728,15 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - 比は .NET と IL2CPP でほぼ同じで、IL2CPP だけで遅い経路（static フィールドのときのようなリフレクションへの落ち込み）は見つからなかった。足りない AotHint の警告も 0。
 - 普通の C# で書かれた大きめのプログラム（文字列・List・Dictionary・仮想呼び出し・例外が多い）では、ネイティブの 1.5 倍程度が今の水準。コンパイルは .NET で約 500 ms。
 - 計測の注意（同日追記）: 表の値は 2 回目の 1 回だけの時間で、10 ms ほどぶれる。同じ条件で 7 回の最小値を取ると SlimCs は約 145 ms（ネイティブ約 108 ms、1.35 倍）、コンパイルは 3 回の最小値で約 230〜260 ms。enum を型の追跡に統合した前後（6631fea と 7df5035）を交互に 3 回ずつ測ると差はなかった（139〜147 ms 対 145〜153 ms）。1 回だけの時間で「速くなった」と判断しないこと。
+
+## ホストのジェネリック型の呼び出しの経路（2026-12-03）
+
+- `tools/hostprof`（SlimCs を `SLIMCS_PROF` でビルドして実行）で、ホストの呼び出しごとに経路と実行回数を数えた。経路は `CallW`（生成ラッパー）、`CallD`（invoker。IL2CPP ではメソッドポインタ）、`CallR`（`MethodInfo.Invoke`。引数を箱に入れて object[] を作る）。
+- スクリプトの型を型引数にした List / Dictionary / Queue / Stack / HashSet / LINQ（`List<ScriptObject>`、`Enumerable.Where<ScriptObject>` など）は、すべて `CallD` に乗っていた。
+- `CallR` に落ちていたのは `KeyValuePair<K, V>.Key` / `.Value` だけだった。参照を含む KeyValuePair は箱のまま持つ型（`IsBoxed`）で、箱を受け取れるのはリフレクションだけだったため。`foreach (var kv in dict)` で必ず通る。
+  - 1 回あたり `CallD` の約 40 倍の時間（小さなベンチで 640 回が全時間の 13%）。MiniScript の統合テストでは 1.1 万回、全時間の 6.5%。
+- 対応: 箱を object のまま受け取る `BoxedPair.Key<K, V>(object)` / `Value<K, V>` に付け替えて、`CallD` で呼ぶ（`Compiler.EmitCallTail`）。値が箱の型（`Dictionary<string, (int, string)>` の Value）のときは従来どおり。
+- 結果（MiniScript の統合テスト）:
+  - .NET 10: 145〜153 ms → 136〜139 ms（7 回の最小値、3 回）。
+  - IL2CPP Win x64: 165.6 ms → 146.0 ms（−11.8%、ABBA 5 回の中央値）。ネイティブ 110.5 ms の 1.32 倍。足りない AotHint はなし。
+- 残りのホスト呼び出しの時間は `CallD` が全体の 2〜3 割。MiniScript で多いのは `Queue.Count` / `Peek`、`Stack.Count` / `Peek`、`Stopwatch.Elapsed`。`List<T>` の添字と Count はすでに命令にしている（`ListRead`）ので、Queue / Stack の Count / Peek も同じようにできる。

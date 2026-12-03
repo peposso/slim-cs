@@ -1802,6 +1802,18 @@ namespace SlimCs
             EmitCallTail(method, receiver, argOps, dst, ops, ret, hasRet, discard, recvType, writeBackTo, writeBackSlot);
         }
 
+        static readonly Dictionary<(bool, Type, Type), MethodInfo?> BoxedPairGetters = new Dictionary<(bool, Type, Type), MethodInfo?>();
+        static MethodInfo? BoxedPairGetter(bool key, Type[] kv)
+        {
+            lock (BoxedPairGetters)
+            {
+                if (BoxedPairGetters.TryGetValue((key, kv[0], kv[1]), out var m)) return m;
+                try { m = typeof(BoxedPair).GetMethod(key ? nameof(BoxedPair.Key) : nameof(BoxedPair.Value))!.MakeGenericMethod(kv); }
+                catch (Exception) { m = null; } // (an AOT runtime without that instantiation: reflection as before)
+                return BoxedPairGetters[(key, kv[0], kv[1])] = m;
+            }
+        }
+
         /// <summary>
         /// The call itself, after the receiver (EmitCallRaw): out of line, so the frame left on the stack while a chained
         /// receiver (`s.F().G()...`) emits is EmitCallRaw's small one (docs/PERF_NOTES.md).
@@ -1810,6 +1822,13 @@ namespace SlimCs
         void EmitCallTail(MethodBase method, Expr? receiver, int[] argOps, int dst, List<int> ops, Type ret, bool hasRet, bool discard, Type? recvType, Expr? writeBackTo, int writeBackSlot)
         {
             ops.AddRange(argOps);
+            // kv.Key / kv.Value of a boxed KeyValuePair: BoxedPair.Key<K, V>(object) takes the box as it is (no reflection)
+            if (method is MethodInfo { Name: "get_Key" or "get_Value" } pm && recvType != null && IsBoxed(recvType) && !IsBoxed(ret)
+                && pm.DeclaringType is { IsGenericType: true } pt && pt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
+                && BoxedPairGetter(pm.Name == "get_Key", pt.GetGenericArguments()) is MethodInfo pairGet)
+            {
+                method = pairGet; recvType = null;
+            }
             int lambdaSkip = -1;
             if (receiver != null && method.Name == "Invoke" && typeof(Delegate).IsAssignableFrom(method.DeclaringType) && SlimBindings.UseDirectLambdaCalls)
             {
@@ -1847,6 +1866,9 @@ namespace SlimCs
             else if (SlimBindings.UseGeneratedWrappers && SlimBindings.Wrappers.TryGetValue(method, out var fn))
             {
                 long p = (long)fn;
+#if SLIMCS_PROF
+                Prof.FnMethods[p] = method;
+#endif
                 _code.Add(Op.CallW); _code.Add((int)p); _code.Add((int)(p >> 32)); _code.Add(ops.Count);
             }
             else if (SlimBindings.UseIl2CppMethodPointers && PtrInvokers.Get(method) is Invoker pinv)
@@ -1880,6 +1902,9 @@ namespace SlimCs
                     }
                 int refDst = -1;
                 if (hasRet && !isCtor && !ret.IsValueType) { refDst = ops[0]; ops[0] = Temp(TLong); }
+#if SLIMCS_PROF
+                Prof.ObjMethods[pinv] = method;
+#endif
                 _code.Add(Op.CallD); _code.Add(PoolIndex(pinv)); _code.Add(ops.Count);
                 _code.AddRange(ops);
                 _lastInc = _lastMov = -1;
@@ -1889,10 +1914,16 @@ namespace SlimCs
             }
             else if (SlimBindings.UseDelegateInvokers && method is ConstructorInfo mc && ManagedCtors.Get(mc) is Invoker cinv)
             {
+#if SLIMCS_PROF
+                Prof.ObjMethods[cinv] = method;
+#endif
                 _code.Add(Op.CallD); _code.Add(PoolIndex(cinv)); _code.Add(ops.Count);
             }
             else if (SlimBindings.UseDelegateInvokers && method is MethodInfo dm && DelegateInvokers.Get(dm) is Invoker inv)
             {
+#if SLIMCS_PROF
+                Prof.ObjMethods[inv] = method;
+#endif
                 _code.Add(Op.CallD); _code.Add(PoolIndex(inv)); _code.Add(ops.Count);
             }
             else

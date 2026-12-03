@@ -16,7 +16,7 @@ namespace SlimCs
                 while (true)
                 {
 #if SLIMCS_PROF
-                    Prof.Hit(*ip); if (Prof.Allocates(*ip)) Prof.Site(*ip * 1000000 + (int)(ip - code)); else if (*ip == Op.CallGo) Prof.Call(ip[1]);
+                    Prof.Hit(*ip); if (Prof.Allocates(*ip)) Prof.Site(*ip * 1000000 + (int)(ip - code)); else if (*ip == Op.CallGo) Prof.Call(ip[1]); if (*ip == Op.CallD || *ip == Op.CallR) Prof.Obj(pool[ip[1]]); else if (*ip == Op.CallW) Prof.Fn(ip[1], ip[2]);
 #endif
                     switch (*ip)
                     {
@@ -321,7 +321,7 @@ namespace SlimCs
                     while (true)
                     {
 #if SLIMCS_PROF
-                        Prof.Hit(*ip); if (Prof.Allocates(*ip)) Prof.Site(*ip * 1000000 + (int)(ip - code)); else if (*ip == Op.CallGo) Prof.Call(ip[1]);
+                        Prof.Hit(*ip); if (Prof.Allocates(*ip)) Prof.Site(*ip * 1000000 + (int)(ip - code)); else if (*ip == Op.CallGo) Prof.Call(ip[1]); if (*ip == Op.CallD || *ip == Op.CallR) Prof.Obj(pool[ip[1]]); else if (*ip == Op.CallW) Prof.Fn(ip[1], ip[2]);
 #endif
                         switch (*ip)
                         {
