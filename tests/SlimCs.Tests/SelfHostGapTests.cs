@@ -27,5 +27,8 @@ public class SelfHostGapTests
     [InlineData("ReadOnlySpan<char> s = \"ab*/cd\"; return s.IndexOf(\"*/\".AsSpan()).ToString() + s.Slice(4).IndexOf('d') + (s.StartsWith(\"ab\") ? \"y\" : \"n\");", "21y")]
     [InlineData("static bool Same(ReadOnlySpan<char> k, string e) { if (k.Length != e.Length) return false; for (int i = 0; i < k.Length; i++) if (k[i] != e[i]) return false; return true; } return Same(\"hello\".AsSpan(1, 3), \"ell\").ToString();", "True")]
     [InlineData("char[] a = { 'q', 'r', 's' }; ReadOnlySpan<char> s = a; a[1] = 'X'; return s.ToString();", "qXs")]
+    [InlineData("bool sep = false; Span<char> buf = !sep ? default : new char[4]; return buf.Length.ToString();", "0")]
+    [InlineData("ulong v = 5; return (v <= int.MaxValue ? \"i\" : \"x\") + (v <= long.MaxValue ? \"l\" : \"x\");", "il")]
+    [InlineData("decimal m; ReadOnlySpan<char> t = \"1.5\"; return decimal.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out m) ? m.ToString(System.Globalization.CultureInfo.InvariantCulture) : \"no\";", "1.5")]
     public void CharSpans(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

@@ -714,7 +714,9 @@ namespace SlimCs
             var se = AsSpanExpr(v);
             d.Vars.Add((name + "`a", se.Arr, pos));
             d.Vars.Add((name + "`o", se.Off, pos));
-            d.Vars.Add((name + "`n", se.Len ?? Minus(new MemberExpr { Pos = pos, Target = Nm(name + "`a", pos), Name = "Length" }, Nm(name + "`o", pos)), pos));
+            // (the rest of the array; a null one, `default`, is an empty span)
+            d.Vars.Add((name + "`n", se.Len ?? new CondExpr { Pos = pos, Cond = new BinaryExpr { Pos = pos, Op = "==", Left = Nm(name + "`a", pos), Right = new LitExpr { Pos = pos, Value = null, Type = typeof(NullType) } },
+                Then = IntLit(0, pos), Else = Minus(new MemberExpr { Pos = pos, Target = Nm(name + "`a", pos), Name = "Length" }, Nm(name + "`o", pos)) }, pos));
             (_spans ??= new ScopedSet()).Add(name);
             Declared(name);
         }

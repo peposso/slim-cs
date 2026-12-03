@@ -1256,7 +1256,7 @@ namespace SlimCs
             {
                 // a host method of ReadOnlySpan<char> (int.Parse(s)): the script's span (a ReadOnlyMemory<char>) as a string
                 var args2 = c.Args.ConvertAll(a => !(a is LambdaExpr) && a.Type == typeof(ReadOnlyMemory<char>) ? (Expr)new CallExpr { Pos = a.Pos, Callee = new MemberExpr { Pos = a.Pos, Target = a, Name = "ToString" } } : a);
-                foreach (var a in args2) Bind(a);
+                for (int i = 0; i < args2.Count; i++) if (!ReferenceEquals(args2[i], c.Args[i])) Bind(args2[i]);
                 method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, args2), args2);
                 if (method != null) { Snap(c); c.Args.Clear(); c.Args.AddRange(args2); }
             }

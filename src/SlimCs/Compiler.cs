@@ -585,6 +585,8 @@ namespace SlimCs
         {
             long v;
             if (e is LitExpr { Value: int i }) v = i;
+            else if (e is MemberExpr { M: { Kind: MemberKind.Const, ConstValue: int mi } }) v = mi; // int.MaxValue
+            else if (e is MemberExpr { M: { Kind: MemberKind.Const, ConstValue: long ml } } && to == TULong) v = ml; // long.MaxValue
             else if (e is LitExpr { Value: long l } && to == TULong) v = l;
             else return false;
             switch (Num(to))
