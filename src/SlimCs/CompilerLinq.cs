@@ -13,9 +13,21 @@ namespace SlimCs
         /// script per element (IL2CPP: 2-8x, docs/PERF_NOTES.md). Anything else (deferred results, other overloads, lambdas
         /// with blocks or nested lambdas, script types as elements) calls Enumerable as before.
         /// </summary>
-        bool TryLinqLoop(CallExpr call, int dst)
+        /// <summary>A LINQ chain written as a loop (TryLinqLoop): Where / Select stages, then the terminal call.</summary>
+        sealed class LinqChain
         {
-            if (!(call.Method is MethodInfo tm) || tm.DeclaringType != typeof(Enumerable) || call.Before != null || call.Args.Count == 0) return false;
+            public string Op = "";
+            public MethodInfo Method = null!;
+            public LambdaExpr? Terminal; public Expr? Seed;
+            public List<(bool Where, LambdaExpr Lam, Type Out)> Stages = null!;
+            public Expr Source = null!; public Type SourceType = null!, Elem = null!, TerminalIn = null!, Result = null!;
+        }
+
+        /// <summary>call as Where / Select stages and a terminal (Count, Any, All, First, Sum, Min, Max, Aggregate, ToList, ToArray)
+        /// whose lambdas can be inlined, over plain element types; else null.</summary>
+        LinqChain? MatchLinqChain(CallExpr call)
+        {
+            if (!(call.Method is MethodInfo tm) || tm.DeclaringType != typeof(Enumerable) || call.Before != null || call.Args.Count == 0) return null;
             string op = tm.Name;
             var tps = tm.GetParameters();
             // the terminal: its lambda (or seed, func) and what it takes
@@ -23,26 +35,26 @@ namespace SlimCs
             switch (op)
             {
                 case "Count": case "Any": case "First": case "FirstOrDefault": case "Sum": case "Min": case "Max":
-                    if (call.Args.Count == 2) { if (!(call.Args[1] is LambdaExpr l1) || !Inlinable(l1, 1)) return false; tl = l1; }
-                    else if (call.Args.Count != 1) return false;
+                    if (call.Args.Count == 2) { if (!(call.Args[1] is LambdaExpr l1) || !Inlinable(l1, 1)) return null; tl = l1; }
+                    else if (call.Args.Count != 1) return null;
                     break;
                 case "All":
-                    if (call.Args.Count != 2 || !(call.Args[1] is LambdaExpr l2) || !Inlinable(l2, 1)) return false;
+                    if (call.Args.Count != 2 || !(call.Args[1] is LambdaExpr l2) || !Inlinable(l2, 1)) return null;
                     tl = l2;
                     break;
                 case "Aggregate":
-                    if (call.Args.Count != 3 || !(call.Args[2] is LambdaExpr l3) || !Inlinable(l3, 2)) return false;
+                    if (call.Args.Count != 3 || !(call.Args[2] is LambdaExpr l3) || !Inlinable(l3, 2)) return null;
                     tl = l3; seed = call.Args[1];
                     break;
                 case "ToList": case "ToArray":
-                    if (call.Args.Count != 1) return false;
+                    if (call.Args.Count != 1) return null;
                     break;
-                default: return false;
+                default: return null;
             }
             // the result: plain types only (Sum / Min / Max: int, long, float, double; not nullable / decimal)
             var rt = tm.ReturnType;
-            if ((op == "Sum" || op == "Min" || op == "Max") && !(rt == TInt || rt == typeof(long) || (op == "Sum" && (rt == typeof(float) || rt == TDouble)))) return false;
-            if ((op == "Min" || op == "Max") && tl == null && tps[0].ParameterType.GetGenericArguments()[0] != rt) return false; // Min(IEnumerable<int?>) ...
+            if ((op == "Sum" || op == "Min" || op == "Max") && !(rt == TInt || rt == typeof(long) || (op == "Sum" && (rt == typeof(float) || rt == TDouble)))) return null;
+            if ((op == "Min" || op == "Max") && tl == null && tps[0].ParameterType.GetGenericArguments()[0] != rt) return null; // Min(IEnumerable<int?>) ...
             // the Where / Select stages before it, innermost first
             var stages = new List<(bool Where, LambdaExpr Lam, Type Out)>();
             var src = call.Args[0];
@@ -53,13 +65,21 @@ namespace SlimCs
                 stages.Insert(0, (sm.Name == "Where", sl, sm.ReturnType.GetGenericArguments()[0]));
                 src = sc.Args[0];
             }
-            if (tl == null && stages.Count == 0) return false; // nothing called back: Enumerable's own loop (Sum, Count of a collection) is as good
+            if (tl == null && stages.Count == 0) return null; // nothing called back: Enumerable's own loop (Sum, Count of a collection) is as good
             var st = Bind(src);
             Type? et = ElemOf(st);
-            if (et == null || !PlainElem(et)) return false;
-            foreach (var s in stages) if (!PlainElem(s.Out)) return false;
+            if (et == null || !PlainElem(et)) return null;
+            foreach (var s in stages) if (!PlainElem(s.Out)) return null;
             var tin = stages.Count > 0 ? stages[stages.Count - 1].Out : et; // what the terminal takes
-            if (!PlainElem(rt) || op == "Aggregate" && !PlainElem(tm.GetGenericArguments()[1])) return false;
+            if (!PlainElem(rt) || op == "Aggregate" && !PlainElem(tm.GetGenericArguments()[1])) return null;
+            return new LinqChain { Op = op, Method = tm, Terminal = tl, Seed = seed, Stages = stages, Source = src, SourceType = st, Elem = et, TerminalIn = tin, Result = rt };
+        }
+
+        bool TryLinqLoop(CallExpr call, int dst)
+        {
+            if (!(MatchLinqChain(call) is { } q)) return false;
+            string op = q.Op; var tm = q.Method; var tl = q.Terminal; var seed = q.Seed; var stages = q.Stages; var src = q.Source;
+            var st = q.SourceType; var et = q.Elem; var tin = q.TerminalIn; var rt = q.Result;
 
             int pos = call.Pos;
             NameExpr Nm(string n) => new NameExpr { Pos = pos, Name = n };
