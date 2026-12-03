@@ -457,16 +457,7 @@ namespace SlimCs
         Type BindMember(MemberExpr m)
         {
             var tt = Bind(m.Target);
-            if (m.Decon && ScriptTypes.Erase(tt) is { IsGenericType: true } kvt && kvt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
-                m.Name = m.Name == "Item1" ? "Key" : m.Name == "Item2" ? "Value" : m.Name; // var (k, v) = kv
-            else if (m.Decon && ScriptTypes.Erase(tt) is var dt && dt.GetField(m.Name) == null && dt.GetProperty(m.Name) == null)
-                throw new SlimCsException($"{Name(tt)} は分解できません (分解できるのはタプルと KeyValuePair です。Deconstruct メソッドには対応していません)", m.Pos);
-            // t.x of a tuple (int x, int y): Item1
-            if (tt is ScriptGenericType { Names: { } tn } && System.Array.IndexOf(tn, m.Name) is int ti && ti >= 0)
-            {
-                Undo(UndoKind.MemberName, m, m.Name);
-                m.Name = "Item" + (ti + 1);
-            }
+            RenameMember(m, tt);
             var tm = MemberOf(m.Target);
             if (tt == TNamespace)
             {
@@ -477,26 +468,51 @@ namespace SlimCs
             }
             bool isStatic = tt == TTypeRef;
             if (tt == TMethodGroup) throw new SlimCsException("メソッドの名前にメンバーはありません", m.Pos);
-            if (tt is ScriptClassType sct)
+            if (tt is ScriptClassType sct) return BindScriptMember(m, sct);
+            return BindHostMember(m, tt, tm, isStatic);
+        }
+
+        /// <summary>Names that mean another member: a deconstruction's ItemK of a KeyValuePair (Key / Value), a tuple element's name (ItemK).</summary>
+        void RenameMember(MemberExpr m, Type tt)
+        {
+            if (m.Decon && ScriptTypes.Erase(tt) is { IsGenericType: true } kvt && kvt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+                m.Name = m.Name == "Item1" ? "Key" : m.Name == "Item2" ? "Value" : m.Name; // var (k, v) = kv
+            else if (m.Decon && ScriptTypes.Erase(tt) is var dt && dt.GetField(m.Name) == null && dt.GetProperty(m.Name) == null)
+                throw new SlimCsException($"{Name(tt)} は分解できません (分解できるのはタプルと KeyValuePair です。Deconstruct メソッドには対応していません)", m.Pos);
+            // t.x of a tuple (int x, int y): Item1
+            if (tt is ScriptGenericType { Names: { } tn } && System.Array.IndexOf(tn, m.Name) is int ti && ti >= 0)
             {
-                if (sct.Class.Fields.TryGetValue(m.Name, out var sf))
-                {
-                    // a value struct's field: a struct field at its byte offset ((T)cell.Value of a ref parameter: the cell's BitsN itself)
-                    if (sct.Class.Value != null && m.Target is CastExpr vc && ReferenceEquals(Bind(vc.Operand), sct.Class.Value)) { Undo(UndoKind.MemberTarget, m, vc); m.Target = vc.Operand; }
-                    m.M = sct.Class.Value != null ? new Member { Kind = MemberKind.StructField, Field = new ScriptValueField(sf, sct), Offset = sf.Offset } : Mem(MemberKind.ScriptField, sf);
-                    return m.Type = sf.Type;
-                }
-                if (sct.Class.Props.TryGetValue(m.Name, out var sp)) { m.M = Mem(MemberKind.ScriptProperty, sp); return m.Type = sp.Type; }
-                if (sct.Class.MethodIndex.ContainsKey(m.Name)) throw new SlimCsException($"メソッド '{m.Name}' は呼び出してください", m.Pos);
-                if (RelayMember(sct, m.Name) is string rf)
-                {
-                    // a member of the host base: on the relay
-                    var t0 = m.Target; Undo(UndoKind.MemberTarget, m, t0);
-                    m.Target = new MemberExpr { Pos = m.Pos, Target = t0, Name = rf };
-                    return BindMember(m);
-                }
-                throw new SlimCsException($"{sct.Name} に '{m.Name}' はありません", m.Pos);
+                Undo(UndoKind.MemberName, m, m.Name);
+                m.Name = "Item" + (ti + 1);
             }
+        }
+
+        /// <summary>A field / property of a script object (a value struct's field at its offset), or the host base's member through the relay.</summary>
+        Type BindScriptMember(MemberExpr m, ScriptClassType sct)
+        {
+            if (sct.Class.Fields.TryGetValue(m.Name, out var sf))
+            {
+                // a value struct's field: a struct field at its byte offset ((T)cell.Value of a ref parameter: the cell's BitsN itself)
+                if (sct.Class.Value != null && m.Target is CastExpr vc && ReferenceEquals(Bind(vc.Operand), sct.Class.Value)) { Undo(UndoKind.MemberTarget, m, vc); m.Target = vc.Operand; }
+                m.M = sct.Class.Value != null ? new Member { Kind = MemberKind.StructField, Field = new ScriptValueField(sf, sct), Offset = sf.Offset } : Mem(MemberKind.ScriptField, sf);
+                return m.Type = sf.Type;
+            }
+            if (sct.Class.Props.TryGetValue(m.Name, out var sp)) { m.M = Mem(MemberKind.ScriptProperty, sp); return m.Type = sp.Type; }
+            if (sct.Class.MethodIndex.ContainsKey(m.Name)) throw new SlimCsException($"メソッド '{m.Name}' は呼び出してください", m.Pos);
+            if (RelayMember(sct, m.Name) is string rf)
+            {
+                // a member of the host base: on the relay
+                var t0 = m.Target; Undo(UndoKind.MemberTarget, m, t0);
+                m.Target = new MemberExpr { Pos = m.Pos, Target = t0, Name = rf };
+                return BindMember(m);
+            }
+            throw new SlimCsException($"{sct.Name} に '{m.Name}' はありません", m.Pos);
+        }
+
+        /// <summary>A host type's member: array Length, T?.HasValue / Value, a field / constant, a property, a method group (also an
+        /// extension method), a nested type; a constant IL2CPP stripped.</summary>
+        Type BindHostMember(MemberExpr m, Type tt, Member? tm, bool isStatic)
+        {
             var owner = isStatic ? tm!.StaticType! : tt;
             // private members too (a script is the host's own code)
             var flags = BindingFlags.Public | BindingFlags.NonPublic | (isStatic ? BindingFlags.Static : BindingFlags.Instance);
@@ -519,7 +535,7 @@ namespace SlimCs
                 if (field.IsLiteral)
                 {
                     m.M = new Member { Kind = MemberKind.Const, ConstValue = field.GetRawConstantValue() };
-                    return m.Type = field.FieldType.IsEnum ? field.FieldType : field.FieldType;
+                    return m.Type = field.FieldType;
                 }
                 if (!IsSupported(field.FieldType)) throw new SlimCsException($"フィールドの型 '{field.FieldType}' は使えません", m.Pos);
                 if (!isStatic && IsStruct(owner))
