@@ -923,6 +923,65 @@ namespace SlimCs
             return ts;
         }
 
+        /// <summary>`using (var x = e) body`, `using var x = e;`, `using N;` (at `using`).</summary>
+        Stmt ParseUsing(int pos, bool topLevel)
+        {
+            if (IsPunct(1, "("))
+            {
+                // using (var x = e) body  =>  { var x = e; try body finally { ((IDisposable)x)?.Dispose(); } }
+                Next(); Next();
+                DeclStmt decl;
+                if (IsDeclStart())
+                {
+                    decl = Declaration();
+                    if (decl.Vars.Count != 1) throw new SlimCsException("using で宣言できる変数は 1 つです", pos);
+                }
+                else
+                {
+                    decl = new DeclStmt { Pos = pos };
+                    decl.Vars.Add(("$u" + pos, Expression(), pos));
+                }
+                Expect(")");
+                return MakeUsing(decl, Statement(), pos);
+            }
+            Next();
+            if (IsDeclStart())
+            {
+                // using var x = e;  (until the end of the enclosing block)
+                var ud = Declaration();
+                if (ud.Vars.Count != 1) throw new SlimCsException("using で宣言できる変数は 1 つです", pos);
+                EndStatement(topLevel);
+                return new UsingDeclStmt { Pos = pos, Decl = ud };
+            }
+            var ns = QualifiedName();
+            EndStatement(topLevel);
+            return new UsingStmt { Pos = pos, Namespace = ns };
+        }
+
+        /// <summary>`namespace N { ... }` / `namespace N;`: its statements (namespaces are flattened).</summary>
+        Stmt ParseNamespace(int pos)
+        {
+            Next(); QualifiedName();
+            var sp = new SpliceStmt { Pos = pos };
+            if (Accept(";")) { while (Cur.Kind != Tk.Eof) AddTop(sp.Body, Statement(topLevel: true)); return sp; } // file-scoped
+            Expect("{");
+            while (!Accept("}"))
+            {
+                if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
+                AddTop(sp.Body, Statement(topLevel: true));
+            }
+            return sp;
+        }
+
+        Stmt DeconstructionStmt(bool allVar, int pos, bool topLevel)
+        {
+            var targets = DeconTargets(allVar);
+            Expect("=");
+            var ds = Deconstruction(targets, Expression(), pos);
+            EndStatement(topLevel);
+            return ds;
+        }
+
         Stmt Statement2(bool topLevel)
         {
             if (Is("[") && Peek(1).Kind == Tk.Ident) SkipAttributes();
@@ -1021,78 +1080,19 @@ namespace SlimCs
                     }
                 }
             }
-            if (tok.Kind == Tk.Keyword && tok.Text == "using" && IsPunct(1, "("))
-            {
-                // using (var x = e) body  =>  { var x = e; try body finally { ((IDisposable)x)?.Dispose(); } }
-                Next(); Next();
-                DeclStmt decl;
-                if (IsDeclStart())
-                {
-                    decl = Declaration();
-                    if (decl.Vars.Count != 1) throw new SlimCsException("using で宣言できる変数は 1 つです", pos);
-                }
-                else
-                {
-                    decl = new DeclStmt { Pos = pos };
-                    decl.Vars.Add(("$u" + pos, Expression(), pos));
-                }
-                Expect(")");
-                return MakeUsing(decl, Statement(), pos);
-            }
-            if (tok.Kind == Tk.Keyword && tok.Text == "using")
-            {
-                Next();
-                if (IsDeclStart())
-                {
-                    // using var x = e;  (until the end of the enclosing block)
-                    var ud = Declaration();
-                    if (ud.Vars.Count != 1) throw new SlimCsException("using で宣言できる変数は 1 つです", pos);
-                    EndStatement(topLevel);
-                    return new UsingDeclStmt { Pos = pos, Decl = ud };
-                }
-                var ns = QualifiedName();
-                EndStatement(topLevel);
-                return new UsingStmt { Pos = pos, Namespace = ns };
-            }
+            if (tok.Kind == Tk.Keyword && tok.Text == "using") return ParseUsing(pos, topLevel);
             if (TypeDeclAt() is int k0 && k0 >= 0)
             {
                 _p += k0; // modifiers
                 if (Cur.Text == "enum") return SkipEnum();
                 return ClassDecl();
             }
-            if (Cur.Kind == Tk.Ident && Cur.Text == "namespace" && Peek(1).Kind == Tk.Ident)
-            {
-                Next(); QualifiedName();
-                var sp = new SpliceStmt { Pos = pos };
-                if (Accept(";")) { while (Cur.Kind != Tk.Eof) AddTop(sp.Body, Statement(topLevel: true)); return sp; } // file-scoped
-                Expect("{");
-                while (!Accept("}"))
-                {
-                    if (Cur.Kind == Tk.Eof) throw new SlimCsException("'}' が必要です", Cur.Pos);
-                    AddTop(sp.Body, Statement(topLevel: true));
-                }
-                return sp;
-            }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "namespace" && Peek(1).Kind == Tk.Ident) return ParseNamespace(pos);
             if (IsFuncDecl()) return FuncDecl();
-            if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && IsPunct(1, "(") && Peek(2).Kind == Tk.Ident && (IsPunct(3, ",") || IsPunct(3, ")")))
-            {
-                // var (a, b) = e;  =>  var `dN = e; var a = `dN.Item1; var b = `dN.Item2;
-                Next();
-                var targets = DeconTargets(allVar: true);
-                Expect("=");
-                var ds = Deconstruction(targets, Expression(), pos);
-                EndStatement(topLevel);
-                return ds;
-            }
-            if (IsPunct(0, "(") && IsDeconstruction())
-            {
-                // (int a, string b) = e; / (a, b) = (b, a);  (declared and existing variables may mix)
-                var targets = DeconTargets(allVar: false);
-                Expect("=");
-                var ds = Deconstruction(targets, Expression(), pos);
-                EndStatement(topLevel);
-                return ds;
-            }
+            // var (a, b) = e;  =>  var `dN = e; var a = `dN.Item1; var b = `dN.Item2;
+            if (Cur.Kind == Tk.Keyword && Cur.Text == "var" && IsPunct(1, "(") && Peek(2).Kind == Tk.Ident && (IsPunct(3, ",") || IsPunct(3, ")"))) { Next(); return DeconstructionStmt(true, pos, topLevel); }
+            // (int a, string b) = e; / (a, b) = (b, a);  (declared and existing variables may mix)
+            if (IsPunct(0, "(") && IsDeconstruction()) return DeconstructionStmt(false, pos, topLevel);
             if (IsDeclStart())
             {
                 var d = Declaration();
