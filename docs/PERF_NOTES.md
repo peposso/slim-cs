@@ -1747,3 +1747,10 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - 原因: LINQ の展開（`CompilerLinq.ElemOf` / `PlainElem`）が `ScriptGenericType` を一律に「スクリプトの型」として除外していた。名前だけを持つ型は、実行時にはホストの型そのものなので、展開の対象に戻した。
 - 確かめ方: 変更の前後で `ScriptProgram.Disassemble()` の出力を比べる。整理だけの変更なら、命令列は 1 命令も変わらないはず。`tools/bytecode_diff.sh [rev]` が、指定したリビジョン（既定は HEAD）と作業中のツリーで、サンプルのスクリプトと MiniScript（`tools/gen_miniscript_bench.py` で生成してあれば）の命令列を比べる。
   - MiniScript 全体（`"string suite = \"\";\n" + MiniScriptBench.Script` を `Parse`）で 36,246 行が一致した。同じ命令列での実行時間の差（126 ms と 135 ms）は計測のぶれ。
+
+## 効かなかったこと: Queue / Stack の Count / Peek を命令にする（2026-12-03）
+
+- hostprof で MiniScript の `CallD` 46.4 万回のうち、`Queue` / `Stack` の `Count` / `Peek` が 24.2 万回（約 52%）だった。`CallD` は全時間の 22.4%。
+- `List<T>` と同じく、フィールドを直接読む命令にした（`Count` は `LdListCnt`、`Peek` は新しい `LdPeek4` / `LdPeek8` / `LdPeekRef`）。
+- 結果: .NET 10（7 回の最小値）は 124.7 → 123.5 ms、IL2CPP Win x64（ABBA 7 回）は 146.5 → 147.9 ms（+1.0%）。どちらも揺れの中なので取り消した。
+- 分かったこと: 呼び出しの回数が多くても、1 回の `CallD` は安い。hostprof の「`CallD` の時間」は呼び出し先のメソッドの時間を含むので、その割合から命令にしたときの効果は見積もれない。次に命令を足すときは、呼び出しの回数ではなく、先に小さなベンチで 1 回あたりの差を測る。
