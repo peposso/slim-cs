@@ -1776,3 +1776,16 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - SpanArg ワークロード（2000 回）: IL2CPP で native の 16.9x。結果は native と一致。
 - 続き: 引数に直接書いた `m.Slice(a, b)`（m は ReadOnlyMemory<char>）は、m と範囲をそのまま `SpanArgs.Of(m, a, b)` に渡す。ReadOnlyMemory<char> は参照を持つので箱に入れて持つ構造体で、Slice の結果ごとに箱が 1 つできていた（2000 回で 676KB）。0B / 12.0 → 10.2ms（native の 14.4x）。
 - IsByRefLike を使っていた判定（IsSupported, IsBoxed, フィールド、ManagedCtors）は PtrInvokers.RefLike にまとめた。IL2CPP では span を定義で、それ以外は IsByRefLikeAttribute で見分ける（TypeDelegator は GetCustomAttributesData を実装していないので除く）。
+
+## コンパイル時間: 自己コンパイル（src/SlimCs の 52 ファイル）を速く（2026-12-04）
+
+計測: `dotnet run -c Release -- cself [n]`（bench、CompileSelf.cs）。割り当ては `-- cstacks 40 3 cself`。CPU は `dotnet-trace collect` → `convert --format speedscope` → スタックを集計した（`report topN` は呼び出し元が出ず、ファイナライザのスレッドも混ざる）。
+
+- 結果（.NET 10、Release）: 定常 970 → 約 420 ms、初回 5.3 → 1.6 s、割り当て 160 → 138 MB。バイトコードは同じ。Stb のコンパイルは揺れの範囲。
+- 効いたもの:
+  - **スクリプトの型（TypeDelegator）の判定**: `KindOf` / `IsBoxed` / `RefLike` / `IsPointer` は実行時の型だけキャッシュしていて、スクリプトのクラス（`ScriptClassType`）は毎回 `IsEnum` / `IsValueType` / `IsByRefLike` を typeImpl 経由で聞いていた（`RefLike` だけで 12.8%）。型のオブジェクト自身のフィールドに持たせた（`HoldAs` で消す）。Kind も Flags のビットに入れた。
+  - **ロック**: `Params`（GetParameters のキャッシュ）、`FindType`、`ClassFieldOffset`、`TupleNames` の共有 Dictionary の lock が `Monitor.Enter_Slowpath` で 1 割を超えていた（スレッドは 1 本でも）。読みはスレッドごとの Dictionary を前に置いた。`FindType` の「見つからない」はアセンブリの版（`_asmVersion`、`ClearTypeCache` でも進める）つきで覚える。
+  - **`PoolIndex`**: `List.IndexOf` の線形探索（6.6%）。Dictionary の索引を足した（`InferLambdaReturn` の巻き戻しは `TruncatePool`）。
+  - **`RuntimeType.IsPointer` は安くない**: `PickExact` の 1/3。`IsSupported` がポインタを弾くので外した。
+  - **割り当て**: `ParserGenerics.MethodTuples` の `Exists(x => SameArgs(x, args))` のクロージャが、走査するトークンごとに作られていた（ループ本体のスコープで作られる、16%）。`RenameMember` の `GetGenericArguments()`（メンバーのたびに配列）、`FindProperty` の `GetProperties()`。
+- 初回と定常の差（1.6 s と 0.42 s）は主に CoreCLR の段階的 JIT（5 回ほどで速くなる）。IL2CPP / Mono には無い差。
