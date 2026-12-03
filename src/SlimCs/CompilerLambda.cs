@@ -213,6 +213,68 @@ namespace SlimCs
         /// Compiles the lambda's code in place (jumped over) and fills info. Returns the reference slot that caches its delegate
         /// (the third operand of MkLambda).
         /// </summary>
+        /// <summary>A lambda's parameters as locals (captured ones copied into their scope instance's slots), their slots.</summary>
+        int[] DeclareLambdaParams(LambdaExpr lam, Type[] pts, Dictionary<string, (int X, int Sr)> recycleSlots, bool infer)
+        {
+            var slots = new int[pts.Length];
+            for (int i = 0; i < pts.Length; i++)
+            {
+                var pl = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
+                pl.Enum ??= EnumTag(lam.Params[i].TypeName);
+                slots[i] = pl.Slot;
+                if (recycleSlots.ContainsKey(pl.Name)) _recycleParams.Add(pl);
+            }
+            _recycleSlots = recycleSlots;
+            if (!infer)
+            {
+                // one instance per call: captured parameters are copied into fixed slots (the caller writes the parameter
+                // slots before EnvClose could save the last call's values)
+                EndInstance();
+                var env = BeginInstance((object?)lam.Block ?? lam.Body, fnBody: true);
+                if (env != null)
+                    for (int i = 0; i < pts.Length; i++)
+                        if (env.Names.Contains(lam.Params[i].Name))
+                        {
+                            var copy = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
+                            copy.Enum ??= EnumTag(lam.Params[i].TypeName);
+                            EmitMove(copy.Slot, slots[i], pts[i]);
+                        }
+                EndStatement();
+            }
+            return slots;
+        }
+
+        /// <summary>A lambda's body: inferring its return type, an async / iterator body, an expression or a block.</summary>
+        void LambdaBody(LambdaExpr lam, LambdaInfo info, Type ret, bool infer, bool iter, bool asy)
+        {
+            if (infer && lam.IsAsync) InferAsync(lam);
+            else if (infer)
+            {
+                if (lam.Body != null)
+                {
+                    var bt = Bind(lam.Body);
+                    if (IsMarker(bt)) throw new SlimCsException("値のない式です", lam.Body.Pos);
+                    _result = bt == TVoid ? null : bt;
+                }
+                else Statement(lam.Block!);
+                _inferred = _result == null ? TVoid : _result == TNull ? typeof(object) : _result;
+            }
+            else if (asy) AsyncBody(lam, info, ret);
+            else if (lam.Body != null)
+            {
+                if (ret == TVoid)
+                {
+                    var bt = Bind(lam.Body);
+                    if (bt == TVoid || lam.Body is AssignExpr || lam.Body is CallExpr || lam.Body is UnaryExpr { Op: "++" } || lam.Body is UnaryExpr { Op: "--" }) Into(lam.Body, -1);
+                    else Any(lam.Body);
+                }
+                else ReturnValue(lam.Body);
+                EndStatement();
+            }
+            else if (iter) IteratorBody(lam, info, ret);
+            else Statement(lam.Block!);
+        }
+
         int CompileLambda(LambdaExpr lam, LambdaInfo info, Type[]? inferFor = null)
         {
             var dt = info.DelegateType;
@@ -290,57 +352,8 @@ namespace SlimCs
             _loops = new List<(Label, Label, int)>();
 
             int mark = PushScope();
-            var slots = new int[pts.Length];
-            for (int i = 0; i < pts.Length; i++)
-            {
-                var pl = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
-                pl.Enum ??= EnumTag(lam.Params[i].TypeName);
-                slots[i] = pl.Slot;
-                if (recycleSlots.ContainsKey(pl.Name)) _recycleParams.Add(pl);
-            }
-            _recycleSlots = recycleSlots;
-            if (!infer)
-            {
-                // one instance per call: captured parameters are copied into fixed slots (the caller writes the parameter
-                // slots before EnvClose could save the last call's values)
-                EndInstance();
-                var env = BeginInstance((object?)lam.Block ?? lam.Body, fnBody: true);
-                if (env != null)
-                    for (int i = 0; i < pts.Length; i++)
-                        if (env.Names.Contains(lam.Params[i].Name))
-                        {
-                            var copy = Declare(lam.Params[i].Name, pts[i], lam.Params[i].Pos);
-                            copy.Enum ??= EnumTag(lam.Params[i].TypeName);
-                            EmitMove(copy.Slot, slots[i], pts[i]);
-                        }
-                EndStatement();
-            }
-            if (infer && lam.IsAsync) InferAsync(lam);
-            else if (infer)
-            {
-                if (lam.Body != null)
-                {
-                    var bt = Bind(lam.Body);
-                    if (IsMarker(bt)) throw new SlimCsException("値のない式です", lam.Body.Pos);
-                    _result = bt == TVoid ? null : bt;
-                }
-                else Statement(lam.Block!);
-                _inferred = _result == null ? TVoid : _result == TNull ? typeof(object) : _result;
-            }
-            else if (asy) AsyncBody(lam, info, ret);
-            else if (lam.Body != null)
-            {
-                if (ret == TVoid)
-                {
-                    var bt = Bind(lam.Body);
-                    if (bt == TVoid || lam.Body is AssignExpr || lam.Body is CallExpr || lam.Body is UnaryExpr { Op: "++" } || lam.Body is UnaryExpr { Op: "--" }) Into(lam.Body, -1);
-                    else Any(lam.Body);
-                }
-                else ReturnValue(lam.Body);
-                EndStatement();
-            }
-            else if (iter) IteratorBody(lam, info, ret);
-            else Statement(lam.Block!);
+            var slots = DeclareLambdaParams(lam, pts, recycleSlots, infer);
+            LambdaBody(lam, info, ret, infer, iter, asy);
             EndInstance();
             PopScope(mark);
             (_pinVal, _pinRef) = savedPins;
