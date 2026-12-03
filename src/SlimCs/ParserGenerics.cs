@@ -386,6 +386,7 @@ namespace SlimCs
                     cur.Add(t[k]);
                 }
                 args.Add(cur);
+                if (args.Exists(a => a.Count == 0)) continue; // typeof(D<>): no copy (a script generic has no open type)
                 if (!types.TryGetValue(t[i].Text + "`" + args.Count, out var d)) continue;
                 var name = d.Name + "<" + Text(t, i + 2, close - 1) + ">";
                 int pos = t[i].Pos;

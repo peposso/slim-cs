@@ -1285,7 +1285,7 @@ namespace SlimCs
             {
                 var et = Bind(tu.Elems[i]);
                 if (et == TVoid || et == TNull || IsMarker(et)) throw new SlimCsException("タプルの要素の型が決まりません", tu.Elems[i].Pos);
-                ets[i] = TypeNameOf(ScriptTypes.Erase(et));
+                ets[i] = TypeNameOf(ScriptTypes.Erase(et)) + (tu.Names?[i] is string en ? "#" + en : "");
                 n.Init.Add(new AssignExpr { Pos = tu.Pos, Op = "=", Target = new MemberExpr { Pos = tu.Pos, Target = n.Hole, Name = "Item" + (i + 1) }, Value = tu.Elems[i] });
             }
             n.TypeName = "System.ValueTuple<" + string.Join(",", ets) + ">";

@@ -1370,7 +1370,7 @@ namespace SlimCs
             return new TypeAliasStmt { Pos = cd.Pos, Name = cd.Name, AliasOf = cd.Bases[0] };
         }
 
-        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new", "event", "unsafe", "extern" }; // event: a field-like event is a delegate field; override: of object (ToString, Equals): a script method script calls see
+        static readonly HashSet<string> Modifiers = new HashSet<string> { "public", "private", "protected", "internal", "readonly", "sealed", "override", "virtual", "abstract", "new", "event", "unsafe", "extern", "volatile" }; // event: a field-like event is a delegate field; override: of object (ToString, Equals): a script method script calls see
 
         /// <summary>`class Name { fields; Name(params) { } methods }` (no static members, no inheritance).</summary>
         Stmt ClassDecl()
@@ -2411,7 +2411,14 @@ namespace SlimCs
                     if (kw.Text == "is" && IsValuePattern())
                     {
                         if (!(left is NameExpr || left is LitExpr || (left is MemberExpr lm && lm.Target is NameExpr)))
-                            throw new SlimCsException("値のパターンの左辺は変数にしてください", kw.Pos);
+                        {
+                            // a.B.C is 1 or 2: evaluated once, as `a.B.C switch { 1 or 2 => true, _ => false }`
+                            var vse = new SwitchExpr { Pos = kw.Pos, Subject = left, Hole = new HoleExpr { Pos = kw.Pos } };
+                            vse.Arms.Add((PatOr(vse.Hole), null, new LitExpr { Pos = kw.Pos, Value = true, Type = typeof(bool) }, null, null, kw.Pos));
+                            vse.Arms.Add((null, null, new LitExpr { Pos = kw.Pos, Value = false, Type = typeof(bool) }, null, null, kw.Pos));
+                            left = vse;
+                            continue;
+                        }
                         left = PatOr(left);
                         continue;
                     }
@@ -2438,8 +2445,9 @@ namespace SlimCs
                     }
                     var ie = new IsExpr { Pos = kw.Pos, Operand = left, As = kw.Text == "as", Not = not };
                     TypeRef(out ie.T, out ie.TName);
-                    if (kw.Text == "is" && !not && Is("{"))
+                    if (kw.Text == "is" && Is("{"))
                     {
+                        ie.Not = false; // (x is not T { .. }: the whole test negated)
                         // x is T { P: .. } [m]: x is T m && m.P .. (no name: through a cast of x)
                         int bp = _p;
                         int depth = 0;
@@ -2452,6 +2460,7 @@ namespace SlimCs
                         var props = PropTest(subj);
                         _p = after;
                         left = new BinaryExpr { Pos = kw.Pos, Op = "&&", Left = ie, Right = props };
+                        if (not) left = new UnaryExpr { Pos = kw.Pos, Op = "!", Operand = left };
                         continue;
                     }
                     if (!ie.As && Cur.Kind == Tk.Ident && (Cur.Text == "or" || Cur.Text == "and"))
@@ -3270,13 +3279,22 @@ namespace SlimCs
                     return new NameExpr { Pos = tok.Pos, Name = TypeKeyword(tok.Text)!.FullName! };
                 case Tk.Punct when tok.Text == "(":
                 {
+                    string? firstName = null;
+                    if (Cur.Kind == Tk.Ident && IsPunct(1, ":")) { firstName = Next().Text; Next(); } // (a: 1, b: 2)
                     var e = Expression();
                     if (Is(","))
                     {
                         // (a, b): a tuple (Compiler: TupleExpr)
                         var c = new TupleExpr { Pos = tok.Pos };
                         c.Elems.Add(e);
-                        while (Accept(",")) c.Elems.Add(Expression());
+                        var tnames = new List<string?> { firstName };
+                        while (Accept(","))
+                        {
+                            string? en = null;
+                            if (Cur.Kind == Tk.Ident && IsPunct(1, ":")) { en = Next().Text; Next(); }
+                            tnames.Add(en); c.Elems.Add(Expression());
+                        }
+                        if (tnames.Exists(x => x != null)) c.Names = tnames;
                         Expect(")");
                         return c;
                     }

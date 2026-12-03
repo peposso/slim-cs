@@ -75,5 +75,10 @@ public class SelfHostGapTests
     [InlineData("return (typeof(void) == typeof(void)) + \",\" + typeof(void).Name;", "True,Void")]
     [InlineData("delegate TR SF1<T1, TR>(T1 a); delegate void A0<T>(T x); SF1<int, string> f = x => \"v\" + x; SF1<string, int> g = s => s.Length; int n = 0; A0<int> h = x => n += x; h(5); return f(g(f(42))) + n;", "v35")]
     [InlineData("unsafe class K { static int X; static K() => X = 5; public static unsafe int Get() => X; } return K.Get() + \"\";", "5")]
+    [InlineData("class A { public string Op = \"=\"; public object? C; public B? T; } class B { public string Name = \"x\"; } object s = new A { T = new B() }; if (s is not A { Op: \"=\", C: null, T: B { Name: var fn } }) return \"no\"; return fn;", "x")]
+    [InlineData("class A { public string Op = \"+\"; } object s = new A(); return s is not A { Op: \"=\" } ? \"not\" : \"is\";", "not")]
+    [InlineData("class H { public List<int> L = new List<int> { 1, 2 }; } var l = new List<int> { 1, 2 }; int n = 0; int F() { n++; return l.Count; } var a = new H(); return (a.L.Count is 1 or 2) + \",\" + (F() is > 5 or 2) + n + (l.Count + 1 is 3);", "True,True1True")]
+    [InlineData("class K { static volatile bool B = true; public static bool Get() => B; } return K.Get() + \"\";", "True")]
+    [InlineData("var a = (L: 1, X: 2); var b = (3, Y: \"y\"); var l = new List<(int A, int B)>(); l.Add((A: 1, B: 2)); Func<int, (int Sq, int Neg)> f = x => (Sq: x * x, Neg: -x); return (a.L + a.X * 10 + b.Item1 * 100 + b.Y.Length * 1000 + l[0].B * 10000) + \",\" + f(3).Sq + f(3).Neg;", "21321,9-3")]
     public void Patterns(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

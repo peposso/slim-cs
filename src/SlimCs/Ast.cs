@@ -57,7 +57,7 @@ namespace SlimCs
     /// <summary>`x ?? throw e` / `c ? a : throw e`: throws (typed as null: it converts to any reference type).</summary>
     internal sealed class ThrowExpr : Expr { public Expr Value = null!; }
     /// <summary>`(a, b)`: a ValueTuple built as zeroed struct + Item stores (no ValueTuple.Create: IL2CPP strips it).</summary>
-    internal sealed class TupleExpr : Expr { public List<Expr> Elems = new List<Expr>(); public NewExpr? New; }
+    internal sealed class TupleExpr : Expr { public List<Expr> Elems = new List<Expr>(); public NewExpr? New; public List<string?>? Names; /* (a: 1, b: 2) */ }
     /// <summary>A copy of a script struct value (Op.CloneS); New: a zero value (Op.NewObj) instead.</summary>
     internal sealed class StructCopyExpr : Expr { public Expr? Operand; public ScriptClassType? New; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
