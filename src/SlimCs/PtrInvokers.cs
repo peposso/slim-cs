@@ -46,7 +46,7 @@ namespace SlimCs
         {
             if (_nopFn == IntPtr.Zero)
             {
-                if (BuiltinHintsNever) { BuiltinHints.All(); Array2Keep.All(); } // keeps the common shapes compiled into players
+                if (BuiltinHintsNever) { BuiltinHints.All(); Array2Keep.All(); SpanArgsKeep.All(); } // keeps the common shapes compiled into players
                 Nop(IntPtr.Zero);
                 _nopMi = typeof(PtrInvokers).GetMethod(nameof(Nop), BindingFlags.NonPublic | BindingFlags.Static)!.MethodHandle.Value;
                 _nopFn = *(IntPtr*)_nopMi;
@@ -93,10 +93,14 @@ namespace SlimCs
             // would store an object pointer into unmanaged memory the GC does not see)
             if (t.IsByRef) return t.GetElementType()!.IsValueType ? (ShareShapes ? typeof(long) : typeof(IntPtr)) : null;
             if (t.IsPointer) return null;
+            if (t.IsByRefLike || IsSpan(t)) return IsSpan(t) && IntPtr.Size == 8 ? (SpanArgs.Size == 24 ? typeof(Abi.B24) : typeof(Abi.B16)) : null; // a span: its bytes (SpanArgs)
             if (!ShareShapes) return Native(t);
             if (!t.IsValueType || t.IsEnum || (t.IsPrimitive && t != typeof(float) && t != typeof(double))) return typeof(long);
             return t.IsPrimitive ? t : Shape(t);
         }
+
+        /// <summary>Span&lt;T&gt; / ReadOnlySpan&lt;T&gt; (IL2CPP's IsByRefLike is false for them).</summary>
+        internal static bool IsSpan(Type t) => t.IsGenericType && (t.GetGenericTypeDefinition() == typeof(Span<>) || t.GetGenericTypeDefinition() == typeof(ReadOnlySpan<>));
 
         /// <summary>Type used for a return value: exact width (the VM writes that many bytes), shared across signedness.</summary>
         internal static Type? RetType(Type t)

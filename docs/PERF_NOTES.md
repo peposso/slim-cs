@@ -1762,3 +1762,15 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - リフレクションに残すもの: `Nullable` のレシーバ（箱の中身が `T`）、箱入りの構造体の `ref` 引数、箱入りの構造体のコンストラクタ。
 - `KeyValuePair` 用の `BoxedPair` は要らなくなり、消した。
 - 結果: SlimCs の上で動かした Lexer（`ReadOnlySpan<char>` が `ReadOnlyMemory<char>`）がネイティブの 54 倍 → 16 倍。MiniScript は IL2CPP Win x64（ABBA 7 回）で 148.5 → 148.6 ms（+0.1%、`kv.Key` は値型の型引数の invoker になったが変わらず）。
+
+## IL2CPP: span 引数をメソッドポインタへバイト列で渡す（2026-12-03）
+
+- `int.Parse(span)` / `BitConverter.TryWriteBytes(buf.AsSpan(2, 4), k)` / `BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(2))` のようなホストメソッドに、スクリプトの span（配列 / 文字列 + 位置 + 長さ）を span 自身のバイト列で渡す（SpanArgs, SpanArgExpr）。配列の span は同じメモリなので、呼び先の書き込みが見える。
+- バイト列の取り方: C# 9 には `&span` がないので、`delegate*<ref Bits192, Bits192>` を `delegate*<ref Span<T>, Bits192>` にキャストして呼ぶ（どちらも参照 1 つ）。IL2CPP の GC は動かないので、ピン留めなしのポインタでよい。
+- span の大きさは、`Span<byte>` のフィールド数を見て決める。2 つなら 16 バイト、3 つ（portable の slow span）なら 24 バイト。Unity 6 の IL2CPP は 2 フィールドで 16 バイト。
+- 初回だけ、Probe(ReadOnlySpan<byte>) を同じ経路で呼んで結果を確かめる（SpanArgs.Usable）。だめなら従来の経路に戻る（文字列で渡す）。「ポインタ無効」はキャッシュしない（スイッチは途中で変わりうる）。
+- ハマりどころ:
+  - IL2CPP では `typeof(Span<T>).IsByRefLike` が false になる。span かどうかは generic 定義で判定する（PtrInvokers.IsSpan）。
+  - Unity の corlib では `byte[] → Span<byte>` の暗黙変換でもオーバーロードが合ってしまう（スライスのコピーが渡り、書き込みが消える）。span 引数を持つメソッドが選ばれたら、SpanCall を優先する。
+  - invoker の形の AotHint では、参照・enum が long、bool が byte に正規化される（SpanArgsKeep）。
+- SpanArg ワークロード（2000 回）: IL2CPP で native の 16.9x。結果は native と一致。

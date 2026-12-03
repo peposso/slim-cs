@@ -113,6 +113,9 @@ namespace SlimCs
                 case ReturnStmt x:
                     if (x.Value != null) into.Add(x.Value);
                     break;
+                case SpanArgExpr x:
+                    if (x.Src != null) into.Add(x.Src);
+                    break;
                 case SpanCheckExpr x:
                     if (x.Start != null) into.Add(x.Start);
                     if (x.Len != null) into.Add(x.Len);

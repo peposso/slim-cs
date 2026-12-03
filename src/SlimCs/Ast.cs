@@ -49,6 +49,9 @@ namespace SlimCs
     }
     /// <summary>The array index of span element Index: Off + Index after checking Index against Len (Op.SpanIx).</summary>
     /// <summary>Start, after checking that Start (and Len, -1: the rest) lie in N elements (Op.SpanChk): ArgumentOutOfRangeException.</summary>
+    /// <summary>A Span&lt;T&gt; / ReadOnlySpan&lt;T&gt; argument of a host method called through an IL2CPP method pointer: its 16 bytes
+    /// (SpanArgs.Of) from Src (a span, an array, a string or a ReadOnlyMemory&lt;char&gt;; Compiler.SpanCall).</summary>
+    internal sealed class SpanArgExpr : Expr { public Expr Src = null!; public Type SpanType = null!; internal Expr? _call; }
     internal sealed class SpanCheckExpr : Expr { public Expr Start = null!, Len = null!, N = null!; }
     internal sealed class SpanIndexExpr : Expr { public Expr Index = null!, Off = null!, Len = null!; }
     /// <summary>`x ?? throw e` / `c ? a : throw e`: throws (typed as null: it converts to any reference type).</summary>

@@ -264,6 +264,7 @@ namespace SlimCs
                 case IndexExpr x: x.Indexer = null; x.ScriptGet = null; x.CachedArr = x.CachedIdx = -1; break;
                 case LambdaExpr x: x.DelegateType = null; break;
                 case TupleExpr x: x.New = null; break;
+                case SpanArgExpr x: x._call = null; break;
                 case SwitchExpr x: x.ArmLocals = null; break;
                 case SpanExpr x: x._copy = null; break;
                 case IsExpr x: x.Decl = null; break;
@@ -1199,6 +1200,9 @@ namespace SlimCs
                     return se.Type = Bind(se.Materialize());
                 case TupleExpr tu:
                     return BindOfTupleExpr(tu);
+                case SpanArgExpr sa:
+                    Bind(sa.Src);
+                    return sa.Type = sa.SpanType;
                 case SwitchExpr se:
                     return BindSwitch(se);
                 case ThrowExpr te:
@@ -1901,6 +1905,9 @@ namespace SlimCs
                     return;
                 case TupleExpr tu:
                     Into(tu.New!, dst);
+                    return;
+                case SpanArgExpr sa:
+                    Into(sa._call ??= SpanArgCall(sa), dst); // (16 bytes into the span's slot)
                     return;
                 case ThrowExpr te:
                     IntoOfThrowExpr(te, dst, type, e);

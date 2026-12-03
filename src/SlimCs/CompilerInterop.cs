@@ -56,7 +56,7 @@ namespace SlimCs
         }
 
         /// <summary>Bytes a value of t occupies in the value area (multiple of 8).</summary>
-        static int SlotBytes(Type t) => IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8;
+        static int SlotBytes(Type t) => t.IsByRefLike || PtrInvokers.IsSpan(t) ? 24 : IsStruct(t) ? (SlimBindings.SizeOf(t) + 7) & ~7 : 8; // (a span argument: SpanArgExpr)
 
         static bool IsMarker(Type t) => t == TTypeRef || t == TNamespace || t == TMethodGroup;
 
@@ -1242,6 +1242,9 @@ namespace SlimCs
             if (g.Extensions == null)
                 method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, c.Args), c.Args);
             _pickOwner = savedOwner;
+            // a span parameter matched through an implicit conversion (byte[] -> Span<byte>: a copy of the slice) passes the span itself when it can
+            if (method != null && g.Extensions == null && method.GetParameters().Any(p => PtrInvokers.IsSpan(p.ParameterType))
+                && SpanCall(c, MethodsNamed(g.DeclaringType!, flags, callee.Name)) is MethodInfo spm0) method = spm0;
             bool viaExtension = false;
             if (method == null && !g.IsStatic)
             {
@@ -1252,6 +1255,7 @@ namespace SlimCs
                 method = PickOverload(Expand(exts, explicitArgs, args2), args2);
                 if (method != null) { Snap(c); c.Args.Clear(); c.Args.AddRange(args2); viaExtension = true; }
             }
+            if (method == null && g.Extensions == null && SpanCall(c, MethodsNamed(g.DeclaringType!, flags, callee.Name)) is MethodInfo spm) method = spm;
             if (method == null && g.Extensions == null && c.Args.Exists(a => !(a is LambdaExpr) && a.Type == typeof(ReadOnlyMemory<char>)))
             {
                 // a host method of ReadOnlySpan<char> (int.Parse(s)): the script's span (a ReadOnlyMemory<char>) as a string
@@ -1946,6 +1950,76 @@ namespace SlimCs
             for (int i = 0; i < lps.Length; i++) { _code.Add(KindCode(lps[i].ParameterType)); _code.Add(ops[k + 1 + i]); }
             _lastInc = _lastMov = -1;
             return skip;
+        }
+
+        /// <summary>The element type of a script value given for a span (null: none): a span / an array / a string / a ReadOnlySpan&lt;char&gt;; readOnly: a string or ReadOnlyMemory&lt;char&gt;.</summary>
+        Type? SpanSource(Expr a, out bool readOnly)
+        {
+            readOnly = false;
+            if (a is LambdaExpr || a is RefArgExpr) return null;
+            var t = a is SpanExpr se ? Bind(se.Arr) : Bind(a);
+            if (t == typeof(ReadOnlyMemory<char>) || t == TString) { readOnly = true; return typeof(char); }
+            return t.IsArray && t.GetArrayRank() == 1 ? ScriptTypes.Erase(t.GetElementType()!) : null;
+        }
+
+        /// <summary>
+        /// A host method taking Span&lt;T&gt; / ReadOnlySpan&lt;T&gt; that no other overload matched (int.Parse(span), stream.Read(buf.AsSpan(0, n))):
+        /// on IL2CPP method pointers (SpanArgs.Usable), the overload whose span parameters take the arguments' elements; its span
+        /// arguments become their 16 bytes (SpanArgExpr; a span of an array is the same memory: the callee's writes show).
+        /// </summary>
+        MethodInfo? SpanCall(CallExpr c, IEnumerable<MethodInfo> methods)
+        {
+            if (!SpanArgs.Usable) return null;
+            MethodInfo? best = null; int bestScore = -1;
+            foreach (var m in methods)
+            {
+                if (m.IsGenericMethodDefinition) continue;
+                var ps = m.GetParameters();
+                if (ps.Length < c.Args.Count) continue;
+                bool any = false, ok = true; int score = 0;
+                for (int i = c.Args.Count; i < ps.Length && ok; i++) ok = ps[i].IsOptional && !PtrInvokers.IsSpan(ps[i].ParameterType); // (left out: their defaults)
+                for (int i = 0; i < c.Args.Count && ok; i++)
+                {
+                    var pt = ps[i].ParameterType;
+                    if (PtrInvokers.IsSpan(pt))
+                    {
+                        any = true;
+                        ok = SpanSource(c.Args[i], out bool ro) == pt.GetGenericArguments()[0] && !(ro && pt.GetGenericTypeDefinition() == typeof(Span<>));
+                    }
+                    else if (pt.IsByRef) ok = c.Args[i] is RefArgExpr ra && (ra.Operand == null || Bind(ra.Operand) == pt.GetElementType());
+                    else
+                    {
+                        ok = !(c.Args[i] is LambdaExpr) && (ImplicitlyConvertible(Bind(c.Args[i]), pt) || ConstFits(c.Args[i], pt));
+                        if (ok && Bind(c.Args[i]) == pt) score++; // (TryWriteBytes(span, int): the int overload, not long / double)
+                    }
+                }
+                if (!any || !ok || score <= bestScore || PtrInvokers.Get(m) == null) continue;
+                best = m; bestScore = score;
+            }
+            if (best != null)
+            {
+                var m = best;
+                var ps = m.GetParameters();
+                Snap(c);
+                for (int i = 0; i < c.Args.Count; i++)
+                    if (PtrInvokers.IsSpan(ps[i].ParameterType)) c.Args[i] = new SpanArgExpr { Pos = c.Args[i].Pos, Src = c.Args[i], SpanType = ps[i].ParameterType };
+                for (int i = c.Args.Count; i < ps.Length; i++) c.Args.Add(DefaultArg(ps[i]));
+                return m;
+            }
+            return null;
+        }
+
+        /// <summary>SpanArgs.Of(...) for a span argument: (array or string, offset, length) / (a ReadOnlyMemory&lt;char&gt;).</summary>
+        Expr SpanArgCall(SpanArgExpr sa)
+        {
+            int pos = sa.Pos;
+            var elem = sa.SpanType.GetGenericArguments()[0];
+            var call = new CallExpr { Pos = pos, Callee = new MemberExpr { Pos = pos, Target = new NameExpr { Pos = pos, Name = "SlimCs.SpanArgs" }, Name = !elem.IsValueType ? "OfRefs" : "Of" } };
+            if (sa.Src is SpanExpr se) { call.Args.Add(se.Arr); call.Args.Add(se.Off); call.Args.Add(se.Len ?? new LitExpr { Pos = pos, Value = -1, Type = TInt }); }
+            else if (sa.Src.Type == typeof(ReadOnlyMemory<char>)) call.Args.Add(sa.Src);
+            else { call.Args.Add(sa.Src); call.Args.Add(new LitExpr { Pos = pos, Value = 0, Type = TInt }); call.Args.Add(new LitExpr { Pos = pos, Value = -1, Type = TInt }); }
+            Bind(call);
+            return call;
         }
 
         bool BoxedInvokable(MethodBase method, Type? recvType)

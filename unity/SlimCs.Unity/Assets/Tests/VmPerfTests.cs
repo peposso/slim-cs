@@ -243,6 +243,36 @@ namespace SlimCs.PerfTests
 
         public static IEnumerable<string> Names => Map.Keys;
 
+        const int SpanArgN = 2000;
+        const string SpanArgSrc = @"using System;
+long s = 0;
+ReadOnlySpan<char> all = ""12,345,6789,42,7,100000,3"";
+var buf = new byte[8];
+for (int k = 0; k < n; k++)
+{
+    int start = 0;
+    for (int i = 0; i <= all.Length; i++)
+        if (i == all.Length || all[i] == ',') { s += int.Parse(all.Slice(start, i - start)); start = i + 1; }
+    BitConverter.TryWriteBytes(buf.AsSpan(2, 4), k);
+    s += System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(2));
+}
+return s;";
+        static long SpanArgNative(int n)
+        {
+            long s = 0;
+            ReadOnlySpan<char> all = "12,345,6789,42,7,100000,3";
+            var buf = new byte[8];
+            for (int k = 0; k < n; k++)
+            {
+                int start = 0;
+                for (int i = 0; i <= all.Length; i++)
+                    if (i == all.Length || all[i] == ',') { s += int.Parse(all.Slice(start, i - start)); start = i + 1; }
+                BitConverter.TryWriteBytes(buf.AsSpan(2, 4), k);
+                s += System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(2));
+            }
+            return s;
+        }
+
         static Workloads()
         {
             SlimBindings.MissingAotHint = h => UnityEngine.Debug.LogWarning("[SlimCs] missing AotHint: " + h);
@@ -488,6 +518,17 @@ namespace SlimCs.PerfTests
                 Assert.AreEqual(NativeVec(UnityEngine.Vector3.one, VecN), f(UnityEngine.Vector3.one, VecN));
                 return () => _sinkV = f(UnityEngine.Vector3.one, VecN);
             },
+            // host methods taking spans (int.Parse(ReadOnlySpan<char>), BitConverter.TryWriteBytes(Span<byte>, int),
+            // BinaryPrimitives.ReadInt32LittleEndian): IL2CPP passes the script's spans as their 16 bytes (SpanArgs);
+            // the write into buf.AsSpan(2, 4) must reach buf
+            ["SpanArg.Native"] = () => () => _sinkL = SpanArgNative(SpanArgN),
+            ["SpanArg.SlimCs"] = () => Ptr(() =>
+            {
+                UnityEngine.Debug.Log($"[SlimCs] SpanArgs: span fields {typeof(Span<byte>).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic).Length}, usable {typeof(SlimScript).Assembly.GetType("SlimCs.SpanArgs")?.GetProperty("Usable")?.GetValue(null)} {typeof(SlimScript).Assembly.GetType("SlimCs.SpanArgs")?.GetField("Why")?.GetValue(null)}");
+                var f = SlimScript.Compile<int, long>("n", SpanArgSrc);
+                Assert.AreEqual(SpanArgNative(SpanArgN), f(SpanArgN));
+                return () => _sinkL = f(SpanArgN);
+            }),
             // miniray: a C ray marcher (MiniRay.cs), every 10th pixel of 600x220. Calls, Vector3, MathF, recursion
             ["MiniRay.Native"] = () => () => _sinkL = SlimCs.Workloads.MiniRay.Native(10),
             ["MiniRay.SlimCs"] = () =>
