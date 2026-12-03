@@ -17,5 +17,7 @@ public class TupleNameTests
     [InlineData("(int a, (int b, int c) d) t = (1, (2, 3)); (int c, int b) u = (4, 5); return \"\" + t.a + t.d.b + t.d.c + u.c;", "1234")]
     [InlineData("(int a, int b) p = (1, 2); (int, int) q = p; (int b, int a) r = q; return \"\" + r.b + r.a;", "12")]
     [InlineData("var l = new List<(int a, int b)> { (1, 2), (3, 4) }; (int b, int a) u = (0, 0); var r = l.Where(t => t.a > 1).ToArray(); var q = l.Select(t => t).ToList(); return \"\" + r[0].b + q[0].b + l.Sum(t => t.b);", "426")]
+    [InlineData("var arr = new (int a, int b)[3]; arr[1] = (4, 5); (int b, int a) u = (0, 0); return \"\" + arr.Length + arr[1].b + arr[0].a;", "350")]
+    [InlineData("var arr = new (int, string)[] { (1, \"x\") }; return arr[0].Item2;", "x")]
     public void NamesAreScopedToTheirType(string code, string expected) => Assert.Equal(expected, SlimScript.Run(U + code)!.ToString());
 }

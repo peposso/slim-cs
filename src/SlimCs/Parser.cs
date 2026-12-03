@@ -1857,7 +1857,7 @@ namespace SlimCs
         }
 
         /// <summary>`(T a, U b)`: "System.ValueTuple&lt;T#a,U#b&gt;" (an element's name after '#': the type keeps it, ScriptGenericType.Names).</summary>
-        string TupleTypeName()
+        string TupleTypeName(bool arraySuffix = true)
         {
             Expect("(");
             var parts = new List<string>();
@@ -1867,7 +1867,7 @@ namespace SlimCs
                 if (Cur.Kind == Tk.Ident) parts[parts.Count - 1] += "#" + Next().Text;
             } while (Accept(","));
             Expect(")");
-            return "System.ValueTuple<" + string.Join(",", parts) + ">" + (AcceptNullable() ? "?" : "") + ArraySuffixName();
+            return "System.ValueTuple<" + string.Join(",", parts) + ">" + (AcceptNullable() ? "?" : "") + (arraySuffix ? ArraySuffixName() : "");
         }
 
         int SkipTypeName(int k, bool nested = true)
@@ -2772,6 +2772,56 @@ namespace SlimCs
             return k > 0 && IsPunct(k, ".") && IsPunct(k - 1, ">");
         }
 
+        /// <summary>`sizeof(int)`: a constant for the built-in value types.</summary>
+        Expr SizeOf(Token tok)
+        {
+            // sizeof(int) ...: a constant for the built-in value types
+            Next();
+            TypeRef(out var st, out var stn);
+            Expect(")");
+            int size = st == null ? -1 : Type.GetTypeCode(st) switch
+            {
+                TypeCode.Boolean or TypeCode.Byte or TypeCode.SByte => 1, TypeCode.Char or TypeCode.Int16 or TypeCode.UInt16 => 2,
+                TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Single => 4, TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Double => 8, TypeCode.Decimal => 16, _ => -1,
+            };
+            if (size < 0) throw new SlimCsException($"sizeof は組み込みの値型だけに使えます ({stn ?? st?.Name})", tok.Pos);
+            return new LitExpr { Pos = tok.Pos, Value = size, Type = typeof(int) };
+        }
+
+        /// <summary>`new T(args) { init }`, `new T[n]`, `new[] { ... }`, `new (int a, int b)[n]` (tok: `new`).</summary>
+        Expr ParseNew(Token tok)
+        {
+            // `new[] { ... }`: the element type comes from the initializer
+            int tnPos = Cur.Pos;
+            string tn = Is("[") ? "" : Is("(") ? TupleTypeName(arraySuffix: false) : Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName(nested: true);
+            if (Is("["))
+            {
+                Next();
+                var na = new NewArrayExpr { Pos = tok.Pos };
+                if (!Is("]")) na.Size = Expression();
+                Expect("]");
+                na.ElemTypeName = tn + ArraySuffixName();
+                if (Accept("{"))
+                {
+                    na.Init = new List<Expr>();
+                    while (!Is("}"))
+                    {
+                        na.Init.Add(Expression());
+                        if (!Accept(",")) break;
+                    }
+                    Expect("}");
+                }
+                else if (na.Size == null) throw new SlimCsException("配列には長さか初期化子が必要です", tok.Pos);
+                return na;
+            }
+            var n = new NewExpr { Pos = tnPos, TypeName = tn };
+            if (!Is("{")) Arguments(n.Args);
+            if (SpanArr(tn) != null && (n.Args.Count == 1 || n.Args.Count == 3))
+                return n.Args.Count == 1 ? AsSpanExpr(n.Args[0]) : new SpanExpr { Pos = tnPos, Arr = n.Args[0], Off = n.Args[1], Len = n.Args[2] };
+            if (Accept("{")) Initializer(n);
+            return n;
+        }
+
         Expr Primary()
         {
             var tok = Next();
@@ -2792,19 +2842,7 @@ namespace SlimCs
                 case Tk.Keyword when tok.Text == "throw":
                     return new ThrowExpr { Pos = tok.Pos, Value = Conditional() };
                 case Tk.Ident when tok.Text == "sizeof" && Is("("):
-                {
-                    // sizeof(int) ...: a constant for the built-in value types
-                    Next();
-                    TypeRef(out var st, out var stn);
-                    Expect(")");
-                    int size = st == null ? -1 : Type.GetTypeCode(st) switch
-                    {
-                        TypeCode.Boolean or TypeCode.Byte or TypeCode.SByte => 1, TypeCode.Char or TypeCode.Int16 or TypeCode.UInt16 => 2,
-                        TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Single => 4, TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Double => 8, TypeCode.Decimal => 16, _ => -1,
-                    };
-                    if (size < 0) throw new SlimCsException($"sizeof は組み込みの値型だけに使えます ({stn ?? st?.Name})", tok.Pos);
-                    return new LitExpr { Pos = tok.Pos, Value = size, Type = typeof(int) };
-                }
+                    return SizeOf(tok);
                 case Tk.Ident or Tk.Keyword when (tok.Text == "unchecked" || tok.Text == "checked") && Is("("):
                 {
                     Next();
@@ -2852,37 +2890,7 @@ namespace SlimCs
                     return te;
                 }
                 case Tk.Keyword when tok.Text == "new":
-                {
-                    // `new[] { ... }`: the element type comes from the initializer
-                    int tnPos = Cur.Pos;
-                    string tn = Is("[") ? "" : Cur.Kind == Tk.Keyword && TypeKeyword(Cur.Text) != null ? Next().Text : GenericName(nested: true);
-                    if (Is("["))
-                    {
-                        Next();
-                        var na = new NewArrayExpr { Pos = tok.Pos };
-                        if (!Is("]")) na.Size = Expression();
-                        Expect("]");
-                        na.ElemTypeName = tn + ArraySuffixName();
-                        if (Accept("{"))
-                        {
-                            na.Init = new List<Expr>();
-                            while (!Is("}"))
-                            {
-                                na.Init.Add(Expression());
-                                if (!Accept(",")) break;
-                            }
-                            Expect("}");
-                        }
-                        else if (na.Size == null) throw new SlimCsException("配列には長さか初期化子が必要です", tok.Pos);
-                        return na;
-                    }
-                    var n = new NewExpr { Pos = tnPos, TypeName = tn };
-                    if (!Is("{")) Arguments(n.Args);
-                    if (SpanArr(tn) != null && (n.Args.Count == 1 || n.Args.Count == 3))
-                        return n.Args.Count == 1 ? AsSpanExpr(n.Args[0]) : new SpanExpr { Pos = tnPos, Arr = n.Args[0], Off = n.Args[1], Len = n.Args[2] };
-                    if (Accept("{")) Initializer(n);
-                    return n;
-                }
+                    return ParseNew(tok);
                 case Tk.Keyword when TypeKeyword(tok.Text) != null && Is("."):
                     // int.MaxValue, float.Parse(...)
                     return new NameExpr { Pos = tok.Pos, Name = TypeKeyword(tok.Text)!.FullName! };
