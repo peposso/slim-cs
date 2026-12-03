@@ -203,6 +203,7 @@ namespace SlimCs
             var copies = new Dictionary<Decl, List<Token>>();
             var puts = new Dictionary<string, List<Token>>(); // a cut declaration's mark -> its copies
             var mangled = new HashSet<string>(); // "M<X>" copies of methods whose type parameters are not in their parameters
+            var methodCopies = new List<List<Token>>(); // the generic methods' copies made so far
             var argsSeen = new List<List<Token>>(); // every single type argument (one-parameter generic methods are made for each)
             Instances(t, types, made, order);
             for (int w = 0, mi = 0; ; )
@@ -225,6 +226,7 @@ namespace SlimCs
                     var (d, at) = methods[mi];
                     var lists = new List<List<Token>> { t };
                     lists.AddRange(copies.Values);
+                    lists.AddRange(methodCopies); // (M<T> calling N<T>: N<int> of M<int>'s copy)
                     var all = new List<Token>();
                     foreach (var (targs, name) in MethodTuples(d, lists, types, made, order, argsSeen))
                     {
@@ -234,6 +236,7 @@ namespace SlimCs
                         all.AddRange(c);
                     }
                     puts[at] = all;
+                    methodCopies.Add(all);
                 }
             }
             // 5. put the copies where the declarations were (a copy may hold marks of its own methods)

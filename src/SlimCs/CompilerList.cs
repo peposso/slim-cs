@@ -41,6 +41,9 @@ namespace SlimCs
 
         static (int, int) ProbeList(Type lt)
         {
+#if SLIMCS
+            return (-1, -1); // (no raw memory)
+#else
             try
             {
                 const BindingFlags f = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -56,6 +59,7 @@ namespace SlimCs
                 return (items, size);
             }
             catch (Exception) { return (-1, -1); }
+#endif
         }
     }
 }

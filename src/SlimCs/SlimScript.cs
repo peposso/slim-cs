@@ -1,3 +1,4 @@
+#if !SLIMCS // the runtime: not read by SlimCs itself (a script compiler uses the host's)
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -11,6 +12,9 @@ namespace SlimCs
     /// </summary>
     public sealed class SlimScript
     {
+        /// <summary>Scripts may name the internal types of asm too (for every engine; e.g. SlimCs compiling its own sources).</summary>
+        public static void ShowInternalTypes(System.Reflection.Assembly asm) { lock (Compiler.InternalAsms) Compiler.InternalAsms.Add(asm); Compiler.ClearTypeCache(); }
+
         // registrations every new engine gets (the generated relays add theirs at startup: SlimCs.Generator)
         static Action<SlimScript>[] _auto = Array.Empty<Action<SlimScript>>();
         static readonly object AutoLock = new object();
@@ -533,3 +537,4 @@ namespace SlimCs
         }
     }
 }
+#endif

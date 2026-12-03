@@ -1,3 +1,4 @@
+#if !SLIMCS // the runtime: not read by SlimCs itself (a script compiler uses the host's)
 using System;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -831,3 +832,4 @@ namespace SlimCs
         public static void LambdaA2<T1, T2>() { if (Never) new LamA2<T1, T2>().Invoke(default!, default!); }
     }
 }
+#endif

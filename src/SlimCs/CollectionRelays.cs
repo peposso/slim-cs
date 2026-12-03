@@ -1,3 +1,4 @@
+#if !SLIMCS // shared with the runtime: a script compiler uses the host's
 using System.Collections.Generic;
 
 namespace SlimCs
@@ -48,3 +49,4 @@ namespace SlimCs
         }
     }
 }
+#endif

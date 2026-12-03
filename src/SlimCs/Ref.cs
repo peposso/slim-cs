@@ -1,3 +1,4 @@
+#if !SLIMCS // shared with the runtime: a script compiler uses the host's
 namespace SlimCs
 {
     /// <summary>The cell of a script function's `out` / `ref` parameter x (the parameter x`r; the body uses x`r.Value).
@@ -7,3 +8,4 @@ namespace SlimCs
         public T Value = default!;
     }
 }
+#endif

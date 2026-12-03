@@ -5,6 +5,7 @@ using System.Text;
 
 namespace SlimCs
 {
+#if !SLIMCS // shared with the runtime: a script compiler uses the host's
     public sealed class SlimCsException : Exception
     {
         /// <summary>Offset in the source (-1: unknown).</summary>
@@ -33,6 +34,7 @@ namespace SlimCs
         internal int End; // where the next source starts (one past the previous one's end)
 
         /// <summary>Adds a source at End: records its line starts.</summary>
+        internal int Add(string? name, ReadOnlyMemory<char> code) => Add(name, code.Span); // (a script's char span)
         internal int Add(string? name, ReadOnlySpan<char> code)
         {
             int at = End;
@@ -79,6 +81,7 @@ namespace SlimCs
         /// k == e by chars. MemoryExtensions.SequenceEqual / StartsWith on char spans went through a slow generic path on IL2CPP
         /// (lexing a 90-character script took 81 us there, 2.4 us on CoreCLR).
         /// </summary>
+        internal static bool Same(ReadOnlyMemory<char> k, string e) => Same(k.Span, e); // (a script's char span)
         internal static bool Same(ReadOnlySpan<char> k, string e)
         {
             if (k.Length != e.Length) return false;
@@ -94,6 +97,7 @@ namespace SlimCs
         }
 
         /// <summary>The name already in the table, or null.</summary>
+        public string? Find(ReadOnlyMemory<char> k) => Find(k.Span); // (a script's char span)
         public string? Find(ReadOnlySpan<char> k)
         {
             int m = _s.Length - 1;
@@ -104,6 +108,10 @@ namespace SlimCs
                 if (Same(k, e)) return e;
             }
         }
+
+        // (for SlimCs compiling its own lexer: a script's char span is a ReadOnlyMemory<char>)
+        public string Get(string k) => Get(k.AsSpan());
+        public string Get(ReadOnlyMemory<char> k) => Get(k.Span);
 
         /// <summary>The name in the table (added if new).</summary>
         public string Get(ReadOnlySpan<char> k)
@@ -142,6 +150,7 @@ namespace SlimCs
         public override string ToString() => Text;
     }
 
+#endif
     internal static class Lexer
     {
         static readonly NameTable Keywords = MakeKeywords(new[]

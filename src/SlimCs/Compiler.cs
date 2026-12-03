@@ -128,7 +128,7 @@ namespace SlimCs
         // A rewrite that pass 2 leaves alone (it checks for its own result: DeclareValueStruct, LayOut) needs none.
         // pass 1's rewrites of the tree, undone before pass 2 (newest first). Records, not closures: a lambda capturing a
         // parameter made its closure object on every call of the method, rewrite or not (Bind* run for every node)
-        enum UndoKind : byte { AssignTarget, AssignValue, CastOperand, BinaryLeft, BinaryRight, MemberTarget, MemberName, NameName, FuncName, ListItem }
+        enum UndoKind : byte { AssignTarget, AssignValue, CastOperand, BinaryLeft, BinaryRight, MemberTarget, MemberName, NameName, FuncName, ListItem, CondThen, CondElse }
         struct UndoRec { public object Node; public object? Old; public int Index; public UndoKind Kind; }
         List<UndoRec>? _undo;
         void Undo(UndoKind kind, object node, object? old, int index = 0) => (_undo ??= TakeSpareUndo()).Add(new UndoRec { Kind = kind, Node = node, Old = old, Index = index });
@@ -143,6 +143,8 @@ namespace SlimCs
             {
                 case UndoKind.AssignTarget: ((AssignExpr)r.Node).Target = (Expr)r.Old!; break;
                 case UndoKind.AssignValue: ((AssignExpr)r.Node).Value = (Expr)r.Old!; break;
+                case UndoKind.CondThen: ((CondExpr)r.Node).Then = (Expr)r.Old!; break;
+                case UndoKind.CondElse: ((CondExpr)r.Node).Else = (Expr)r.Old!; break;
                 case UndoKind.CastOperand: ((CastExpr)r.Node).Operand = (Expr)r.Old!; break;
                 case UndoKind.BinaryLeft: ((BinaryExpr)r.Node).Left = (Expr)r.Old!; break;
                 case UndoKind.BinaryRight: ((BinaryExpr)r.Node).Right = (Expr)r.Old!; break;
@@ -245,9 +247,13 @@ namespace SlimCs
 
         internal static unsafe void EnoughStack(int pos)
         {
+#if !SLIMCS
             byte here;
             long top = StackTop;
             if (top != 0 && top - (long)&here > StackBudget || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+#else
+            if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+#endif
                 throw new SlimCsException("式が深すぎます (スタックが足りません。式を分けるか、SlimScript.MaxExpressionDepth を下げます)", pos);
         }
 
@@ -258,14 +264,14 @@ namespace SlimCs
                 case NameExpr x: x.Local = null; x.M = null; x.Via = null; break;
                 case MemberExpr x: x.M = null; break;
                 case UnaryExpr x: x.OpMethod = null; x.Compound = null; break;
-                case BinaryExpr x: x.OpMethod = null; x.OpType = null!; x.Lifted = null; x.ScriptOp = null; break;
+                case BinaryExpr x: x.Lowered = null; x.OpMethod = null; x.OpType = null!; x.Lifted = null; x.ScriptOp = null; break;
                 case AssignExpr x: x.Compound = null; x.ScriptSet = null; break;
                 case NewExpr x: x.Ctor = null; x.Factory = null; x.ScriptCtor = null; break;
                 case IndexExpr x: x.Indexer = null; x.ScriptGet = null; x.CachedArr = x.CachedIdx = -1; break;
                 case LambdaExpr x: x.DelegateType = null; break;
-                case TupleExpr x: x.New = null; break;
+                case TupleExpr x: x.New = null; x.Target = null; break;
                 case SpanArgExpr x: x._call = null; break;
-                case SwitchExpr x: x.ArmLocals = null; break;
+                case SwitchExpr x: x.ArmLocals = null; x.ArmCasts = null; break;
                 case SpanExpr x: x._copy = null; break;
                 case IsExpr x: x.Decl = null; break;
                 case CallExpr x:
@@ -280,9 +286,11 @@ namespace SlimCs
 
         static unsafe ScriptProgram Compile3(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
         {
-            byte here;
             bool outer = StackTop == 0;
+#if !SLIMCS
+            byte here;
             if (outer) StackTop = (long)&here; // (a compile inside a compile measures from the outer one)
+#endif
             var savedExp = ExpandedAt; ExpandedAt = null; // (this compile's LINQ loops: CompilerClosures)
             try { return Compile3Body(engine, map, sourceEnd, pre, used, paramNames, paramTypes, result, isVoid, hints); }
             finally { if (outer) StackTop = 0; ExpandedAt = savedExp; }
@@ -294,19 +302,19 @@ namespace SlimCs
             var stmts = Parser.Parse(pre, nesting);
             CheckDepth(stmts, engine?.MaxExpressionDepth ?? SlimScript.DefaultMaxExpressionDepth);
             // pass 1 discovers the constants, pass 2 emits with the constant slots reserved
-            var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, null, -1, -1, hints, null, null, pre.Tokens.Count * 2, pre.Tokens.Count / 2); // Stb: 2.0 code ints, 0.46 position ints a token
-            var decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
+            var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, null, pre.Tokens.Count * 2, pre.Tokens.Count / 2); // Stb: 2.0 code ints, 0.46 position ints a token
+            c1._decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
             var consts = c1._consts;
             // pass 2 binds the same tree again: pass 1's rewrites undone, its annotations cleared (one parse instead of two)
             if (c1._undo != null) { for (int u = c1._undo.Count - 1; u >= 0; u--) Apply(c1._undo[u]); c1._undo.Clear(); _spareUndo = c1._undo; }
             foreach (var st in stmts) Walk(st, ResetBinding);
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
             // (the lambdas' regions follow the top level's, which grows by its captured region: CompilerClosures)
-            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count + c1._topCap.Val, c1._outerMaxRef + c1._topCap.Ref, hints, c1._lamSizes, decided, c1._code.Count + 64, c1._posMap.Count + 64, c1._topCap, c1._capSizes);
+            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, c1, c1._code.Count + 64, c1._posMap.Count + 64);
             if (VerifyReuse)
             {
                 // SLIMCS_VERIFY_REUSE=1: pass 2 on a freshly parsed tree must give the same program (after a change to the binder)
-                var cf = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, consts, c1._outerMaxVal + 8 * consts.Count + c1._topCap.Val, c1._outerMaxRef + c1._topCap.Ref, hints, c1._lamSizes, decided, 0, 0, c1._topCap, c1._capSizes);
+                var cf = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, hints, c1, 0, 0);
                 int k = 0, n = Math.Min(c._code.Count, cf._code.Count);
                 while (k < n && c._code[k] == cf._code[k]) k++;
                 if (k != c._code.Count || k != cf._code.Count || c._pool.Count != cf._pool.Count || c._maxVal != cf._maxVal || c._maxRef != cf._maxRef)
@@ -354,8 +362,15 @@ namespace SlimCs
 
         int[] _paramSlots = Array.Empty<int>();
 
-        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<long, int>? consts, int lamVal, int lamRef, Dictionary<int, Type[]> hints, List<(int Val, int Ref)>? lamSizes = null, Type? decided = null, int codeSize = 0, int posSize = 0, (int, int)? topCap = null, List<(int Val, int Ref)>? capSizes = null)
+        Type? _decided; // pass 1: the result type it decided (an inferred result)
+
+        /// <summary>A pass: the first (c1 null) finds the constants and sizes, the second (c1: the first) emits with them.</summary>
+        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints, Compiler? c1, int codeSize, int posSize)
         {
+            var consts = c1?._consts;
+            int lamVal = c1 == null ? -1 : c1._outerMaxVal + 8 * c1._consts.Count + c1._topCap.Val, lamRef = c1 == null ? -1 : c1._outerMaxRef + c1._topCap.Ref;
+            var lamSizes = c1?._lamSizes; var decided = c1?._decided; var capSizes = c1?._capSizes;
+            (int, int)? topCap = c1 == null ? null : c1._topCap;
             var c = new Compiler(result, isVoid, consts);
             // pass 1: estimated from the token count; pass 2: the sizes pass 1 reached (the lists would grow by doubling)
             if (codeSize > c._code.Capacity) c._code.Capacity = codeSize;
@@ -633,7 +648,7 @@ namespace SlimCs
         static System.Reflection.MethodInfo? UserConversion(Type from, Type to, bool explicitToo)
         {
             if (from == to || from == TNull || from == TVoid || to == TVoid || IsMarker(from) || IsMarker(to)) return null;
-            bool Plain(Type t) => t.IsPrimitive || t.IsEnum || t == TString || t == typeof(object) || t.IsArray || t.IsInterface;
+            bool Plain(Type t) => t.IsPrimitive && t != typeof(IntPtr) && t != typeof(UIntPtr) || t.IsEnum || t == TString || t == typeof(object) || t.IsArray || t.IsInterface;
             if (Plain(from) && Plain(to)) return null;
             lock (Conversions)
             {
@@ -1279,14 +1294,39 @@ namespace SlimCs
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         Type BindOfTupleExpr(TupleExpr tu)
         {
+            if (tu.Elems.Count > 7 && !(tu.Elems.Count == 8 && tu.Elems[7] is TupleExpr { IsRest: true }))
+            {
+                // 8 or more: (a..g, (h, ..)) as ValueTuple<.., TRest> (Rest; the same tree each pass)
+                var inner = new TupleExpr { Pos = tu.Pos, IsRest = true, Elems = tu.Elems.GetRange(7, tu.Elems.Count - 7), Names = tu.Names?.GetRange(7, tu.Names.Count - 7) };
+                if (tu.Target != null && tu.Target.GetGenericArguments() is { Length: 8 } tta) inner.Target = tta[7];
+                tu.Elems = tu.Elems.GetRange(0, 7); tu.Elems.Add(inner);
+                if (tu.Names != null) { tu.Names = tu.Names.GetRange(0, 7); tu.Names.Add(null); }
+            }
+            if (tu.Names == null || tu.Names.Contains(null))
+            {
+                // (a, x.b): the element names a and b, as C# infers them (not ItemK, not twice)
+                var inf = new List<string?>();
+                for (int i = 0; i < tu.Elems.Count; i++)
+                    inf.Add(tu.Names?[i] ?? (tu.Elems[i] is NameExpr { Name: var en } && en.IndexOf('.') < 0 && en.IndexOf('`') < 0 && en.IndexOf('$') < 0 ? en : tu.Elems[i] is MemberExpr { Name: var mn } ? mn : null));
+                for (int i = 0; i < inf.Count; i++)
+                    if (inf[i] is string nm && (nm.StartsWith("Item", StringComparison.Ordinal) || nm == "Rest" || inf.FindAll(x => x == nm).Count > 1) && tu.Names?[i] == null) inf[i] = null;
+                if (inf.Exists(x => x != null) && !(tu.Names == null && inf.TrueForAll(x => x == null))) tu.Names = inf;
+            }
             var ets = new string[tu.Elems.Count];
             var n = new NewExpr { Pos = tu.Pos, Hole = new HoleExpr { Pos = tu.Pos }, Init = new List<Expr>() };
             for (int i = 0; i < ets.Length; i++)
             {
                 var et = Bind(tu.Elems[i]);
-                if (et == TVoid || et == TNull || IsMarker(et)) throw new SlimCsException("タプルの要素の型が決まりません", tu.Elems[i].Pos);
+                if (et == TNull) et = typeof(object); // (f, null): an object there (a target type would say more)
+                if (et == TVoid || IsMarker(et)) throw new SlimCsException("タプルの要素の型が決まりません", tu.Elems[i].Pos);
                 ets[i] = TypeNameOf(ScriptTypes.Erase(et)) + (tu.Names?[i] is string en ? "#" + en : "");
-                n.Init.Add(new AssignExpr { Pos = tu.Pos, Op = "=", Target = new MemberExpr { Pos = tu.Pos, Target = n.Hole, Name = "Item" + (i + 1) }, Value = tu.Elems[i] });
+                n.Init.Add(new AssignExpr { Pos = tu.Pos, Op = "=", Target = new MemberExpr { Pos = tu.Pos, Target = n.Hole, Name = i == 7 ? "Rest" : "Item" + (i + 1) }, Value = tu.Elems[i] });
+            }
+            if (tu.Target != null && tu.Target.GetGenericArguments() is var tga && tga.Length == ets.Length)
+            {
+                bool fits = true;
+                for (int i = 0; i < ets.Length && fits; i++) fits = tu.Elems[i].Type is Type et && (et == TNull ? !tga[i].IsValueType : ImplicitlyConvertible(et, tga[i])) && IsRef(et) == IsRef(tga[i]);
+                if (fits) for (int i = 0; i < ets.Length; i++) ets[i] = TypeNameOf(ScriptTypes.Erase(tga[i])) + (tu.Names?[i] is string tn ? "#" + tn : "");
             }
             n.TypeName = "System.ValueTuple<" + string.Join(",", ets) + ">";
             tu.New = n;
@@ -1363,6 +1403,15 @@ namespace SlimCs
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        /// <summary>The host event m names (an instance's or a type's), or null.</summary>
+        System.Reflection.EventInfo? HostEvent(MemberExpr m)
+        {
+            var ot = Bind(m.Target);
+            Type? owner = ot == TTypeRef ? (m.Target as NameExpr)?.M?.StaticType ?? (m.Target as MemberExpr)?.M?.StaticType : ot;
+            if (owner == null || owner is ScriptClassType || IsMarker(owner)) return null;
+            return owner.GetEvent(m.Name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static);
+        }
+
         Type BindOfAssignExpr(AssignExpr a)
         {
             if (a.Target is NameExpr rn && !_locals.ContainsKey(rn.Name) && !_globals.ContainsKey(rn.Name) && RelayName(rn) is MemberExpr rvia)
@@ -1372,6 +1421,14 @@ namespace SlimCs
             }
             if (a.Target is NameExpr an && !_locals.ContainsKey(an.Name) && !_globals.ContainsKey(an.Name) && ResolveType(an.Name) == null)
                 throw new SlimCsException($"'{an.Name}' が見つかりません (新しい変数は var で宣言します)", an.Pos);
+            if ((a.Op == "+=" || a.Op == "-=") && a.Target is MemberExpr em && HostEvent(em) is System.Reflection.EventInfo ev)
+            {
+                // obj.E += h / Type.E -= h of a host event: obj.add_E(h) / Type.remove_E(h)
+                a.ScriptSet = new CallExpr { Pos = a.Pos, Callee = new MemberExpr { Pos = em.Pos, Target = em.Target, Name = (a.Op == "+=" ? "add_" : "remove_") + ev.Name } };
+                a.ScriptSet.Args.Add(a.Value);
+                Bind(a.ScriptSet);
+                return a.Type = TVoid;
+            }
             var tt = Bind(a.Target);
             if (a.Target is IndexExpr { ScriptGet: { } sg } six)
             {
@@ -1387,7 +1444,7 @@ namespace SlimCs
                 throw new SlimCsException($"'{tm.Name}' には代入できません", a.Pos);
             Writable(a.Target, a.Pos);
             if (a.Target is NameExpr tn && (tn.Local == null || tn.Local.ReadOnly)) throw new SlimCsException((tn.Local?.Global != null ? $"'{tn.Name}' には代入できません (ホストから渡された値は読むだけです。新しい変数は var で宣言します)" : $"'{tn.Name}' には代入できません"), a.Pos);
-            if ((a.Op == "+=" || a.Op == "-=") && typeof(Delegate).IsAssignableFrom(tt)) TargetLambda(a.Value, tt); // e += x => ..
+            if ((a.Op == "+=" || a.Op == "-=" || a.Op == "??=") && typeof(Delegate).IsAssignableFrom(tt)) TargetLambda(a.Value, tt); // e += x => .., f ??= x => ..
             if (a.Op == "=")
             {
                 if (a.Value is MemberExpr && ScriptMethodGroup(a.Value, tt) is LambdaExpr mgl) { Undo(UndoKind.AssignValue, a, a.Value); a.Value = mgl; }
@@ -1425,6 +1482,35 @@ namespace SlimCs
             if (c.Then is ThrowExpr && !(c.Else is ThrowExpr)) return c.Type = tb;
             if (ImplicitlyConvertible(tb, ta) || ConstFits(c.Else, ta)) return c.Type = ta;
             if (ImplicitlyConvertible(ta, tb) || ConstFits(c.Then, tb)) return c.Type = tb;
+            if ((c.Then is LitExpr { IsDefault: true } && tb.IsValueType && !IsMarker(tb)) || (c.Else is LitExpr { IsDefault: true } && ta.IsValueType && !IsMarker(ta)))
+            {
+                // c ? x : default: default(T) of x's type
+                if (c.Then is LitExpr { IsDefault: true }) { Undo(UndoKind.CondThen, c, c.Then); c.Then = new TypeExpr { Pos = c.Then.Pos, Default = true, T = tb }; Bind(c.Then); return c.Type = tb; }
+                Undo(UndoKind.CondElse, c, c.Else); c.Else = new TypeExpr { Pos = c.Else.Pos, Default = true, T = ta }; Bind(c.Else); return c.Type = ta;
+            }
+            if ((ta == TNull) != (tb == TNull) && (ta == TNull ? tb : ta) is Type vt && vt.IsValueType && Nullable.GetUnderlyingType(vt) == null && !IsMarker(vt) && vt != TVoid)
+            {
+                // c ? null : 3: int? (as C#'s target type would)
+                var nt = Generic(typeof(Nullable<>), ScriptTypes.Erase(vt));
+                if (ta == TNull) { Undo(UndoKind.CondElse, c, c.Else); c.Else = new CastExpr { Pos = c.Else.Pos, To = nt, Operand = c.Else }; }
+                else { Undo(UndoKind.CondThen, c, c.Then); c.Then = new CastExpr { Pos = c.Then.Pos, To = nt, Operand = c.Then }; }
+                Bind(c.Then); Bind(c.Else);
+                return c.Type = nt;
+            }
+            if (ta is ScriptClassType ca && tb is ScriptClassType cb)
+                for (var b = ca.Class.Base; b != null; b = b.Base)
+                    if (cb.Class.Is(b)) return c.Type = b.StaticType; // two script classes: their nearest common base (as C#'s target type would)
+            if (!ScriptTypes.IsScript(ta) && !ScriptTypes.IsScript(tb) && ta.IsClass && tb.IsClass && ta != TNull && tb != TNull)
+                for (var b = ta.BaseType; b != null && b != typeof(object); b = b.BaseType)
+                    if (b.IsAssignableFrom(tb)) return c.Type = b; // two host classes: alike
+            if (!ScriptTypes.IsScript(ta) && !ScriptTypes.IsScript(tb) && IsRef(ta) && IsRef(tb) && ta != TNull && tb != TNull)
+            {
+                // T[] and List<T>: their most derived common interface (IList<T>)
+                Type? best = null;
+                foreach (var i in ta.GetInterfaces())
+                    if (i.IsAssignableFrom(tb) && (best == null || best.IsAssignableFrom(i) || i.IsGenericType && !best.IsGenericType)) best = i; // (a generic one first)
+                if (best != null) return c.Type = best;
+            }
             throw new SlimCsException($"{Name(ta)} と {Name(tb)} の型が合いません", c.Pos);
         }
 
@@ -1482,7 +1568,13 @@ namespace SlimCs
                 if (decl != null)
                 {
                     var dt = declType == null ? st : ResolveTypeOrThrow(declType, pos);
-                    if (declType != null && !IsRef(dt)) throw new SlimCsException($"switch 式で変数に受けられる型は参照型だけです ({Name(dt)})", pos);
+                    if (declType != null && !IsRef(dt) && dt != st)
+                    {
+                        // int i => ..: i is the value unboxed into a temp (set when the code is emitted)
+                        var cast = new CastExpr { Pos = pos, To = dt, Operand = se.Hole };
+                        Bind(cast);
+                        (se.ArmCasts ??= new CastExpr?[se.Arms.Count])[i] = cast;
+                    }
                     Alias(decl, dt, -1);
                     se.ArmLocals[i] = _locals[decl];
                 }
@@ -1500,10 +1592,12 @@ namespace SlimCs
             return se.Type = rt;
         }
 
+        static Type NonNullable(Type t) => t is ScriptGenericType sg && Nullable.GetUnderlyingType(sg.UnderlyingSystemType) != null ? sg.Args[0] : Nullable.GetUnderlyingType(t) ?? t;
+
         Type BindIs(IsExpr ie)
         {
             var ot = Bind(ie.Operand);
-            var t = ie.T ??= ie.TName == null ? ot : ResolveTypeOrThrow(ie.TName, ie.Pos); // (no type: `{ .. } m`, m of the operand's type)
+            var t = ie.T ??= ie.TName == null ? NonNullable(ot) : ResolveTypeOrThrow(ie.TName, ie.Pos); // (no type: `{ .. } m`, m of the operand's type; of a T?: a T)
             if (ot == TVoid || IsMarker(ot)) throw new SlimCsException("値のない式です", ie.Pos);
             if (ie.As)
             {
@@ -1513,6 +1607,7 @@ namespace SlimCs
             }
             if (ie.DeclName != null)
             {
+                if (!IsRef(ot) && !ie.Var && !ie.Not && t == ot) ie.Var = true; // n is int k of an int: always true, k = n
                 if (!IsRef(ot) && !ie.Var) throw new SlimCsException($"is で変数に受けられるのは参照型の値だけです ({Name(ot)})", ie.Pos);
                 // locals live below the temps: a declaration after temps were taken would overlap them
                 if (_val != _localVal || _ref != _localRef) throw new SlimCsException("ここでは is の変数は使えません (先に変数を宣言します)", ie.Pos);
@@ -1563,13 +1658,13 @@ namespace SlimCs
             if (b.Right is ThrowExpr && IsRef(l) && !IsMarker(l) && l != TNull)
             {
                 b.OpType = l; // x ?? throw e: x's value (T? gives a T)
-                return b.Type = IsNullable(l) ? Nullable.GetUnderlyingType(l)! : l;
+                return b.Type = IsNullable(l) ? NonNullable(l) : l;
             }
             if (!IsRef(l) || IsMarker(l) || r == TVoid || IsMarker(r)) throw new SlimCsException($"{Name(l)} ?? {Name(r)} は計算できません", b.Pos);
             if (IsNullable(l) && !IsNullable(r) && r != TNull && ImplicitlyConvertible(r, Nullable.GetUnderlyingType(l)!))
             {
                 b.OpType = l; // T? ?? T is a T
-                return b.Type = Nullable.GetUnderlyingType(l)!;
+                return b.Type = NonNullable(l);
             }
             if (l == TNull || ImplicitlyConvertible(r, l) && l != TNull) b.OpType = l == TNull ? r : l;
             else if (IsRef(r) && ImplicitlyConvertible(l, r)) b.OpType = r;
@@ -1629,6 +1724,32 @@ namespace SlimCs
         {
             var l = Bind(b.Left);
             var r = Bind(b.Right);
+            if (r == TTypeRef && b.Op == "==" && l != TTypeRef && (b.Right as NameExpr)?.M?.StaticType is Type pt)
+            {
+                // a pattern naming types (`x is A or B`, `A or B =>`): x is A
+                b.Lowered = new IsExpr { Pos = b.Pos, Operand = b.Left, T = pt };
+                Bind(b.Lowered);
+                b.OpType = TBool;
+                return b.Type = TBool;
+            }
+            if ((b.Op == "==" || b.Op == "!=") && (l == TNull) != (r == TNull) && (l == TNull ? r : l) is Type vt0 && vt0.IsValueType && !IsMarker(vt0) && vt0 != TVoid && Nullable.GetUnderlyingType(ScriptTypes.Erase(vt0)) == null && !(vt0 is ScriptClassType)
+                && (l == TNull ? b.Right : b.Left) is NameExpr or HoleExpr or MemberExpr)
+            {
+                // a (non-nullable) value compared with null: never null (a positional pattern's x != null of a plain tuple)
+                b.Lowered = new LitExpr { Pos = b.Pos, Value = b.Op == "!=", Type = TBool };
+                Bind(b.Lowered);
+                b.OpType = TBool;
+                return b.Type = TBool;
+            }
+            if ((b.Op == "==" || b.Op == "!=") && l == typeof(object) && b.Right is LitExpr { Value: { } cv } && r.IsValueType && (b.Left is NameExpr || b.Left is HoleExpr || b.Left is MemberExpr))
+            {
+                // o is 0 / o is false (o an object): o is int && (int)o == 0
+                var test = new BinaryExpr { Pos = b.Pos, Op = "&&", Left = new IsExpr { Pos = b.Pos, Operand = b.Left, T = r }, Right = new BinaryExpr { Pos = b.Pos, Op = "==", Left = new CastExpr { Pos = b.Pos, To = r, Operand = b.Left }, Right = b.Right } };
+                b.Lowered = b.Op == "==" ? test : new UnaryExpr { Pos = b.Pos, Op = "!", Operand = test };
+                Bind(b.Lowered);
+                b.OpType = TBool;
+                return b.Type = TBool;
+            }
             if (l == TVoid || r == TVoid) throw new SlimCsException("値のない式です", b.Pos);
             if ((b.Op == "+" || b.Op == "-") && typeof(Delegate).IsAssignableFrom(l) && (r == l || r == TNull))
             {
@@ -2043,7 +2164,7 @@ namespace SlimCs
         void IntoOfAssignExpr(AssignExpr a, int dst, Type type, Expr e)
         {
             int slot;
-            if (a.ScriptSet != null) { Into(a.ScriptSet, -1); if (dst >= 0) Into(((IndexExpr)a.Target).ScriptGet!, dst); return; }
+            if (a.ScriptSet != null) { Into(a.ScriptSet, -1); if (dst >= 0 && a.Target is IndexExpr six) Into(six.ScriptGet!, dst); return; }
             if (a.Target is IndexExpr tix) { AssignIndex(a, tix, dst); return; }
             if (a.Target is NameExpr tn) slot = tn.Local!.Slot;
             else if (!TryPlace(a.Target, out slot)) { AssignMember(a, (MemberExpr)a.Target, dst); return; }
@@ -2076,7 +2197,11 @@ namespace SlimCs
                 var (test, guard, value, _, _, _) = se.Arms[i];
                 var next = new Label();
                 if (test != null) Jump(test, false, next);
-                if (se.ArmLocals![i] is Local al) al.Slot = se.Hole.Slot;
+                if (se.ArmLocals![i] is Local al)
+                {
+                    if (se.ArmCasts?[i] is CastExpr ac) { al.Slot = Temp(ac.To); IntoAs(ac, al.Slot, ac.To); } // a value-type variable: its own slot
+                    else al.Slot = se.Hole.Slot;
+                }
                 if (guard != null) Jump(guard, false, next);
                 if (value is ThrowExpr) Into(value, -1); else IntoAs(value, dst, type);
                 EmitJump(Op.Jmp, end);
@@ -2281,6 +2406,7 @@ namespace SlimCs
         void Binary(BinaryExpr b, int dst)
         {
             if (b.ScriptOp != null) { Into(b.ScriptOp, dst); return; }
+            if (b.Lowered != null) { Into(b.Lowered, dst); return; }
             var t = b.Type!;
             if (b.Lifted != null) { Into(b.Lifted, dst); return; }
             if (dst < 0) dst = Temp(t);
@@ -2697,6 +2823,7 @@ namespace SlimCs
             Label? def = null;
             var entries = new Label[sw.Sections.Count];
             var decls = new (string Name, Type Type, int Slot)?[sw.Sections.Count]; // a section's pattern variable
+            var patVars = new List<Local>?[sw.Sections.Count]; // `is` variables of its test / guard (case X x when x.T is Y y: y in the body)
             for (int i = 0; i < entries.Length; i++)
             {
                 entries[i] = new Label();
@@ -2718,6 +2845,7 @@ namespace SlimCs
                         {
                             if (Bind(pl.Test) != TBool) throw new SlimCsException("このパターンは値と比べられません", pl.Pos);
                             Jump(pl.Test, false, next);
+                            EndStatement(); // (the guard may declare `is` variables: no temps below them)
                         }
                         int m = PushScope();
                         if (pl.Decl != null)
@@ -2730,6 +2858,7 @@ namespace SlimCs
                                 // case int i: on an object: i is its own local, unboxed once the test passed
                                 var own = Declare("$case" + _hidden++, dt, pl.Pos);
                                 IntoAs(new CastExpr { Pos = pl.Pos, Operand = pl.Hole, To = dt }, own.Slot, dt);
+                                EndStatement();
                                 slot = own.Slot;
                             }
                             Alias(pl.Decl, dt, slot);
@@ -2740,6 +2869,8 @@ namespace SlimCs
                             if (Bind(pl.Guard) != TBool) throw new SlimCsException("when の条件は bool でなければなりません", pl.Guard.Pos);
                             Jump(pl.Guard, false, next);
                         }
+                        for (int k = m; k < _scopeNames.Count; k++)
+                            if (_locals.TryGetValue(_scopeNames[k], out var pv) && !pv.Alias) (patVars[i] ??= new List<Local>()).Add(pv); // (is / out variables of the guard)
                         PopAliases(m);
                         EmitJump(Op.Jmp, entries[i]);
                         Mark(next);
@@ -2755,10 +2886,11 @@ namespace SlimCs
             for (int i = 0; i < entries.Length; i++)
             {
                 Mark(entries[i]);
-                if (decls[i] is (string dn, Type dty, int dslot))
+                if (decls[i] != null || patVars[i] != null)
                 {
                     int m = PushScope();
-                    Alias(dn, dty, dslot);
+                    if (decls[i] is (string dn, Type dty, int dslot)) Alias(dn, dty, dslot);
+                    if (patVars[i] != null) foreach (var pv in patVars[i]!) Alias(pv.Name, pv.Type, pv.Slot);
                     foreach (var x in sw.Sections[i].Body) Statement(x);
                     PopScope(m);
                 }
@@ -2911,6 +3043,9 @@ namespace SlimCs
                     LeaveFinallies(0);
                     EmitJump(Op.Jmp, _end);
                     EndStatement();
+                    return;
+                case SpliceStmt sp: // (a, b) = .. as the body of an if (not in a statement list)
+                    foreach (var x in sp.Body) Statement(x);
                     return;
             }
             throw new InvalidOperationException(s.GetType().Name);

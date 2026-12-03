@@ -1,3 +1,4 @@
+#if !SLIMCS // the runtime: not read by SlimCs itself (a script compiler uses the host's)
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -542,3 +543,4 @@ namespace SlimCs
         public override Type MakeArrayType() => _array ??= new ScriptArrayType(this, typeImpl.MakeArrayType());
     }
 }
+#endif

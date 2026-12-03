@@ -1,3 +1,4 @@
+#if !SLIMCS // the runtime: not read by SlimCs itself (a script compiler uses the host's)
 using System;
 
 namespace SlimCs.Spans
@@ -25,3 +26,4 @@ namespace SlimCs.Spans
         public static int CompareTo(this ReadOnlyMemory<char> s, ReadOnlyMemory<char> v, StringComparison c) => s.Span.CompareTo(v.Span, c);
     }
 }
+#endif

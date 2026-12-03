@@ -1,3 +1,4 @@
+#if !SLIMCS // shared with the runtime: a script compiler uses the host's
 using System;
 using System.Collections.Generic;
 
@@ -10,10 +11,10 @@ namespace SlimCs
         public string? Enum; // an int of this script enum (set by the parser / binder): ToString / string / object give its name
     }
 
-    internal sealed class LitExpr : Expr { public object? Value; }
+    internal sealed class LitExpr : Expr { public object? Value; public bool IsDefault; /* `default` (a target type may make it default(T)) */ }
     internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; internal MemberExpr? Via; /* a host base's member through the relay (Compiler.RelayName) */ }
     internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; public AssignExpr? Compound; public bool Checked; /* ++ / -- / - in a checked context */ }
-    internal sealed class BinaryExpr : Expr { public CallExpr? ScriptOp; /* a script class's operator: Class.op_Addition(l, r) */ public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
+    internal sealed class BinaryExpr : Expr { public Expr? Lowered; /* what it means instead: x == T of a pattern naming a type (x is T), o == 0 of an object (o is int && (int)o == 0) */ public CallExpr? ScriptOp; /* a script class's operator: Class.op_Addition(l, r) */ public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
         public bool Checked; // + - * in a checked context (bound inside checked(...) / checked { }): Op.ChkAddI32 ...
         public Expr? Lifted; // an operand is a Nullable<T>: the expression that does the same on the values (null when one is null)
     }
@@ -57,7 +58,7 @@ namespace SlimCs
     /// <summary>`x ?? throw e` / `c ? a : throw e`: throws (typed as null: it converts to any reference type).</summary>
     internal sealed class ThrowExpr : Expr { public Expr Value = null!; }
     /// <summary>`(a, b)`: a ValueTuple built as zeroed struct + Item stores (no ValueTuple.Create: IL2CPP strips it).</summary>
-    internal sealed class TupleExpr : Expr { public List<Expr> Elems = new List<Expr>(); public NewExpr? New; public List<string?>? Names; /* (a: 1, b: 2) */ }
+    internal sealed class TupleExpr : Expr { public List<Expr> Elems = new List<Expr>(); public NewExpr? New; public List<string?>? Names; /* (a: 1, b: 2) */ public Type? Target; /* the tuple type a parameter wants (its elements convert to it) */ public bool IsRest; /* the 8th element of a long tuple (Compiler.BindOfTupleExpr) */ }
     /// <summary>A copy of a script struct value (Op.CloneS); New: a zero value (Op.NewObj) instead.</summary>
     internal sealed class StructCopyExpr : Expr { public Expr? Operand; public ScriptClassType? New; }
     internal sealed class CondExpr : Expr { public Expr Cond = null!, Then = null!, Else = null!; }
@@ -118,6 +119,7 @@ namespace SlimCs
         public Expr Subject = null!; public HoleExpr Hole = null!;
         public List<(Expr? Test, Expr? Guard, Expr Value, string? DeclName, string? DeclTypeName, int Pos)> Arms = new List<(Expr?, Expr?, Expr, string?, string?, int)>();
         internal Local?[]? ArmLocals; // the DeclName aliases (their slot is Hole's, set when the code is emitted)
+        internal CastExpr?[]? ArmCasts; // a value-type DeclName: its value unboxed from Hole (into a temp the alias names)
     }
 
     internal abstract class Stmt { public int Pos; internal object? InPlace; /* Compiler.Info of this statement (a field: a ConditionalWeakTable entry costs a GC handle) */ }
@@ -236,3 +238,4 @@ namespace SlimCs
         public ScriptProp? SProp;                  // ScriptProperty: a property of a script class (get_X / set_X methods)
     }
 }
+#endif

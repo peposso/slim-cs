@@ -1,3 +1,4 @@
+#if !SLIMCS // the runtime: not read by SlimCs itself (a script compiler uses the host's)
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -382,3 +383,4 @@ namespace SlimCs
         public Type Type = null!; public bool IsRef; public int Size;
     }
 }
+#endif

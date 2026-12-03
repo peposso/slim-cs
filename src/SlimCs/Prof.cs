@@ -1,3 +1,4 @@
+#if !SLIMCS // shared with the runtime: a script compiler uses the host's
 #if SLIMCS_PROF
 namespace SlimCs
 {
@@ -71,4 +72,5 @@ namespace SlimCs
         }
     }
 }
+#endif
 #endif

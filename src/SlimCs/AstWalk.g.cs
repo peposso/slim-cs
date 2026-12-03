@@ -18,6 +18,7 @@ namespace SlimCs
                     if (x.ScriptSet != null) into.Add(x.ScriptSet);
                     break;
                 case BinaryExpr x:
+                    if (x.Lowered != null) into.Add(x.Lowered);
                     if (x.ScriptOp != null) into.Add(x.ScriptOp);
                     if (x.Left != null) into.Add(x.Left);
                     if (x.Right != null) into.Add(x.Right);

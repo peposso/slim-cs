@@ -1,3 +1,4 @@
+#if !SLIMCS // shared with the runtime: a script compiler uses the host's
 using System;
 
 namespace SlimCs
@@ -25,3 +26,4 @@ namespace SlimCs
         internal static readonly int Id = ScriptRelays.Add(typeof(ScriptExceptionRelay), Make);
     }
 }
+#endif

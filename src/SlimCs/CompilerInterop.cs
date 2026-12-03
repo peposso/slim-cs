@@ -85,11 +85,14 @@ namespace SlimCs
                         t = asm.GetType(fullName);
                         if (t != null) break;
                     }
-                if (t != null && (!t.IsPublic && !t.IsNestedPublic)) t = null;
+                if (t != null && (!t.IsPublic && !t.IsNestedPublic) && !InternalAsms.Contains(t.Assembly)) t = null;
                 TypeCache[fullName] = t;
                 return t;
             }
         }
+
+        internal static readonly HashSet<System.Reflection.Assembly> InternalAsms = new HashSet<System.Reflection.Assembly>(); // SlimScript.ShowInternalTypes
+        internal static void ClearTypeCache() { lock (TypeCache) TypeCache.Clear(); }
 
         static bool IsNamespace(string ns)
         {
@@ -153,6 +156,47 @@ namespace SlimCs
         /// type's parameter T (or T[], IEnumerable&lt;T&gt;, ...): the script's type again (Enemy, not ScriptObject). A generic
         /// method's own parameter (Enumerable.First&lt;TSource&gt;) is mapped when its value is one of owner's erased arguments.
         /// </summary>
+        /// <summary>t with the tuple element names a host member declares ([TupleElementNames]: List&lt;(string Type, int Pos)&gt;), so .Type reads Item1.</summary>
+        static readonly Dictionary<MemberInfo, IList<CustomAttributeTypedArgument>?> TupleNameCache = new Dictionary<MemberInfo, IList<CustomAttributeTypedArgument>?>();
+
+        static Type TupleNames(Type t, MemberInfo? m)
+        {
+            if (m == null || t is ScriptGenericType || !t.IsGenericType && !t.IsArray) return t;
+            IList<CustomAttributeTypedArgument>? names;
+            lock (TupleNameCache)
+                if (!TupleNameCache.TryGetValue(m, out names))
+                {
+                    try
+                    {
+                        var attrs = m is MethodInfo mi ? mi.ReturnParameter.GetCustomAttributesData() : m.GetCustomAttributesData();
+                        foreach (var a in attrs)
+                            if (a.AttributeType.FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute" && a.ConstructorArguments.Count == 1 && a.ConstructorArguments[0].Value is IList<CustomAttributeTypedArgument> l) names = l;
+                    }
+                    catch (Exception) { }
+                    TupleNameCache[m] = names;
+                }
+            if (names == null) return t;
+            int at = 0;
+            return Named(t);
+            Type Named(Type x)
+            {
+                if (x.IsArray) { var e = Named(x.GetElementType()!); return ReferenceEquals(e, x.GetElementType()) ? x : x.GetArrayRank() == 1 ? e.MakeArrayType() : e.MakeArrayType(x.GetArrayRank()); }
+                if (!x.IsGenericType) return x;
+                var args = x.GetGenericArguments();
+                string?[]? own = null;
+                if (ScriptTypes.IsTuple(x))
+                {
+                    own = new string?[args.Length];
+                    for (int i = 0; i < args.Length && at < names.Count; i++) own[i] = names[at++].Value as string;
+                    if (Array.TrueForAll(own, n => n == null)) own = null;
+                }
+                var na = new Type[args.Length];
+                bool changed = own != null;
+                for (int i = 0; i < args.Length; i++) { na[i] = Named(args[i]); changed |= !ReferenceEquals(na[i], args[i]); }
+                return changed ? ScriptGenericType.Of(x, na, own) : x;
+            }
+        }
+
         static Type Unerase(Type actual, Type? owner, MethodInfo? m, int param = -1, Dictionary<Type, Type>? byArgs = null)
         {
             if (m == null) return actual;
@@ -164,8 +208,8 @@ namespace SlimCs
             try
             {
                 var om = m.IsGenericMethod ? m.GetGenericMethodDefinition() : m;
-                if (om.DeclaringType is { IsConstructedGenericType: true } dt && !m.IsGenericMethod)
-                    om = (MethodInfo)MethodBase.GetMethodFromHandle(m.MethodHandle, dt.GetGenericTypeDefinition().TypeHandle)!;
+                if (om.DeclaringType is { IsConstructedGenericType: true } dt)
+                    om = (MethodInfo)MethodBase.GetMethodFromHandle(om.MethodHandle, dt.GetGenericTypeDefinition().TypeHandle)!; // (List<T>.ConvertAll<TOutput>: T and TOutput open)
                 open = param < 0 ? om.ReturnType : Params(om)[param].ParameterType;
                 if (open.IsByRef) open = open.GetElementType()!; // (out TValue: the parameter's element type)
             }
@@ -328,6 +372,7 @@ namespace SlimCs
             {
                 // T?: Nullable<T> of a value type (a reference type stays itself)
                 var inner = ResolveType(name.Substring(0, name.Length - 1));
+                if (inner is ScriptGenericType ing && ScriptTypes.IsTuple(ing)) return ScriptGenericType.Of(typeof(Nullable<>).MakeGenericType(ScriptTypes.Erase(ing)), new Type[] { ing }); // (a, b)?: keeps the names
                 return inner != null && inner.IsValueType && Nullable.GetUnderlyingType(inner) == null ? Generic(typeof(Nullable<>), ScriptTypes.Erase(inner)) : inner; // (a value struct: Nullable<BitsN>)
             }
             int lt = name.IndexOf('<');
@@ -347,6 +392,8 @@ namespace SlimCs
             {
                 var args = SplitTypeArgs(name.Substring(lt + 1, name.Length - lt - 2));
                 string gn = name.StartsWith("System.", System.StringComparison.Ordinal) ? name.Substring(7, lt - 7) : name.Substring(0, lt);
+                if (gn == "ValueTuple" && (args.Count > 8 || args.Count == 8 && !args[7].TrimStart().StartsWith("System.ValueTuple<", StringComparison.Ordinal))) // 8 or more elements: the rest in a nested tuple (Rest)
+                    return ResolveType("System.ValueTuple<" + string.Join(",", args.GetRange(0, 7)) + ",System.ValueTuple<" + string.Join(",", args.GetRange(7, args.Count - 7)) + ">>");
                 if (args.Count == 1 && (gn == "ReadOnlySpan" || gn == "Span"))
                 {
                     // spans in scripts: ReadOnlySpan<char> is a ReadOnlyMemory<char> (strings and char arrays without a copy),
@@ -446,6 +493,15 @@ namespace SlimCs
             return null;
         }
 
+        /// <summary>A static one of the script function's overloads (no `this` first) takes n arguments.</summary>
+        bool StaticTakes(string name, int n)
+        {
+            var names = _overloads.TryGetValue(name, out var ovs) ? ovs : new List<string> { name };
+            foreach (var o in names)
+                if (TakesArgs1(o, n) && _locals.TryGetValue(o, out var l) && l.Func?.ParamNames is { } pn && (pn.Length == 0 || pn[0] != "this")) return true;
+            return false;
+        }
+
         /// <summary>A bare name in a method of a class with a host base, that the host base has: this.`relayK.name.</summary>
         MemberExpr? RelayName(NameExpr n)
         {
@@ -475,6 +531,7 @@ namespace SlimCs
         {
             var tt = Bind(m.Target);
             RenameMember(m, tt);
+            tt = Bind(m.Target); // (t.Item9: now t.Rest)
             var tm = MemberOf(m.Target);
             if (tt == TNamespace)
             {
@@ -494,13 +551,25 @@ namespace SlimCs
         {
             if (m.Decon && ScriptTypes.Erase(tt) is { IsGenericType: true } kvt && kvt.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
                 m.Name = m.Name == "Item1" ? "Key" : m.Name == "Item2" ? "Value" : m.Name; // var (k, v) = kv
-            else if (m.Decon && ScriptTypes.Erase(tt) is var dt && dt.GetField(m.Name) == null && dt.GetProperty(m.Name) == null)
+            else if (m.Decon && ScriptTypes.Erase(tt) is var dt && dt.GetField(m.Name) == null && dt.GetProperty(m.Name) == null && !(ScriptTypes.IsTuple(dt) && dt.GetGenericArguments().Length == 8))
                 throw new SlimCsException($"{Name(tt)} は分解できません (分解できるのはタプルと KeyValuePair です。Deconstruct メソッドには対応していません)", m.Pos);
             // t.x of a tuple (int x, int y): Item1
             if (tt is ScriptGenericType { Names: { } tn } && System.Array.IndexOf(tn, m.Name) is int ti && ti >= 0)
             {
                 Undo(UndoKind.MemberName, m, m.Name);
                 m.Name = "Item" + (ti + 1);
+            }
+            // t.Item8 (or a later element's name) of a tuple of 8 or more: t.Rest.Item1
+            if (ScriptTypes.Erase(tt) is { IsGenericType: true } lt8 && lt8.GetGenericArguments().Length == 8 && ScriptTypes.IsTuple(tt) && lt8.GetField(m.Name) == null
+                && (m.Name.StartsWith("Item", StringComparison.Ordinal) && int.TryParse(m.Name.Substring(4), out int k8) && k8 >= 8 || !m.Name.StartsWith("Item", StringComparison.Ordinal)))
+            {
+                Undo(UndoKind.MemberTarget, m, m.Target);
+                Undo(UndoKind.MemberName, m, m.Name);
+                var rest = new MemberExpr { Pos = m.Pos, Target = m.Target, Name = "Rest" };
+                m.Target = rest;
+                if (m.Name.StartsWith("Item", StringComparison.Ordinal) && int.TryParse(m.Name.Substring(4), out int k9)) m.Name = "Item" + (k9 - 7);
+                var rt = Bind(rest);
+                RenameMember(m, rt);
             }
         }
 
@@ -539,11 +608,18 @@ namespace SlimCs
                 m.M = ArrayLengthMember;
                 return m.Type = TInt;
             }
+            if (!isStatic && IsNullable(owner) && m.Name != "HasValue" && m.Name != "Value" && m.Name != "GetValueOrDefault" && Nullable.GetUnderlyingType(ScriptTypes.Erase(owner)) is Type nu && (nu.GetMember(m.Name).Length > 0 || NonNullable(tt) is ScriptGenericType { Names: { } nn } && Array.IndexOf(nn, m.Name) >= 0))
+            {
+                // t.Item1 of a (a, b)?: t.Value.Item1 (a positional pattern tests t != null first)
+                Undo(UndoKind.MemberTarget, m, m.Target);
+                m.Target = new MemberExpr { Pos = m.Pos, Target = m.Target, Name = "Value" };
+                return Bind(m);
+            }
             if (!isStatic && IsNullable(owner) && (m.Name == "HasValue" || m.Name == "Value"))
             {
                 bool has = m.Name == "HasValue";
                 m.M = (has ? NullableHasValueMember : NullableValueMember);
-                return m.Type = has ? TBool : Nullable.GetUnderlyingType(owner)!;
+                return m.Type = has ? TBool : tt is ScriptGenericType ? NonNullable(tt) : Nullable.GetUnderlyingType(owner)!;
             }
             if (owner.IsInterface && !isStatic) owner = InterfaceDeclaring(owner, m.Name);
             var field = FindField(owner, m.Name, flags);
@@ -559,14 +635,14 @@ namespace SlimCs
                     m.M = new Member { Kind = MemberKind.StructField, Field = field, Offset = SlimBindings.OffsetOf(owner, field) };
                 else
                     m.M = Mem(MemberKind.Field, field, isStatic);
-                return m.Type = isStatic ? field.FieldType : UneraseField(field, tt);
+                return m.Type = TupleNames(isStatic ? field.FieldType : UneraseField(field, tt), field);
             }
             var prop = FindProperty(owner, m.Name, flags);
             if (prop != null && prop.GetIndexParameters().Length == 0)
             {
                 if (!IsSupported(prop.PropertyType)) throw new SlimCsException($"プロパティの型 '{prop.PropertyType}' は使えません", m.Pos);
                 m.M = Mem(MemberKind.Property, prop, isStatic);
-                return m.Type = Unerase(prop.PropertyType, isStatic ? null : tt, prop.GetGetMethod(true));
+                return m.Type = TupleNames(Unerase(prop.PropertyType, isStatic ? null : tt, prop.GetGetMethod(true)), prop);
             }
             if (MethodsNamed(owner, flags, m.Name).Length > 0)
             {
@@ -890,6 +966,42 @@ namespace SlimCs
             var list = candidates as IList<T> ?? candidates.ToList();
             for (int i = 0; i < args.Count; i++)
             {
+                if (args[i] is NameExpr fn && _locals.TryGetValue(fn.Name, out var fl) && fl.Func != null && !_overloads.ContainsKey(fn.Name))
+                {
+                    // F (a script function) where another delegate type is expected (Converter<int, string> of a Func<int, string>): a lambda calling it
+                    foreach (var cand in list)
+                    {
+                        var cps = Params(cand);
+                        if (i >= cps.Length || !typeof(Delegate).IsAssignableFrom(cps[i].ParameterType) || cps[i].ParameterType.ContainsGenericParameters) continue;
+                        var pt = cps[i].ParameterType;
+                        if (pt == fl.Type || !(InvokeOf(pt) is MethodInfo pinv) || Params(pinv).Length != Params(InvokeOf(fl.Type)!).Length || pt == typeof(Delegate)) break;
+                        var lam = new LambdaExpr { Pos = fn.Pos, DelegateType = pt };
+                        var call = new CallExpr { Pos = fn.Pos, Callee = new NameExpr { Pos = fn.Pos, Name = fn.Name } };
+                        foreach (var pp in Params(pinv)) { var pn = "$mg" + _hidden++; lam.Params.Add((pn, null, pp.ParameterType, fn.Pos)); call.Args.Add(new NameExpr { Pos = fn.Pos, Name = pn }); }
+                        lam.Body = call;
+                        Undo(UndoKind.ListItem, args, args[i], i); args[i] = lam;
+                        break;
+                    }
+                    continue;
+                }
+                if (args[i] is MemberExpr { Type: var hmt, M: { Kind: MemberKind.MethodGroup, Extensions: null } } hm && hmt == TMethodGroup)
+                {
+                    // int.Parse / ScriptTypes.Erase (a host method group) where a delegate is expected: (p..) => int.Parse(p..)
+                    foreach (var cand in list)
+                    {
+                        var cps = Params(cand);
+                        if (i >= cps.Length || !typeof(Delegate).IsAssignableFrom(cps[i].ParameterType) || cps[i].ParameterType.ContainsGenericParameters || cps[i].ParameterType == typeof(Delegate)) continue;
+                        var pt = cps[i].ParameterType;
+                        if (!(InvokeOf(pt) is MethodInfo pinv)) break;
+                        var lam = new LambdaExpr { Pos = hm.Pos, DelegateType = pt };
+                        var call = new CallExpr { Pos = hm.Pos, Callee = new MemberExpr { Pos = hm.Pos, Target = hm.Target, Name = hm.Name } };
+                        foreach (var pp in Params(pinv)) { var pn = "$mg" + _hidden++; lam.Params.Add((pn, null, pp.ParameterType, hm.Pos)); call.Args.Add(new NameExpr { Pos = hm.Pos, Name = pn }); }
+                        lam.Body = call;
+                        Undo(UndoKind.ListItem, args, args[i], i); args[i] = lam;
+                        break;
+                    }
+                    continue;
+                }
                 if (!(args[i] is MemberExpr { Type: null })) continue;
                 // a script method group: the delegate type of the first candidate with a delegate parameter there
                 foreach (var cand in list)
@@ -900,8 +1012,23 @@ namespace SlimCs
                     break;
                 }
             }
+            for (int i = 0; i < args.Count; i++)
+            {
+                // (brk, null, n) to a (Label, Label, int) parameter: its nulls take the element types
+                if (!(args[i] is TupleExpr { Type: null } te)) continue;
+                foreach (var cand in list)
+                {
+                    var cps = Params(cand);
+                    if (i < cps.Length && ScriptTypes.IsTuple(cps[i].ParameterType) && !cps[i].ParameterType.ContainsGenericParameters && cps[i].ParameterType.GetGenericArguments().Length == te.Elems.Count)
+                    {
+                        TargetLambda(te, cps[i].ParameterType);
+                        te.Target = cps[i].ParameterType; // ((s, new NewExpr(..), p) to a (string, Expr?, int): of that type)
+                        break;
+                    }
+                }
+            }
             var saved = _pickArgs; _pickArgs = args;
-            try { return PickExact(list, args) ?? PickExpanded(list, args, false) ?? PickExpanded(list, args, true); }
+            try { return PickExact<T>(list, args) ?? PickExpanded<T>(list, args, false) ?? PickExpanded<T>(list, args, true); } // (explicit: SlimCs makes a copy per type argument it sees)
             finally { _pickArgs = saved; }
         }
 
@@ -1247,6 +1374,12 @@ namespace SlimCs
                 rsm.Target = new MemberExpr { Pos = rsm.Pos, Target = t0, Name = rmf }; // obj.Fire(): the relay's
             }
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
+            if (c.Callee is MemberExpr stm && stm.Target is NameExpr { Name: "this" } && Bind(stm.Target) is ScriptClassType stt && stt.Class.MethodOwner(stm.Name) is ScriptType sto
+                && !TakesArgs(sto.Name + "." + stm.Name, c.Args.Count + 1) && StaticTakes(sto.Name + "." + stm.Name, c.Args.Count))
+            {
+                // E(a, b) in an instance method, of a static E beside an instance one: the static function
+                Snap(c); c.Callee = new NameExpr { Pos = stm.Pos, Name = sto.Name + "." + stm.Name };
+            }
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodOwner(sm.Name) is ScriptType owner)
             {
                 // an overload only a base declares (D overrides Add(a, b, c); B also has Add(a, b)): the nearest class taking these
@@ -1312,7 +1445,7 @@ namespace SlimCs
                         (cells ??= new Type?[dps.Length])[i] = dps[i].ParameterType.GetGenericArguments()[0];
                 if (cells != null) ExpandRefArgs(c, cells);
             }
-            if (PickOverload(new[] { inv }, c.Args) == null)
+            if (PickOverload<MethodInfo>(new[] { inv }, c.Args) == null)
                 throw new SlimCsException(Params(inv).Length != c.Args.Count ? $"ラムダの引数は {Params(inv).Length} 個です ({c.Args.Count} 個渡しました)" : "デリゲートの引数に合いません", c.Pos);
             if (inv.ReturnType != TVoid && !IsSupported(inv.ReturnType)) throw new SlimCsException($"戻り値の型 '{inv.ReturnType}' は使えません", c.Pos);
             FinalizeRefArgs(inv, c.Args);
@@ -1349,7 +1482,7 @@ namespace SlimCs
             _pickOwner = g.IsStatic ? null : callee.Target.Type; // instance methods: the receiver's type un-erases lambda parameter types (LambdaScore)
             if (g.Extensions == null && HasNamed(c)) NamedToHost(c, MethodsNamed(g.DeclaringType!, flags, callee.Name), 0);
             if (g.Extensions == null)
-                method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, c.Args), c.Args);
+                method = PickOverload<MethodInfo>(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, c.Args), c.Args);
             _pickOwner = savedOwner;
             // a span parameter matched through an implicit conversion (byte[] -> Span<byte>: a copy of the slice) passes the span itself when it can
             if (method != null && g.Extensions == null && method.GetParameters().Any(p => PtrInvokers.IsSpan(p.ParameterType))
@@ -1361,7 +1494,7 @@ namespace SlimCs
                 var exts = g.Extensions ?? FindExtensions(callee.Name);
                 var args2 = new List<Expr>(c.Args.Count + 1) { callee.Target };
                 args2.AddRange(c.Args);
-                method = PickOverload(Expand(exts, explicitArgs, args2), args2);
+                method = PickOverload<MethodInfo>(Expand(exts, explicitArgs, args2), args2);
                 if (method != null) { Snap(c); c.Args.Clear(); c.Args.AddRange(args2); viaExtension = true; }
             }
             if (method == null && g.Extensions == null && SpanCall(c, MethodsNamed(g.DeclaringType!, flags, callee.Name)) is MethodInfo spm) method = spm;
@@ -1370,7 +1503,7 @@ namespace SlimCs
                 // a host method of ReadOnlySpan<char> (int.Parse(s)): the script's span (a ReadOnlyMemory<char>) as a string
                 var args2 = c.Args.ConvertAll(a => !(a is LambdaExpr) && a.Type == typeof(ReadOnlyMemory<char>) ? (Expr)new CallExpr { Pos = a.Pos, Callee = new MemberExpr { Pos = a.Pos, Target = a, Name = "ToString" } } : a);
                 for (int i = 0; i < args2.Count; i++) if (!ReferenceEquals(args2[i], c.Args[i])) Bind(args2[i]);
-                method = PickOverload(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, args2), args2);
+                method = PickOverload<MethodInfo>(Expand(MethodsNamed(g.DeclaringType!, flags, callee.Name), explicitArgs, args2), args2);
                 if (method != null) { Snap(c); c.Args.Clear(); c.Args.AddRange(args2); }
             }
             if (method == null) throw new SlimCsException(NoMatch(callee.Name, c.Args, g.Extensions == null ? MethodsNamed(g.DeclaringType!, flags, callee.Name) : g.Extensions), c.Pos);
@@ -1379,7 +1512,7 @@ namespace SlimCs
             FinalizeRefArgs(method, c.Args, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type);
             c.Method = method;
             c.Receiver = g.IsStatic || viaExtension ? null : callee.Target;
-            return c.Type = Unerase(method.ReturnType, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type, method, -1, ScriptMethodArgs(method, c.Args));
+            return c.Type = TupleNames(Unerase(method.ReturnType, viaExtension ? c.Args[0].Type : g.IsStatic ? null : callee.Target.Type, method, -1, ScriptMethodArgs(method, c.Args)), method);
         }
 
         /// <summary>
@@ -1417,6 +1550,25 @@ namespace SlimCs
                     pt = pt.GetElementType()!;
                 }
                 else at = Bind(args[i]);
+                if (at == TMethodGroup && args[i] is MemberExpr { M: { Kind: MemberKind.MethodGroup, Extensions: null } gm } gme && pt.IsGenericType && typeof(Delegate).IsAssignableFrom(pt.GetGenericTypeDefinition()))
+                {
+                    // Array.ConvertAll(ts, ScriptTypes.Erase): the method of that many parameters gives TOutput (its parameters TInput)
+                    var dinv = InvokeOf(pt.GetGenericTypeDefinition())!;
+                    var dmap = new Dictionary<Type, Type>();
+                    var defArgs = pt.GetGenericTypeDefinition().GetGenericArguments(); var useArgs = pt.GetGenericArguments();
+                    for (int k = 0; k < defArgs.Length; k++) dmap[defArgs[k]] = useArgs[k];
+                    MethodInfo? only = null; int found = 0;
+                    var gflags = BindingFlags.Public | BindingFlags.NonPublic | (gm.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
+                    foreach (var cm in MethodsNamed(gm.DeclaringType!, gflags, gme.Name))
+                        if (!cm.IsGenericMethodDefinition && Params(cm).Length == Params(dinv).Length) { only = cm; found++; }
+                    if (found == 1)
+                    {
+                        var dps = Params(dinv); var cps = Params(only!);
+                        for (int k = 0; k < dps.Length; k++) if (!Unify(Subst(dps[k].ParameterType, dmap)!, cps[k].ParameterType, map)) return null;
+                        if (!Unify(Subst(dinv.ReturnType, dmap)!, only!.ReturnType, map)) return null;
+                    }
+                    continue;
+                }
                 if (at == TNull || IsMarker(at) || at == TVoid) continue;
                 if (at is ScriptClassType rsc && FirstRelay(rsc) is Type rh) at = rh; // class Names : List<string>: as its relay (string.Join("-", names))
                 if (!Unify(pt, at, map)) return null;
@@ -1446,6 +1598,12 @@ namespace SlimCs
                     if (!retT.ContainsGenericParameters || Subst(retT, map) is Type done && !done.ContainsGenericParameters) continue;
                     // the body sees the script's types (List<Enemy>: x is an Enemy, not a ScriptObject)
                     for (int k = 0; k < known.Length; k++) known[k] = ScriptArgFor(known[k], args);
+                    if (_pickOwner is ScriptGenericType iog)
+                    {
+                        // list.ConvertAll(p => p.Name) of a List<(string Name, int Pos)>: p is the receiver's element type (its names)
+                        var oe = iog.UnderlyingSystemType.GetGenericArguments();
+                        for (int k = 0; k < known.Length; k++) for (int j = 0; j < oe.Length && j < iog.Args.Length; j++) if (known[k] == oe[j]) { known[k] = iog.Args[j]; break; }
+                    }
                     // (an async lambda: Task / Task<T> from a compiled copy, as C#'s natural type)
                     Type? bt;
                     if (lam.IsAsync) { try { bt = InferLambdaReturn(lam, known); } catch (SlimCsException) { bt = null; } }
@@ -1508,6 +1666,17 @@ namespace SlimCs
             if (p.IsArray) return a.IsArray && a.GetArrayRank() == p.GetArrayRank() && Unify(p.GetElementType()!, a.GetElementType()!, map);
             if (!p.IsGenericType) return true;
             var def = p.GetGenericTypeDefinition();
+            if (typeof(Delegate).IsAssignableFrom(def) && typeof(Delegate).IsAssignableFrom(a) && a.IsGenericType && a.GetGenericTypeDefinition() != def
+                && InvokeOf(def) is MethodInfo pinv && InvokeOf(a) is MethodInfo ainv && Params(pinv).Length == Params(ainv).Length)
+            {
+                // Converter<TIn, TOut> of a Func<int, string> (a script function): by the signatures
+                var dmap = new Dictionary<Type, Type>();
+                var defArgs = def.GetGenericArguments(); var useArgs = p.GetGenericArguments();
+                for (int k = 0; k < defArgs.Length; k++) dmap[defArgs[k]] = useArgs[k];
+                var pps = Params(pinv); var aps = Params(ainv);
+                for (int k = 0; k < pps.Length; k++) if (!Unify(Subst(pps[k].ParameterType, dmap)!, aps[k].ParameterType, map)) return false;
+                return Unify(Subst(pinv.ReturnType, dmap)!, ainv.ReturnType, map);
+            }
             foreach (var c in SelfBasesAndInterfaces(a))
                 if (c.IsGenericType && c.GetGenericTypeDefinition() == def)
                 {
@@ -1579,12 +1748,12 @@ namespace SlimCs
             if (t == typeof(string))
             {
                 // IL2CPP: string constructors cannot be called (by reflection or pointer: "redirected to String.CreateString")
-                n.Factory = (MethodInfo?)PickOverload(typeof(StringCtors).GetMethods(BindingFlags.Public | BindingFlags.Static), n.Args)
+                n.Factory = PickOverload<MethodInfo>(typeof(StringCtors).GetMethods(BindingFlags.Public | BindingFlags.Static), n.Args)
                     ?? throw new SlimCsException(NoMatch("string のコンストラクタ", n.Args, t.GetConstructors()), n.Pos);
                 FinalizeRefArgs(n.Factory, n.Args);
                 return n.Type = t;
             }
-            n.Ctor = PickOverload(t.GetConstructors(), n.Args)
+            n.Ctor = PickOverload<ConstructorInfo>(InternalAsms.Contains(t.Assembly) ? t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) : t.GetConstructors(), n.Args)
                 ?? throw new SlimCsException(NoMatch(t.Name + " のコンストラクタ", n.Args, t.GetConstructors()), n.Pos);
             FinalizeRefArgs(n.Ctor, n.Args);
             n.Type = t;
@@ -1654,7 +1823,7 @@ namespace SlimCs
             List<MethodInfo>? cands = null;
             AddOperators(lt, name, ref cands);
             if (rt != lt) AddOperators(rt, name, ref cands);
-            return cands == null ? null : PickOverload(cands, new List<Expr> { l, r });
+            return cands == null ? null : PickOverload<MethodInfo>(cands, new List<Expr> { l, r });
         }
 
         static readonly Dictionary<(Type, string), MethodInfo[]> OperatorsByName = new Dictionary<(Type, string), MethodInfo[]>();

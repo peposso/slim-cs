@@ -13,6 +13,8 @@ public class SwitchExprTests
     [InlineData("int n = 50; n switch { < 0 => \"neg\", 0 or 1 => \"bit\", _ => \"big\" }", "big")]
     [InlineData("Shape s = new Sq(); (s switch { Circle c => c.R, Sq q when q.S > 10 => -1.0, Sq q => q.S * q.S, _ => 0.0 }).ToString()", "9")]
     [InlineData("object o = \"abc\"; (o switch { string str => str.Length, null => -1, _ => 0 }).ToString()", "3")]
+    [InlineData("object o = 7L; (o switch { int i => i * 2, long l when l > 5 => l * 3, long l => l, _ => 0L }).ToString()", "21")]
+    [InlineData("object o = 1; (o switch { int i => i + 1, _ => 0 }).ToString()", "2")]
     [InlineData("object o = null; (o switch { string str => str.Length, null => -1, _ => 0 }).ToString()", "-1")]
     [InlineData("int x = 7; (x switch { var v when v > 5 => v * 10, var v => v } + 1).ToString()", "71")]
     [InlineData("int k = 2; (k switch { 1 => 1L, 2 => 2, _ => 3 }).ToString()", "2")]       // int arms widen to long
@@ -32,7 +34,6 @@ public class SwitchExprTests
 
     [Theory]
     [InlineData("int n = 1; n switch { 1 => \"a\", _ => 2 }")]            // the arms' types do not agree
-    [InlineData("object o = 1; o switch { int i => i, _ => 0 }")]          // a value type variable
     [InlineData("int n = 1; n switch { 1 when n => 1, _ => 0 }")]          // the guard is not a bool
     public void Errors(string src) => Assert.Throws<SlimCsException>(() => SlimScript.Run(src));
 }

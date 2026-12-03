@@ -64,7 +64,7 @@ namespace SlimCs
             var getters = new List<MethodInfo>();
             foreach (var p in tt.GetProperties(BindingFlags.Public | BindingFlags.Instance))
                 if (p.GetIndexParameters().Length == ix.Args.Count && p.GetGetMethod(true) is MethodInfo g) { props.Add(p); getters.Add(g); }
-            var getter = PickOverload(getters, ix.Args)
+            var getter = PickOverload<MethodInfo>(getters, ix.Args)
                 ?? throw new SlimCsException($"'{tt.Name}' に、この引数に合う添字がありません", ix.Pos);
             if (!IsSupported(getter.ReturnType)) throw new SlimCsException($"添字の型 '{getter.ReturnType}' は使えません", ix.Pos);
             ix.Indexer = props[getters.IndexOf(getter)];

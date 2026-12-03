@@ -48,6 +48,7 @@ namespace SlimCs
                     {
                         TargetLambda(te.Elems[i], ta[i]);
                         if (te.Elems[i] is LitExpr { Value: { } } lit && lit.Type != ta[i] && IsNumeric(lit.Type!) && IsNumeric(ta[i])) { lit.Value = ConvertConst(lit.Value, ta[i]); lit.Type = ta[i]; }
+                        else if (te.Elems[i] is LitExpr { Value: null } nl && !ta[i].IsValueType) nl.Type = ta[i]; // a null there: of the element's type
                     }
                 return;
             }

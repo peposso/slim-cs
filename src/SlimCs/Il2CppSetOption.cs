@@ -19,6 +19,7 @@ namespace Unity.IL2CPP.CompilerServices
 }
 #endif
 
+#if !SLIMCS // the VM helpers: not read by SlimCs itself (a script compiler uses the host's)
 namespace SlimCs
 {
     // Kept out of Vm.Exec so it has no string literals (avoids IL2CPP's per-call metadata init check).
@@ -444,3 +445,4 @@ namespace SlimCs
     /// <summary>One reference slot. Stores go through RefSlot[] instead of object?[] (no array covariance check on IL2CPP).</summary>
     internal struct RefSlot { public object? V; }
 }
+#endif

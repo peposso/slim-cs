@@ -47,6 +47,7 @@ namespace SlimCs
             if (globals != null && globals.Count > 0)
                 foreach (var t in tokens)
                     if (t.Kind == Tk.Ident && globals.ContainsKey(t.Text) && !used!.Contains(t.Text)) used.Add(t.Text);
+            ParserPartial.Merge(tokens);
             ParserQuery.Expand(tokens);
             ParserGenerics.Expand(tokens);
             return new Prepared { Tokens = tokens, Scan = Scan(tokens) };
@@ -690,7 +691,13 @@ namespace SlimCs
                     Declared(name.Text);
                     sp.Body.Add(d);
                 }
-                else sp.Body.Add(new ExprStmt { Pos = name.Pos, E = new AssignExpr { Pos = name.Pos, Op = "=", Target = Nm(name.Text, name.Pos), Value = elem } });
+                else
+                {
+                    // (a, b) = ..: a field of the class without `this.` too (a static by its full name)
+                    Expr target = _members != null && _members.Contains(name.Text) && !_declared!.Contains(name.Text) && !_inStatic ? new MemberExpr { Pos = name.Pos, Target = Nm("this", name.Pos), Name = name.Text }
+                        : _statics != null && _statics.TryGetValue(name.Text, out var sfull) && !(_declared != null && _declared.Contains(name.Text)) ? Nm(sfull, name.Pos) : Nm(name.Text, name.Pos);
+                    sp.Body.Add(new ExprStmt { Pos = name.Pos, E = new AssignExpr { Pos = name.Pos, Op = "=", Target = target, Value = elem } });
+                }
             }
             return sp;
         }
@@ -1020,8 +1027,10 @@ namespace SlimCs
         /// <summary>`namespace N { ... }` / `namespace N;`: its statements (namespaces are flattened).</summary>
         Stmt ParseNamespace(int pos)
         {
-            Next(); QualifiedName();
+            Next(); var nsName = QualifiedName();
             var sp = new SpliceStmt { Pos = pos };
+            // the host types of the namespace (and its parents) by their short names, as in C#
+            for (int dot = nsName.Length; dot > 0; dot = nsName.LastIndexOf('.', dot - 1)) sp.Body.Add(new UsingStmt { Pos = pos, Namespace = nsName.Substring(0, dot) });
             if (Accept(";")) { while (Cur.Kind != Tk.Eof) AddTop(sp.Body, Statement(topLevel: true)); return sp; } // file-scoped
             Expect("{");
             while (!Accept("}"))
@@ -1068,6 +1077,15 @@ namespace SlimCs
                 return new CheckedStmt { Pos = ck.Pos, On = ck.Text == "checked", Body = Statement() };
             }
             if (Cur.Kind == Tk.Keyword && Cur.Text == "ref" && !IsPunct(1, "(")) return RefLocal();
+            if (Cur.Kind == Tk.Ident && Cur.Text == "_" && IsPunct(1, "=") && !(_declared != null && _declared.Contains("_")) && !(_members != null && _members.Contains("_")))
+            {
+                // `_ = e;`: e evaluated into a hidden variable
+                int dp = Next().Pos; Next();
+                var dd = new DeclStmt { Pos = dp };
+                dd.Vars.Add(("$discard" + _spanTemps++, Expression(), dp));
+                EndStatement(topLevel);
+                return dd;
+            }
             if (Cur.Kind == Tk.Ident && _refs != null && _refs.Contains(Cur.Text) && IsPunct(1, "=") && Peek(2).Kind == Tk.Keyword && Peek(2).Text == "ref") return ParseRefReassign();
             if (Cur.Kind == Tk.Ident && Cur.Text == "const" && (Peek(1).Kind == Tk.Keyword || Peek(1).Kind == Tk.Ident) && Peek(2).Kind == Tk.Ident) Next(); // a local const: a variable // arithmetic is unchecked anyway (checked: not checked)
             var tok = Cur;
@@ -1550,6 +1568,7 @@ namespace SlimCs
         }
 
         Dictionary<string, string>? _statics;
+        bool _inStatic; // parsing a static method of a class
 
         /// <summary>A script interface the class lists (or one it extends) declares member name.</summary>
         bool InterfaceMember(ClassDeclStmt cd, string name)
@@ -2059,7 +2078,9 @@ namespace SlimCs
             if (IsFuncDecl())
             {
                 int at = _p;
-                var fd = FuncDecl2();
+                bool os = _inStatic; _inStatic = true; // (a static method's E(..) is the static E, not an instance one)
+                FuncDeclStmt fd;
+                try { fd = FuncDecl2(); } finally { _inStatic = os; }
                 _statics![fd.Name] = cd.Name + "." + fd.Name;
                 if (!collectOnly) { fd.Name = cd.Name + "." + fd.Name; _hoisted.Add(fd); }
                 return;
@@ -2428,7 +2449,20 @@ namespace SlimCs
                         {
                             // a.B.C is 1 or 2: evaluated once, as `a.B.C switch { 1 or 2 => true, _ => false }`
                             var vse = new SwitchExpr { Pos = kw.Pos, Subject = left, Hole = new HoleExpr { Pos = kw.Pos } };
-                            vse.Arms.Add((PatOr(vse.Hole), null, new LitExpr { Pos = kw.Pos, Value = true, Type = typeof(bool) }, null, null, kw.Pos));
+                            int patAt = _p;
+                            var pat = PatOr(vse.Hole);
+                            bool declares = false;
+                            Compiler.Walk(pat, o => { if (o is IsExpr { DeclName: { } }) declares = true; });
+                            if (declares)
+                            {
+                                // a[i] is (string n, int k): variables the code after it sees, so `a[i] is var $p && $p is (..)`
+                                _p = patAt;
+                                var pn = "$pat" + _spanTemps++;
+                                Declared(pn);
+                                left = new BinaryExpr { Pos = kw.Pos, Op = "&&", Left = new IsExpr { Pos = kw.Pos, Operand = left, DeclName = pn, Var = true }, Right = PatOr(new NameExpr { Pos = kw.Pos, Name = pn }) };
+                                continue;
+                            }
+                            vse.Arms.Add((pat, null, new LitExpr { Pos = kw.Pos, Value = true, Type = typeof(bool) }, null, null, kw.Pos));
                             vse.Arms.Add((null, null, new LitExpr { Pos = kw.Pos, Value = false, Type = typeof(bool) }, null, null, kw.Pos));
                             left = vse;
                             continue;
@@ -2554,7 +2588,7 @@ namespace SlimCs
             if (!(Cur.Kind == Tk.Ident || keyword) || Cur.Kind == Tk.Literal) return false;
             try { TypeRef(out type, out typeName); }
             catch (SlimCsException) { _p = at; _depth = depth; return false; }
-            if (Cur.Kind == Tk.Ident && Cur.Text != "when" && Cur.Text != "and" && Cur.Text != "or" && (IsPunct(1, end) || IsWhen(1))) { name = Next().Text; return true; }
+            if (Cur.Kind == Tk.Ident && Cur.Text != "when" && Cur.Text != "and" && Cur.Text != "or" && (IsPunct(1, end) || IsWhen(1))) { name = Next().Text; if (name == "_") name = null; return true; } // (T _: a discard)
             if ((Is(end) || IsWhen(0)) && (keyword || ScanOf.Classes.Contains(first))) return true;
             _p = at; _depth = depth; type = null; typeName = null;
             return false;
@@ -2562,6 +2596,12 @@ namespace SlimCs
 
         bool IsValuePattern()
         {
+            if (Is("(") && TupleAhead()) // x is (string n, int k): a positional pattern (`(int, int) m`: a tuple type and a name)
+            {
+                int k0 = 0, d0 = 0;
+                do { if (IsPunct(k0, "(")) d0++; else if (IsPunct(k0, ")")) d0--; k0++; } while (d0 > 0 && Peek(k0).Kind != Tk.Eof);
+                return !(Peek(k0).Kind == Tk.Ident && !IsPatWord(k0) && Peek(k0).Text != "when");
+            }
             int k = 0;
             while (Peek(k).Kind == Tk.Ident && Peek(k).Text == "not" || Peek(k).Kind == Tk.Punct && Peek(k).Text == "(") k++;
             var t = Peek(k);
@@ -2745,9 +2785,9 @@ namespace SlimCs
             if (ElemTypePattern(x, out var pt)) return pt; // { P: .. } / T { P: .. } [m] / T m / T
             if (Is("(") && TupleAhead())
             {
-                // (p1, p2, ...): a positional pattern of a tuple, x.Item1 matching p1 and so on (`_`: anything)
+                // (p1, p2, ...): a positional pattern of a tuple, x.Item1 matching p1 and so on (`_`: anything); x != null first (a T?)
                 Next();
-                Expr? all = null;
+                Expr? all = new BinaryExpr { Pos = pos, Op = "!=", Left = x, Right = new LitExpr { Pos = pos, Value = null, Type = typeof(NullType) } };
                 for (int i = 0; ; i++)
                 {
                     if (Cur.Kind == Tk.Ident && Cur.Text == "_" && (IsPunct(1, ",") || IsPunct(1, ")"))) Next();
@@ -3150,6 +3190,7 @@ namespace SlimCs
                 TypeCode.Boolean or TypeCode.Byte or TypeCode.SByte => 1, TypeCode.Char or TypeCode.Int16 or TypeCode.UInt16 => 2,
                 TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Single => 4, TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Double => 8, TypeCode.Decimal => 16, _ => -1,
             };
+            if (size < 0 && (st == typeof(IntPtr) || st == typeof(UIntPtr) || stn is "IntPtr" or "UIntPtr" or "System.IntPtr" or "System.UIntPtr" or "nint" or "nuint")) size = IntPtr.Size; // (the host's)
             if (size < 0) throw new SlimCsException($"sizeof は組み込みの値型だけに使えます ({stn ?? st?.Name})", tok.Pos);
             return new LitExpr { Pos = tok.Pos, Value = size, Type = typeof(int) };
         }
@@ -3259,7 +3300,7 @@ namespace SlimCs
                 case Tk.Ident when ScanOf.Classes.Contains(tok.Text) && Is(".") && Peek(1).Kind == Tk.Ident && (_declared == null || !_declared.Contains(tok.Text)) && !(_members != null && _members.Contains(tok.Text)):
                     Next();
                     { var mn = Next(); return StaticUse(tok.Text + "." + mn.Text, tok.Pos); } // a static member
-                case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)) && !(_members != null && _members.Contains(tok.Text)): // (a member of the class hides an outer class's static)
+                case Tk.Ident when _statics != null && _statics.TryGetValue(tok.Text, out var sname) && !(_declared != null && _declared.Contains(tok.Text)) && !(_members != null && _members.Contains(tok.Text) && !_inStatic): // (a member of the class hides an outer class's static)
                     return StaticUse(sname, tok.Pos);
                 case Tk.Ident when (tok.Text == "Activator" || tok.Text == "System") && ActivatorNew() is NewExpr an:
                     return an; // Activator.CreateInstance<T>() is new T() (T may be a script class)
@@ -3275,7 +3316,7 @@ namespace SlimCs
                         return new MemberExpr { Pos = tok.Pos, Target = new NameExpr { Pos = tok.Pos, Name = "this" }, Name = tok.Text }; // a member of the script class
                     return new NameExpr { Pos = tok.Pos, Name = tok.Text };
                 case Tk.Keyword when tok.Text == "default" && !Is("("):
-                    return new LitExpr { Pos = tok.Pos, Value = null, Type = typeof(NullType) }; // `default` of a reference type (classes, readonly structs)
+                    return new LitExpr { Pos = tok.Pos, Value = null, Type = typeof(NullType), IsDefault = true }; // `default` of a reference type (classes, readonly structs; a value type's where the target is one: Compiler)
                 case Tk.Keyword when (tok.Text == "typeof" || tok.Text == "default") && Is("("):
                 {
                     Next();

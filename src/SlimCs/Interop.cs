@@ -1,3 +1,4 @@
+#if !SLIMCS // the runtime: not read by SlimCs itself (a script compiler uses the host's)
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -519,3 +520,4 @@ namespace SlimCs
         }
     }
 }
+#endif

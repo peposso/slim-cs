@@ -2,6 +2,7 @@ using System;
 
 namespace SlimCs
 {
+#if !SLIMCS // shared with the runtime: a script compiler uses the host's
     /// <summary>A protected range of code: exceptions raised there (by the code body `Owner`) go to Handler.</summary>
     internal sealed class EhEntry
     {
@@ -11,6 +12,7 @@ namespace SlimCs
         public Type? CatchType;    // null = catch everything
         public int ExRef;          // refs slot that receives the exception
     }
+#endif
 
     /// <summary>
     /// try / catch / finally. Only programs with a `try` run on Vm.ExecEh (a try/catch around the dispatch loop that
