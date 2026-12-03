@@ -1533,6 +1533,114 @@ namespace SlimCs
             } while (depth > 0);
         }
 
+        /// <summary>A constructor: `Name(params) [: this(..) / base(..)] body` (a chained call first in its body).</summary>
+        FuncDeclStmt Constructor(ClassDeclStmt cd, HashSet<FuncDeclStmt> chained, HashSet<FuncDeclStmt> baseChained)
+        {
+            var name = Next();
+            var ctor = new FuncDeclStmt { Pos = name.Pos, Name = cd.Name + "..ctor", IsVoid = true };
+            var lam = ctor.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
+            Expect("(");
+            var prologue = new List<Stmt>();
+            var outerSpans = _spans; var outerCells = _cells;
+            _spans = null; _cells = null; var outerRefs = _refs; _refs = null;
+            if (!Is(")"))
+                do
+                {
+                    if (CellParam(lam)) continue;
+                    TypeRef(out var pt, out var ptn);
+                    var id = Next();
+                    if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
+                    if (SpanParam(lam, ptn, id, prologue)) continue;
+                    lam.Params.Add((id.Text, ptn, pt, id.Pos));
+                    Declared(id.Text);
+                    ParamDefault(lam, id.Text);
+                } while (Accept(","));
+            Expect(")");
+            lam.ClassCtx = Ctx();
+            CallExpr? chain = null;
+            if (Accept(":"))
+            {
+                var kw = Next();
+                bool hostBase = kw.Text == "base" && cd.BaseClass == null && cd.Bases.Count > 0; // a host base: its relay gets the arguments (Compiler.SetUpRelays)
+                if (kw.Text != "this" && !(kw.Text == "base" && (cd.BaseClass != null || hostBase))) throw new SlimCsException("スクリプトのクラスのコンストラクタは : this(...) / : base(...) だけ呼べます", kw.Pos);
+                chain = new CallExpr { Pos = kw.Pos, HasThis = !hostBase, Callee = Nm(hostBase ? "`hostbase" : (kw.Text == "base" ? cd.BaseClass : cd.Name) + "..ctor", kw.Pos) };
+                if (kw.Text == "base") baseChained.Add(ctor);
+                if (!hostBase) chain.Args.Add(Nm("this", kw.Pos));
+                var ca = new List<Expr>();
+                Arguments(ca);
+                chain.Args.AddRange(ca);
+            }
+            if (Accept("=>"))
+            {
+                var body = new BlockStmt { Pos = Cur.Pos };
+                var e = Expression();
+                body.Body.Add(new ExprStmt { Pos = e.Pos, E = e });
+                Expect(";");
+                lam.Block = body;
+            }
+            else
+            {
+                int bs = _p;
+                lam.Block = Block();
+                if (chain == null && prologue.Count == 0) { lam.BlockStart = bs; lam.BlockEnd = _p; } // inlinable (unset below when statements go in)
+            }
+            if (chain != null) { ((BlockStmt)lam.Block).Body.Insert(0, new ExprStmt { Pos = chain.Pos, E = chain }); if (!baseChained.Contains(ctor)) chained.Add(ctor); }
+            AddPrologue(lam, prologue, true);
+            _spans = outerSpans; _cells = outerCells; _refs = outerRefs;
+            return ctor;
+        }
+
+        /// <summary>After a class's members: its constructors get the field initializers and the base's `base()`, then every
+        /// method takes `this` first and is named "Class.M".</summary>
+        void FinishConstructors(ClassDeclStmt cd, List<FuncDeclStmt> ctors, HashSet<FuncDeclStmt> chained, HashSet<FuncDeclStmt> baseChained, List<Stmt> inits)
+        {
+            // the constructor: field initializers first; a class without one gets an empty one (new T() always calls it)
+            if (ctors.Count == 0)
+            {
+                var c0 = new FuncDeclStmt { Pos = cd.Pos, Name = cd.Name + "..ctor", IsVoid = true };
+                c0.Lambda = new LambdaExpr { Pos = cd.Pos, Block = new BlockStmt { Pos = cd.Pos } };
+                ctors.Add(c0);
+            }
+            // a derived class: every constructor that names no other one calls the base's `base()` first (after the field initializers)
+            if (cd.BaseClass != null)
+                foreach (var c in ctors)
+                    if (!chained.Contains(c) && !baseChained.Contains(c))
+                    {
+                        var bc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = Nm(cd.BaseClass + "..ctor", c.Pos) };
+                        bc.Args.Add(Nm("this", c.Pos));
+                        ((BlockStmt)c.Lambda.Block!).Body.Insert(0, new ExprStmt { Pos = c.Pos, E = bc });
+                    }
+            foreach (var c in ctors) if (inits.Count > 0 || cd.BaseClass != null) c.Lambda.BlockStart = c.Lambda.BlockEnd = -1; // (a re-parse would lose them)
+            if (ctors.Count == 1) ((BlockStmt)ctors[0].Lambda.Block!).Body.InsertRange(0, inits);
+            else if (inits.Count > 0)
+            {
+                // several constructors: the field initializers once, in a method each (unchained) constructor calls first
+                var ini = new FuncDeclStmt { Pos = cd.Pos, Name = "..init", IsVoid = true };
+                var ib = new BlockStmt { Pos = cd.Pos };
+                ib.Body.AddRange(inits);
+                ini.Lambda = new LambdaExpr { Pos = cd.Pos, Block = ib };
+                cd.Methods.Add(("..init", ini));
+                foreach (var c in ctors)
+                    if (!chained.Contains(c))
+                    {
+                        var call = new CallExpr { Pos = c.Pos, Callee = Nm(cd.Name + "...init", c.Pos) };
+                        call.Args.Add(Nm("this", c.Pos));
+                        ((BlockStmt)c.Lambda.Block!).Body.Insert(0, new ExprStmt { Pos = c.Pos, E = call });
+                    }
+            }
+            for (int ci = ctors.Count - 1; ci >= 0; ci--) cd.Methods.Insert(0, (".ctor", ctors[ci]));
+            // every method: `this` first
+            foreach (var (mname, f) in cd.Methods)
+            {
+                f.Lambda.Params.Insert(0, ("this", cd.Name, null, f.Pos));
+                if (mname != ".ctor") f.Name = cd.Name + "." + mname;
+            }
+        }
+
+        /// <summary>`this.field = init;` (a field initializer, run by the constructor).</summary>
+        static Stmt FieldInit(int pos, string field, Expr init) =>
+            new ExprStmt { Pos = pos, E = new AssignExpr { Pos = pos, Op = "=", Target = new MemberExpr { Pos = pos, Target = new NameExpr { Pos = pos, Name = "this" }, Name = field }, Value = init } };
+
         void ClassMembers(ClassDeclStmt cd, HashSet<string> members, bool collectOnly)
         {
             var inits = new List<Stmt>();
@@ -1576,63 +1684,7 @@ namespace SlimCs
                         if (!collectOnly) _hoisted.Add(dd);
                         continue;
                     }
-                    if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "("))
-                    {
-                        // constructor
-                        var name = Next();
-                        var ctor = new FuncDeclStmt { Pos = name.Pos, Name = cd.Name + "..ctor", IsVoid = true };
-                        var lam = ctor.Lambda = new LambdaExpr { Pos = name.Pos, Tokens = _t, TokenStart = _p };
-                        Expect("(");
-                        var prologue = new List<Stmt>();
-                        var outerSpans = _spans; var outerCells = _cells;
-                        _spans = null; _cells = null; var outerRefs = _refs; _refs = null;
-                        if (!Is(")"))
-                            do
-                            {
-                                if (CellParam(lam)) continue;
-                                TypeRef(out var pt, out var ptn);
-                                var id = Next();
-                                if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
-                                if (SpanParam(lam, ptn, id, prologue)) continue;
-                                lam.Params.Add((id.Text, ptn, pt, id.Pos));
-                                Declared(id.Text);
-                                ParamDefault(lam, id.Text);
-                            } while (Accept(","));
-                        Expect(")");
-                        lam.ClassCtx = Ctx();
-                        CallExpr? chain = null;
-                        if (Accept(":"))
-                        {
-                            var kw = Next();
-                            bool hostBase = kw.Text == "base" && cd.BaseClass == null && cd.Bases.Count > 0; // a host base: its relay gets the arguments (Compiler.SetUpRelays)
-                            if (kw.Text != "this" && !(kw.Text == "base" && (cd.BaseClass != null || hostBase))) throw new SlimCsException("スクリプトのクラスのコンストラクタは : this(...) / : base(...) だけ呼べます", kw.Pos);
-                            chain = new CallExpr { Pos = kw.Pos, HasThis = !hostBase, Callee = Nm(hostBase ? "`hostbase" : (kw.Text == "base" ? cd.BaseClass : cd.Name) + "..ctor", kw.Pos) };
-                            if (kw.Text == "base") baseChained.Add(ctor);
-                            if (!hostBase) chain.Args.Add(Nm("this", kw.Pos));
-                            var ca = new List<Expr>();
-                            Arguments(ca);
-                            chain.Args.AddRange(ca);
-                        }
-                        if (Accept("=>"))
-                        {
-                            var body = new BlockStmt { Pos = Cur.Pos };
-                            var e = Expression();
-                            body.Body.Add(new ExprStmt { Pos = e.Pos, E = e });
-                            Expect(";");
-                            lam.Block = body;
-                        }
-                        else
-                        {
-                            int bs = _p;
-                            lam.Block = Block();
-                            if (chain == null && prologue.Count == 0) { lam.BlockStart = bs; lam.BlockEnd = _p; } // inlinable (unset below when statements go in)
-                        }
-                        if (chain != null) { ((BlockStmt)lam.Block).Body.Insert(0, new ExprStmt { Pos = chain.Pos, E = chain }); if (!baseChained.Contains(ctor)) chained.Add(ctor); }
-                        AddPrologue(lam, prologue, true);
-                        _spans = outerSpans; _cells = outerCells; _refs = outerRefs;
-                        ctors.Add(ctor);
-                        continue;
-                    }
+                    if (Cur.Kind == Tk.Ident && Cur.Text == cd.Name && IsPunct(1, "(")) { ctors.Add(Constructor(cd, chained, baseChained)); continue; }
                     if (IsFuncDecl())
                     {
                         FuncDeclStmt fd;
@@ -1669,9 +1721,7 @@ namespace SlimCs
                         if (viaIface) AutoAccessors(cd, pn, ft, ftn, field);
                         if (Accept("="))
                         {
-                            var init = Expression();
-                            var target = new MemberExpr { Pos = pn.Pos, Target = new NameExpr { Pos = pn.Pos, Name = "this" }, Name = field };
-                            inits.Add(new ExprStmt { Pos = pn.Pos, E = new AssignExpr { Pos = pn.Pos, Op = "=", Target = target, Value = init } });
+                            inits.Add(FieldInit(pn.Pos, field, Expression()));
                             Expect(";");
                         }
                         continue;
@@ -1684,9 +1734,7 @@ namespace SlimCs
                         cd.Fields.Add((ftn, ft, id.Text, id.Pos));
                         if (Accept("="))
                         {
-                            var init = Expression();
-                            var target = new MemberExpr { Pos = id.Pos, Target = new NameExpr { Pos = id.Pos, Name = "this" }, Name = id.Text };
-                            inits.Add(new ExprStmt { Pos = id.Pos, E = new AssignExpr { Pos = id.Pos, Op = "=", Target = target, Value = init } });
+                            inits.Add(FieldInit(id.Pos, id.Text, Expression()));
                         }
                     } while (Accept(","));
                     Expect(";");
@@ -1694,47 +1742,7 @@ namespace SlimCs
             }
             finally { _members = oldMembers; _declared = oldDeclared; }
             if (collectOnly) { cd.Props.Clear(); return; }
-            // the constructor: field initializers first; a class without one gets an empty one (new T() always calls it)
-            if (ctors.Count == 0)
-            {
-                var c0 = new FuncDeclStmt { Pos = cd.Pos, Name = cd.Name + "..ctor", IsVoid = true };
-                c0.Lambda = new LambdaExpr { Pos = cd.Pos, Block = new BlockStmt { Pos = cd.Pos } };
-                ctors.Add(c0);
-            }
-            // a derived class: every constructor that names no other one calls the base's `base()` first (after the field initializers)
-            if (cd.BaseClass != null)
-                foreach (var c in ctors)
-                    if (!chained.Contains(c) && !baseChained.Contains(c))
-                    {
-                        var bc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = Nm(cd.BaseClass + "..ctor", c.Pos) };
-                        bc.Args.Add(Nm("this", c.Pos));
-                        ((BlockStmt)c.Lambda.Block!).Body.Insert(0, new ExprStmt { Pos = c.Pos, E = bc });
-                    }
-            foreach (var c in ctors) if (inits.Count > 0 || cd.BaseClass != null) c.Lambda.BlockStart = c.Lambda.BlockEnd = -1; // (a re-parse would lose them)
-            if (ctors.Count == 1) ((BlockStmt)ctors[0].Lambda.Block!).Body.InsertRange(0, inits);
-            else if (inits.Count > 0)
-            {
-                // several constructors: the field initializers once, in a method each (unchained) constructor calls first
-                var ini = new FuncDeclStmt { Pos = cd.Pos, Name = "..init", IsVoid = true };
-                var ib = new BlockStmt { Pos = cd.Pos };
-                ib.Body.AddRange(inits);
-                ini.Lambda = new LambdaExpr { Pos = cd.Pos, Block = ib };
-                cd.Methods.Add(("..init", ini));
-                foreach (var c in ctors)
-                    if (!chained.Contains(c))
-                    {
-                        var call = new CallExpr { Pos = c.Pos, Callee = Nm(cd.Name + "...init", c.Pos) };
-                        call.Args.Add(Nm("this", c.Pos));
-                        ((BlockStmt)c.Lambda.Block!).Body.Insert(0, new ExprStmt { Pos = c.Pos, E = call });
-                    }
-            }
-            for (int ci = ctors.Count - 1; ci >= 0; ci--) cd.Methods.Insert(0, (".ctor", ctors[ci]));
-            // every method: `this` first
-            foreach (var (mname, f) in cd.Methods)
-            {
-                f.Lambda.Params.Insert(0, ("this", cd.Name, null, f.Pos));
-                if (mname != ".ctor") f.Name = cd.Name + "." + mname;
-            }
+            FinishConstructors(cd, ctors, chained, baseChained, inits);
         }
 
         bool IsDeclStart()
