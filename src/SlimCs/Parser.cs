@@ -2614,6 +2614,61 @@ namespace SlimCs
             return false;
         }
 
+        /// <summary>A member of a span (`.` read): Length, IsEmpty, Slice(..), ToArray(); others of a copy.</summary>
+        Expr SpanMember(SpanExpr se)
+        {
+            var dot = Next();
+            if (Cur.Kind == Tk.Ident && Cur.Text == "Length" && !IsPunct(1, "(")) { Next(); return SpanLen(se); }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "IsEmpty" && !IsPunct(1, "(")) { Next(); return new BinaryExpr { Pos = dot.Pos, Op = "==", Left = SpanLen(se), Right = IntLit(0, dot.Pos) }; }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "Slice" && IsPunct(1, "("))
+            {
+                Next();
+                var a = new List<Expr>();
+                Arguments(a);
+                if (a.Count < 1 || a.Count > 2) throw new SlimCsException("Slice の引数は 1 つか 2 つです", dot.Pos);
+                return SubSpan(se, a[0], a.Count == 2 ? a[1] : null, dot.Pos);
+            }
+            if (Cur.Kind == Tk.Ident && Cur.Text == "ToArray" && IsPunct(1, "(") && IsPunct(2, ")")) { _p += 3; return se.Materialize(); }
+            return MemberAfter(se.Materialize(), dot.Pos); // other members: of a copy
+        }
+
+        /// <summary>`e[...]` (`[` next): an element, a span's element or slice, x[a..b] (ScriptRanges.Slice).</summary>
+        Expr Indexing(Expr e)
+        {
+            var ix = new IndexExpr { Pos = Next().Pos, Target = e };
+            if (e is SpanExpr sx)
+            {
+                if (IsRangeAhead())
+                {
+                    // span[a..b]: a slice (no copy)
+                    Expr from = Is("..") ? IntLit(0, ix.Pos) : Expression();
+                    Expect("..");
+                    Expr? to = Is("]") ? null : Expression();
+                    Expect("]");
+                    return SubSpan(sx, from, to != null ? Minus(to, from) : null, ix.Pos);
+                }
+                var i = Expression();
+                Expect("]");
+                ix.Target = sx.Arr;
+                ix.Args.Add(new SpanIndexExpr { Pos = i.Pos, Index = i, Off = sx.Off, Len = SpanLen(sx) });
+                return ix;
+            }
+            if (IsRangeAhead())
+            {
+                // x[a..b]: ScriptRanges.Slice(x, a, b)
+                Expr from = Is("..") ? new LitExpr { Pos = ix.Pos, Value = 0, Type = typeof(int) } : Expression();
+                Expect("..");
+                Expr to = Is("]") ? new LitExpr { Pos = ix.Pos, Value = int.MaxValue, Type = typeof(int) } : Expression();
+                Expect("]");
+                var sl = new CallExpr { Pos = ix.Pos, Callee = new MemberExpr { Pos = ix.Pos, Target = new NameExpr { Pos = ix.Pos, Name = "SlimCs.ScriptRanges" }, Name = "Slice" } };
+                sl.Args.Add(e); sl.Args.Add(from); sl.Args.Add(to);
+                return sl;
+            }
+            do ix.Args.Add(Expression()); while (Accept(","));
+            Expect("]");
+            return ix;
+        }
+
         Expr Postfix(Expr e)
         {
             while (Cur.Kind == Tk.Punct)
@@ -2629,22 +2684,7 @@ namespace SlimCs
                     Next();
                     if (Next().Text == "HasValue") e = new BinaryExpr { Pos = e.Pos, Op = "!=", Left = e, Right = new LitExpr { Pos = e.Pos, Value = null, Type = typeof(NullType) } };
                 }
-                else if (Cur.Text == "." && e is SpanExpr se)
-                {
-                    var dot = Next();
-                    if (Cur.Kind == Tk.Ident && Cur.Text == "Length" && !IsPunct(1, "(")) { Next(); e = SpanLen(se); }
-                    else if (Cur.Kind == Tk.Ident && Cur.Text == "IsEmpty" && !IsPunct(1, "(")) { Next(); e = new BinaryExpr { Pos = dot.Pos, Op = "==", Left = SpanLen(se), Right = IntLit(0, dot.Pos) }; }
-                    else if (Cur.Kind == Tk.Ident && Cur.Text == "Slice" && IsPunct(1, "("))
-                    {
-                        Next();
-                        var a = new List<Expr>();
-                        Arguments(a);
-                        if (a.Count < 1 || a.Count > 2) throw new SlimCsException("Slice の引数は 1 つか 2 つです", dot.Pos);
-                        e = SubSpan(se, a[0], a.Count == 2 ? a[1] : null, dot.Pos);
-                    }
-                    else if (Cur.Kind == Tk.Ident && Cur.Text == "ToArray" && IsPunct(1, "(") && IsPunct(2, ")")) { _p += 3; e = se.Materialize(); }
-                    else e = MemberAfter(se.Materialize(), dot.Pos); // other members: of a copy
-                }
+                else if (Cur.Text == "." && e is SpanExpr se) e = SpanMember(se);
                 else if (Cur.Text == ".")
                 {
                     var dot = Next();
@@ -2657,44 +2697,7 @@ namespace SlimCs
                     var hole = new HoleExpr { Pos = q.Pos };
                     e = new NullCondExpr { Pos = q.Pos, Target = e, Hole = hole, Access = Postfix(MemberAfter(hole, q.Pos)) };
                 }
-                else if (Cur.Text == "[")
-                {
-                    var ix = new IndexExpr { Pos = Next().Pos, Target = e };
-                    if (e is SpanExpr sx)
-                    {
-                        if (IsRangeAhead())
-                        {
-                            // span[a..b]: a slice (no copy)
-                            Expr from = Is("..") ? IntLit(0, ix.Pos) : Expression();
-                            Expect("..");
-                            Expr? to = Is("]") ? null : Expression();
-                            Expect("]");
-                            e = SubSpan(sx, from, to != null ? Minus(to, from) : null, ix.Pos);
-                            continue;
-                        }
-                        var i = Expression();
-                        Expect("]");
-                        ix.Target = sx.Arr;
-                        ix.Args.Add(new SpanIndexExpr { Pos = i.Pos, Index = i, Off = sx.Off, Len = SpanLen(sx) });
-                        e = ix;
-                        continue;
-                    }
-                    if (IsRangeAhead())
-                    {
-                        // x[a..b]: ScriptRanges.Slice(x, a, b)
-                        Expr from = Is("..") ? new LitExpr { Pos = ix.Pos, Value = 0, Type = typeof(int) } : Expression();
-                        Expect("..");
-                        Expr to = Is("]") ? new LitExpr { Pos = ix.Pos, Value = int.MaxValue, Type = typeof(int) } : Expression();
-                        Expect("]");
-                        var sl = new CallExpr { Pos = ix.Pos, Callee = new MemberExpr { Pos = ix.Pos, Target = new NameExpr { Pos = ix.Pos, Name = "SlimCs.ScriptRanges" }, Name = "Slice" } };
-                        sl.Args.Add(e); sl.Args.Add(from); sl.Args.Add(to);
-                        e = sl;
-                        continue;
-                    }
-                    do ix.Args.Add(Expression()); while (Accept(","));
-                    Expect("]");
-                    e = ix;
-                }
+                else if (Cur.Text == "[") e = Indexing(e);
                 else if (Cur.Text == "(")
                 {
                     if (e is MemberExpr sp && sp.Name == "AsSpan" && !(sp.Target is SpanExpr))
