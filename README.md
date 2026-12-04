@@ -103,28 +103,28 @@ C# の文法のサブセットです（クラス、struct、ジェネリック�
 
 ## 性能
 
-IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026-11-29、`unity/run-perf.ps1`）。「C#」は同じ処理をスクリプトにせず普通にビルドしたものです。
+IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（`unity/run-perf.ps1`。日付は表ごと）。「C#」は同じ処理をスクリプトにせず普通にビルドしたものです。
 
-他のスクリプトエンジンとの比較（短いほど速い。2026-11-30）:
+他のスクリプトエンジンとの比較（短いほど速い。2026-12-05、5 ラウンドの中央値）:
 
 | エンジン | 実装 | Loop | Fib | Float | Call |
 |---|---|---|---|---|---|
-| C# | | 0.19 ms | 0.23 ms | 0.96 ms | 1.2 ms |
-| **SlimCs** | C# サブセット、C# 製 VM | **2.4 ms** | **2.9 ms** | **3.8 ms** | **7.0 ms** |
-| xLua | Lua 5.3、C 製 VM | 5.4 ms | 6.4 ms | 9.7 ms | 94 ms |
-| YukataScript | 独自言語、C# 製 VM | 17 ms | 19 ms | 31 ms | 17 ms |
+| C# | | 0.17 ms | 0.21 ms | 0.81 ms | 1.2 ms |
+| **SlimCs** | C# サブセット、C# 製 VM | **2.4 ms** | **2.7 ms** | **3.4 ms** | **7.0 ms** |
+| xLua | Lua 5.3、C 製 VM | 5.3 ms | 5.7 ms | 9.1 ms | 88 ms |
+| YukataScript | 独自言語、C# 製 VM | 16 ms | 18 ms | 26 ms | 15 ms |
 | HybridCLR（コミュニティ版） | C#（IL）、il2cpp に組み込んだ C++ のインタプリタ | 19 ms | 16 ms | 31 ms | 34 ms |
-| PuerTS | JavaScript、QuickJS（C 製） | 56 ms | 68 ms | 71 ms | 76 ms |
-| Lua-CSharp | Lua 5.2、C# 製 VM | 66 ms | 62 ms | 87 ms | 679 ms |
-| Jint | JavaScript、C# 製 | 110 ms | 316 ms | 313 ms | 741 ms |
-| Expression.Compile | 式木（IL2CPP ではインタプリタ） | 208 ms | 204 ms | 330 ms | 310 ms |
-| WACS | WebAssembly、C# 製インタプリタ | 239 ms | 395 ms | 274 ms | 9.7 s |
-| MoonSharp | Lua 5.2、C# 製 VM | 376 ms | 479 ms | 644 ms | 950 ms |
+| PuerTS | JavaScript、QuickJS（C 製） | 53 ms | 65 ms | 68 ms | 71 ms |
+| Lua-CSharp | Lua 5.2、C# 製 VM | 61 ms | 54 ms | 80 ms | 656 ms |
+| Jint | JavaScript、C# 製 | 107 ms | 304 ms | 328 ms | 717 ms |
+| Expression.Compile | 式木（IL2CPP ではインタプリタ） | 225 ms | 210 ms | 367 ms | 353 ms |
+| WACS | WebAssembly、C# 製インタプリタ | 231 ms | 370 ms | 265 ms | 8.3 s |
+| MoonSharp | Lua 5.2、C# 製 VM | 370 ms | 458 ms | 627 ms | 919 ms |
 
 - Loop: 整数の和を 100 万回。Fib: 加算と代入を 100 万回。Float: `s += 1.0 / (x * x)` を 100 万回（double）。Call: C# から `x * x + 1` のスクリプト関数を 100 万回呼ぶ。
 - Expression.Compile のループは `Expression.Loop` / `Block` で組み立てています。
-- HybridCLR は無料のコミュニティ版 9.1.0 です（命令の最適化を強めた商用版は未計測）。il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
-- WACS の Call は、C# からの呼び出し 1 回に約 10 µs かかります（`CreateInvokerFunc` の経路）。
+- HybridCLR は無料のコミュニティ版 9.1.0 です（命令の最適化を強めた商用版は未計測）。il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました（2026-11-30 の値のまま）。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
+- WACS の Call は、C# からの呼び出し 1 回に約 8 µs かかります（`CreateInvokerFunc` の経路）。
 
 コンパイル時間（1 回あたり、短いほど速い。2026-12-05、5 ラウンドの中央値）:
 
