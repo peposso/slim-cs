@@ -1846,3 +1846,7 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - Deep Profile（Stb 1 回）で BCL の中まで見えた: `String.op_Equality` 280 万回（中身の比較 `SequenceEqual` まで行くのが 134 万回）、`IntPtr.op_Explicit` 865 万回、`Dictionary.FindEntry` 35 万回。呼び出し元はまだ追っていない。
 - Deep Profile で `String.op_Equality` が Stb 1 回のコンパイルで 280 万回 / 1.5 秒（BENCH 2.2 秒のうち）に見え、その中の `SequenceEqual` 134 万回と `IntPtr.op_Explicit` 865 万回も同じ根だった（`tools/unityprofiler/callers.cs` で呼び出し元: `Parser.Postfix` の `Cur.Text == "."` など、長さ 1 の記号どうしが中身の比較になる）。先頭の文字から比べる `Token.Eq` にパーサーの 446 か所を置き換えたが、Editor の time で差が出なかった（4 往復: 旧 306 / 373 / 367、新 335 / 340 / 332 ms）ので戻した。Deep Profile は小さなメソッドを何段も呼ぶ BCL の中を重く見せる（docs/UNITY_PROFILER.md に書いた）。
 - `tools/unityprofiler/run.ps1` の記録を CLI の `profiler_record` から ProfilerDriver の直接操作に変えた: Editor は待機中も毎秒 3000 フレームほど回り（set_auto_tick によらず）、Profiler の履歴 2000 フレームが 1 秒足らずで入れ替わって、対象のフレームが押し出されていた。eval が `EditorApplication.delayCall` で次のフレームに Profiler を止める。
+- トークンを 24 → 16 バイトにした（2026-12-05、Lexer.cs の Token）。ふつうのトークンは文字列だけを持ち、リテラル / 補間文字列（Tk の最後の 2 つ）は文字列と値の組（Lit）を持つ。`Text` は比較 1 回で読める。
+  - 最初は、リテラルの Text を値の型から導く形（`v switch { int _ => "int", ... }`）にしたら、CoreCLR の cself が 3-12% 遅くなった。Text はほぼすべてのトークンで読まれるので、分岐 2 回と型の switch が効いた。
+  - Lit 版: セルフコンパイルの確保 80 → 75 MB。CoreCLR の cself（4 往復）は旧 364-397 → 新 316-338 ms。Editor の Stb コンパイル 3 回（3 往復、各 4 回の中央値）は旧 376 / 320 / 370 → 新 313 / 283 / 370 ms。
+  - 5 回しか回さない小さな計測（Parse を 1 回 + 5 回）は、段階的な JIT が済む前の値が混じり、旧版だけで 417-581 ms とばらついて判定に使えなかった。cself（15 回、後半 2/3 の中央値）で比べる。

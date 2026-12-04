@@ -140,13 +140,24 @@ namespace SlimCs
         }
     }
 
+    /// <summary>
+    /// 16 bytes (was 24 with Text and Value apart: a big script's token list is a large share of what a compile allocates).
+    /// Most tokens keep their text in _o; a literal / an interpolated string (the last kinds of Tk) keeps a Lit with its text
+    /// and value. Text is one compare (it is read for nearly every token the parser looks at).
+    /// </summary>
     internal readonly struct Token
     {
         public readonly Tk Kind;
-        public readonly string Text;
-        public readonly object? Value; // literal value
         public readonly int Pos;
-        public Token(Tk kind, string text, object? value, int pos) { Kind = kind; Text = text; Value = value; Pos = pos; }
+        readonly object _o;
+        sealed class Lit { public string Text = null!; public object? Value; }
+        public Token(Tk kind, string text, object? value, int pos)
+        {
+            Kind = kind; Pos = pos;
+            _o = kind >= Tk.Literal ? new Lit { Text = text, Value = value } : text;
+        }
+        public string Text => Kind < Tk.Literal ? System.Runtime.CompilerServices.Unsafe.As<string>(_o) : System.Runtime.CompilerServices.Unsafe.As<Lit>(_o).Text;
+        public object? Value => Kind < Tk.Literal ? null : System.Runtime.CompilerServices.Unsafe.As<Lit>(_o).Value; // literal value
         public override string ToString() => Text;
     }
 
