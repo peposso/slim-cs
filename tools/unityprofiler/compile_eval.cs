@@ -1,6 +1,6 @@
 // Compiles Stb (Compile<int, long>) and the same script through Parse (an inferred result) in the open Editor, inside
 // "BENCH compile" Profiler samples (warm-up first): the compiler's own time by method under Deep Profile.
-// unity command script eval --file tools/deepprofile/compile_eval.cs --timeout 600   (docs/PERF_NOTES.md: Editor の Deep Profile)
+// unity command script eval --file tools/unityprofiler/compile_eval.cs --timeout 600   (docs/UNITY_PROFILER.md)
 using System;
 using System.Linq;
 var asms = AppDomain.CurrentDomain.GetAssemblies();
@@ -11,6 +11,7 @@ var src = (string)T("SlimCs.Workloads.StbBench").GetField("Script").GetValue(nul
 compile.Invoke(null, new object[] { "n", src }); // warm-up
 var sw = System.Diagnostics.Stopwatch.StartNew();
 UnityEngine.Profiling.Profiler.BeginSample("BENCH compile");
-for (int i = 0; i < 3; i++) compile.Invoke(null, new object[] { "n", src });
+int reps = UnityEditor.SessionState.GetInt("slimcs.reps", 3); // (run.ps1 -Mode deep: 1)
+for (int i = 0; i < reps; i++) compile.Invoke(null, new object[] { "n", src });
 UnityEngine.Profiling.Profiler.EndSample();
-return $"Stb compile x3 {sw.ElapsedMilliseconds} ms";
+return $"Stb compile x{reps} {sw.ElapsedMilliseconds} ms";
