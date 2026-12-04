@@ -59,15 +59,17 @@ namespace SlimCs
         // bytes reserved at offset 0 for the result (Run(): room for small structs)
         readonly int _resBytes;
 
-        Compiler(Type? result, bool isVoid, Dictionary<long, int>? consts)
+        Compiler(Type? result, bool isVoid, Dictionary<long, int>? consts, bool tags)
         {
             _result = result;
             _void = isVoid;
             _final = consts != null;
+            _tags = tags;
             _consts = consts ?? new Dictionary<long, int>();
             _resBytes = result != null ? Math.Max(8, SlotBytes(result)) : isVoid ? 8 : 64;
-            _localVal = _val = _maxVal = _outerMaxVal = _resBytes + (_final ? 8 * _consts.Count : 0);
+            _localVal = _val = _maxVal = _outerMaxVal = tags ? TagV(RTop) : _resBytes + (_final ? 8 * _consts.Count : 0);
             _outerMaxRef = 1;
+            if (tags) _localRef = _ref = _maxRef = _outerMaxRef = TagR(RTop);
         }
 
         public static ScriptProgram Compile(SlimScript? engine, string source, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid)
@@ -303,27 +305,49 @@ namespace SlimCs
             int nesting = engine?.MaxNesting ?? 64;
             var stmts = Parser.Parse(pre, nesting);
             CheckDepth(stmts, engine?.MaxExpressionDepth ?? SlimScript.DefaultMaxExpressionDepth);
+            Compiler? c = null;
+            if ((result != null || isVoid) && !TwoPass)
+            {
+                // one pass: the slots are numbered per region and laid out at the end (Relocate); a region too big: two passes
+                try { c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, null, pre.Tokens.Count, true); }
+                catch (TagOverflow) { }
+                if (c != null && !c.Relocate()) c = null;
+                if (c == null) stmts = Parser.Parse(pre, nesting);
+            }
+            return Program(c ?? CompileTwoPass(engine, used, stmts, sourceEnd, pre, paramNames, paramTypes, result, isVoid, hints, nesting), engine, map, paramNames, paramTypes, isVoid);
+        }
+
+        /// <summary>SLIMCS_TWOPASS=1: every compile takes the two passes (as a script without a declared result type does).</summary>
+        static readonly bool TwoPass = Environment.GetEnvironmentVariable("SLIMCS_TWOPASS") == "1";
+
+        static Compiler CompileTwoPass(SlimScript? engine, List<string> used, List<Stmt> stmts, int sourceEnd, Parser.Prepared pre, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints, int nesting)
+        {
             // pass 1 discovers the constants, pass 2 emits with the constant slots reserved
-            var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, null, pre.Tokens.Count * 2, pre.Tokens.Count / 2); // Stb: 2.0 code ints, 0.46 position ints a token
+            var c1 = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, null, pre.Tokens.Count);
             c1._decided = c1._inferTop ? DecideResult(c1._resTypes) : null;
-            var consts = c1._consts;
             // pass 2 binds the same tree again: pass 1's rewrites undone, its annotations cleared (one parse instead of two)
             if (c1._undo != null) { for (int u = c1._undo.Count - 1; u >= 0; u--) Apply(c1._undo[u]); c1._undo.Clear(); _spareUndo = c1._undo; }
             foreach (var st in stmts) Walk(st, ResetBinding);
             // pass 2 lays out the constants first, which shifts every value slot by 8 * consts
             // (the lambdas' regions follow the top level's, which grows by its captured region: CompilerClosures)
-            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, c1, c1._code.Count + 64, c1._posMap.Count + 64);
+            var c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, c1, 0);
             if (VerifyReuse)
             {
                 // SLIMCS_VERIFY_REUSE=1: pass 2 on a freshly parsed tree must give the same program (after a change to the binder)
-                var cf = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, hints, c1, 0, 0);
+                var cf = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, hints, c1, 0);
                 int k = 0, n = Math.Min(c._code.Count, cf._code.Count);
                 while (k < n && c._code[k] == cf._code[k]) k++;
                 if (k != c._code.Count || k != cf._code.Count || c._pool.Count != cf._pool.Count || c._maxVal != cf._maxVal || c._maxRef != cf._maxRef)
                     throw new InvalidOperationException($"pass 2 on the reused tree differs from a fresh parse: code at {k} of {c._code.Count} / {cf._code.Count}, pool {c._pool.Count} / {cf._pool.Count}");
             }
+            return c;
+        }
+
+        static ScriptProgram Program(Compiler c, SlimScript? engine, SourceMap map, string[] paramNames, Type[] paramTypes, bool isVoid)
+        {
+            var consts = c._consts;
             var constInit = new long[c._resBytes / 8 + consts.Count];
-            foreach (var kv in consts) constInit[kv.Value / 8] = kv.Key;
+            foreach (var kv in consts) constInit[c.Moved(kv.Value) / 8] = kv.Key;
             var resType = isVoid ? typeof(void) : c._result ?? typeof(void);
             // Throw / CallFin / ... exist only in Vm.ExecEh: any program that uses them runs there (even with an empty table)
             EhEntry[]? eh = c._eh.Count == 0 && !c._ehOps ? null : c._eh.ToArray();
@@ -339,13 +363,13 @@ namespace SlimCs
                 globals = new GlobalSlot[c._globals.Count];
                 int gi = 0;
                 foreach (var l in c._globals.Values)
-                    globals[gi++] = new GlobalSlot { G = l.Global!, Slot = l.Slot, Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
+                    globals[gi++] = new GlobalSlot { G = l.Global!, Slot = c.Moved(l.Slot), Kind = IsRef(l.Type) ? 0 : IsStruct(l.Type) && SlimBindings.SizeOf(l.Type) > 8 ? SlimBindings.SizeOf(l.Type) : -1 };
             }
             // the script's top-level variables and functions, read by name after a run (ScriptProgram.Evaluate(name))
             var names = new Dictionary<string, (Type, int)>();
             foreach (var l in c._locals.Values)
                 if (l.LamDepth == 0 && !l.Alias && l.Global == null && l.Pending == null && l.Name.Length > 0 && l.Name[0] != '$' && l.Name.IndexOf('`') < 0 && l.Name.IndexOf('.') < 0 && Array.IndexOf(paramNames, l.Name) < 0)
-                    names[l.Name] = (l.Type, l.Slot);
+                    names[l.Name] = (l.Type, c.Moved(l.Slot));
             return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Names = names, Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Loops = c._enumLoops.Count == 0 ? null : c._enumLoops.ToArray(), LamRanges = c._enumLoops.Count == 0 || c._lamRanges.Count == 0 ? null : c._lamRanges.ToArray(), Globals = globals, Map = map, Engine = engine, Raw = engine == null, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
@@ -367,14 +391,16 @@ namespace SlimCs
         Type? _decided; // pass 1: the result type it decided (an inferred result)
 
         /// <summary>A pass: the first (c1 null) finds the constants and sizes, the second (c1: the first) emits with them.</summary>
-        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints, Compiler? c1, int codeSize, int posSize)
+        static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints, Compiler? c1, int tokens, bool tags = false)
         {
             var consts = c1?._consts;
             int lamVal = c1 == null ? -1 : c1._outerMaxVal + 8 * c1._consts.Count + c1._topCap.Val, lamRef = c1 == null ? -1 : c1._outerMaxRef + c1._topCap.Ref;
             var lamSizes = c1?._lamSizes; var decided = c1?._decided; var capSizes = c1?._capSizes;
             (int, int)? topCap = c1 == null ? null : c1._topCap;
-            var c = new Compiler(result, isVoid, consts);
-            // pass 1: estimated from the token count; pass 2: the sizes pass 1 reached (the lists would grow by doubling)
+            var c = new Compiler(result, isVoid, consts, tags);
+            // pass 1 / one pass: estimated from the token count (Stb: 2.0 code ints, 0.46 position ints a token); pass 2: the
+            // sizes pass 1 reached (the lists would grow by doubling)
+            int codeSize = c1 != null ? c1._code.Count + 64 : tokens * 2, posSize = c1 != null ? c1._posMap.Count + 64 : tokens / 2;
             if (codeSize > c._code.Capacity) c._code.Capacity = codeSize;
             if (posSize > c._posMap.Capacity) c._posMap.Capacity = posSize;
             c._engine = engine;
@@ -435,6 +461,7 @@ namespace SlimCs
                 c._capturedNames = captured;
                 c._topEscaping = EscapingNames(top); // (the names the script's own lambdas use: a function's names are its own)
                 if (topCap is (int, int) need) c.ReserveCap(need); // pass 2: the top level's captured region (CompilerClosures)
+                else if (tags) c.TagCap(RTopCap);
             }
             // the script's value is its last statement; function declarations may follow it
             int lastIndex = stmts.Count - 1;
@@ -480,7 +507,7 @@ namespace SlimCs
             long bits = Bits(v);
             if (_consts.TryGetValue(bits, out int slot)) return slot;
             if (_final) throw new InvalidOperationException("constant set changed between passes");
-            slot = _resBytes + 8 * _consts.Count;
+            slot = (_tags ? TagV(RConst) : _resBytes) + 8 * _consts.Count;
             _consts.Add(bits, slot);
             return slot;
         }

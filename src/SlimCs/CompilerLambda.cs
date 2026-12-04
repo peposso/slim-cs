@@ -146,7 +146,7 @@ namespace SlimCs
         Type InferLambdaReturn(LambdaExpr lam, Type[] types)
         {
             var copy = Parser.Reparse(lam);
-            int code = _code.Count, pool = _pool.Count, lams = _lamSizes.Count, eh = _eh.Count, busy = _busyJumps.Count, fixes = _fixInfos.Count, hidden = _hidden;
+            int code = _code.Count, pool = _pool.Count, lams = _lamSizes.Count, tagInfos = _tagInfos.Count, eh = _eh.Count, busy = _busyJumps.Count, fixes = _fixInfos.Count, hidden = _hidden;
             var saved = (_barrier, _lastInc, _lastMov, _lastAdd, _maxVal, _maxRef, _lamVal, _lamRef, _ehOps);
             var savedEnv = (_pinVal, _pinRef, _envs.Count);
             var savedCapState = (_capIdx, _capVal, _capValEnd, _capRef, _capRefEnd);
@@ -163,6 +163,7 @@ namespace SlimCs
                 TruncatePool(pool);
                 _lamSizes.RemoveRange(lams, _lamSizes.Count - lams);
                 _capSizes.RemoveRange(lams, _capSizes.Count - lams);
+                _tagInfos.RemoveRange(tagInfos, _tagInfos.Count - tagInfos);
                 _eh.RemoveRange(eh, _eh.Count - eh);
                 _busyJumps.RemoveRange(busy, _busyJumps.Count - busy);
                 for (int i = fixes; i < _fixInfos.Count; i++) _fixInfos[i].Fixups = null;
@@ -310,7 +311,9 @@ namespace SlimCs
             _capIdx = index; _capVal = _capRef = -1;
             var capNeed = PassCap(index);
             bool pass2 = _lamVal >= 0;
-            int baseVal = pass2 ? _lamVal : _maxVal, baseRef = pass2 ? _lamRef : _maxRef;
+            if (_tags && ROwn(index) >= MaxRegions) throw new TagOverflow();
+            // (one pass: a numbering of its own, laid out at the end: CompilerRelocate)
+            int baseVal = pass2 ? _lamVal : _tags ? TagV(ROwn(index)) : _maxVal, baseRef = pass2 ? _lamRef : _tags ? TagR(ROwn(index)) : _maxRef;
             if (pass2)
             {
                 var own = index < _lamSizesIn!.Count ? _lamSizesIn[index] : default; // (none: a lambda only inferred, never compiled in pass 1: LINQ written as a loop, CompilerLinq)
@@ -342,6 +345,7 @@ namespace SlimCs
             info.BusySlot = _localVal; // 1 while the lambda runs (see LambdaInfo.BusySlot)
             _localVal += 8;
             if (pass2) ReserveCap(capNeed);
+            else if (_tags) TagCap(RCap(index));
             _val = _localVal; _ref = _localRef;
             _maxVal = Math.Max(_maxVal, _localVal); _maxRef = Math.Max(_maxRef, _localRef);
             _outerMaxVal = _localVal; _outerMaxRef = _localRef;
@@ -389,6 +393,7 @@ namespace SlimCs
             info.ParamTypes = Array.ConvertAll(pts, ScriptTypes.Erase); // the runtime types (Lam shapes)
             info.ReturnType = ScriptTypes.Erase(ret);
             info.ValBase = baseVal; info.ValSize = _lamSizes[index].Val; info.RefBase = baseRef; info.RefSize = _lamSizes[index].Ref;
+            if (_tags) _tagInfos.Add((info, index));
             return cache;
         }
 
@@ -765,12 +770,12 @@ namespace SlimCs
             // a function's return box slot (what 4): a refs slot after every region, so CallF's save / restore of a region never touches it
             var rb = new Dictionary<LambdaInfo, int>();
             var sites = new int[_sites];
-            for (int i = 0; i < sites.Length; i++) sites[i] = _maxRef++; // call sites' spare boxes (EmitFuncCall): outside every region too
+            for (int i = 0; i < sites.Length; i++) sites[i] = _tags ? _extraRef++ : _maxRef++; // call sites' spare boxes (EmitFuncCall): outside every region too
             foreach (var (pos, site) in _sitePatches) _code[pos] = sites[site];
             foreach (var info in _fixInfos)
                 foreach (var (pos, what, index) in info.Fixups!)
                 {
-                    if (what == 4 && !rb.ContainsKey(info)) rb[info] = _maxRef++;
+                    if (what == 4 && !rb.ContainsKey(info)) rb[info] = _tags ? _extraRef++ : _maxRef++;
                     _code[pos] = what == 0 ? info.Entry : what == 1 ? info.BusySlot : what == 2 ? info.ParamSlots[index] : what == 4 ? rb[info] : info.ResultSlot;
                 }
         }
@@ -1031,9 +1036,10 @@ namespace SlimCs
             _code.Add(Op.CallF); _code.Add(PoolIndex(info)); _code.Add(hasRet ? KindCode(ret) : 0); _code.Add(hasRet ? dst : 0); _code.Add(ps.Length);
             for (int i = 0; i < ps.Length; i++) { _code.Add(KindCode(ps[i].ParameterType)); _code.Add(srcs[i]); }
             // a call of the function being compiled (recursion): only the slots in use here hold anything the code after the
-            // call reads (slots are given out stack-wise: everything above _val / _ref is free). Else -1: the whole region
+            // call reads (slots are given out stack-wise: everything above _val / _ref is free): the ends of those (a slot,
+            // CallFunction takes the region's start off). Else -1: the whole region
             bool self = info == _curFn;
-            _code.Add(self ? _val - _curBaseVal : -1); _code.Add(self ? _ref - _curBaseRef : -1);
+            _code.Add(self ? _val : -1); _code.Add(self ? _ref : -1);
             _lastInc = _lastMov = -1;
             Mark(end);
         }

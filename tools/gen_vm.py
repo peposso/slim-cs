@@ -370,6 +370,18 @@ def tier(n):
     if n in HOST: return 2
     return 0
 
+# Operands that hold any int (immediates, native pointers, literal bits): the single-pass compile relocates every other
+# operand by its value (Compiler.Relocate: slots are numbered per region, far above any code offset / size / pool index)
+IMM_OP = re.compile(r'Imm|^LdSt|^StSt|^Const4?$|^CallW$|^(Ld|St)Elem\w*I$')
+RAW = re.compile(r'(s \+ |refs\[|\(refs\)\[|pool\[|code \+ )?ip\[(\d+)\]')
+def imm_mask(name, body):
+    if not IMM_OP.search(name): return 0
+    m = 0
+    for x in RAW.finditer(body):
+        if not x.group(1): m |= 1 << int(x.group(2))
+    if name == 'CallW': m &= 0b110 # (ip[3]: the count)
+    return m
+
 def jump_at(body):
     m = re.search(r'ip = code \+ ip\[(\d)\]', body)
     return int(m.group(1)) if m else 0
@@ -389,6 +401,9 @@ with open(os.path.join(root, 'Op.g.cs'), 'w', newline='\n') as f:
     f.write('        // what a lambda body may contain to get the light call path from C# (Compiler.HostTier): 1 pure, 2 may run host code, 0 neither\n')
     f.write('        public static readonly byte[] Tier = { ' + ', '.join(str(tier(n)) for n, _, _ in ops) + ' };\n')
     f.write('        public static readonly byte[] ExtTier = { ' + ', '.join(str(tier(n)) for n, _, _ in ext) + ' };\n')
+    f.write('        // operands that are not slots or small numbers (bit i: operand i): Compiler.Relocate leaves them\n')
+    f.write('        public static readonly byte[] Imm = { ' + ', '.join(str(imm_mask(n, b)) for n, _, b in ops) + ' };\n')
+    f.write('        public static readonly byte[] ExtImm = { ' + ', '.join(str(imm_mask(n, b)) for n, _, b in ext) + ' };\n')
     f.write('        // operand index of the jump target (absolute code offset), 0: not a jump\n')
     f.write('        public static readonly byte[] JumpAt = { ' + ', '.join(str(jump_at(b)) for _, _, b in ops) + ' };\n')
     f.write('    }\n}\n#endif\n')

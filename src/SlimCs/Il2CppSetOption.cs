@@ -333,8 +333,9 @@ namespace SlimCs
         public static unsafe int* CallFunction(int* ip, byte* s, object?[] refs, object?[] pool, int* code)
         {
             int n = ip[4];
-            int* live = ip + 5 + 2 * n; // value bytes / references of the region in use at the call (-1: all)
-            return Enter(System.Runtime.CompilerServices.Unsafe.As<LambdaInfo>(pool[ip[1]]!), (int)(ip - code) + 7 + 2 * n, ip[2], ip[3], ip + 5, n, s, refs, pool, code, live[0], live[1]);
+            int* live = ip + 5 + 2 * n; // the ends of the region's value bytes / references in use at the call (-1: all)
+            var info = System.Runtime.CompilerServices.Unsafe.As<LambdaInfo>(pool[ip[1]]!);
+            return Enter(info, (int)(ip - code) + 7 + 2 * n, ip[2], ip[3], ip + 5, n, s, refs, pool, code, live[0] < 0 ? -1 : live[0] - info.ValBase, live[1] < 0 ? -1 : live[1] - info.RefBase);
         }
 
         /// <summary>
