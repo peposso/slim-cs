@@ -89,6 +89,7 @@ namespace SlimCs
         public Expr? Body; public Stmt? Block;
         public Type? DelegateType;
         public List<Token>? Tokens; public int TokenStart; // for re-parsing (return type inference)
+        internal ScopedSet? DeclaredSet; // Parser.Again: ClassCtx.Declared as a set re-parses reuse
         public (HashSet<string> Members, HashSet<string> Declared, Dictionary<string, string>? Statics)? ClassCtx; // inside a script class method (re-parsing keeps the this.X rewrite)
         public Dictionary<string, Expr>? Defaults; // parameter default values by name
         public bool ParamsLast; // `params T[] xs` last: calls may pass the elements (Compiler.ExpandParams)

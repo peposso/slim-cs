@@ -2032,21 +2032,32 @@ namespace SlimCs
         }
 
         /// <summary>A fresh copy of a lambda's AST (the binder annotates trees, so inference binds a copy).</summary>
-        internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)new Parser(lam.Tokens!)
-        {
-            _p = lam.TokenStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new ScopedSet(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
-        }.Lambda(lam.IsAsync);
+        internal static LambdaExpr Reparse(LambdaExpr lam) => (LambdaExpr)Again(lam, lam.TokenStart, p => p.Lambda(lam.IsAsync));
 
         /// <summary>A fresh copy of a function's `=> expr` body (the AST of one use is bound in place: it cannot be shared).</summary>
-        internal static BlockStmt ReparseBlock(LambdaExpr lam) => (BlockStmt)new Parser(lam.Tokens!)
-        {
-            _p = lam.BlockStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new ScopedSet(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
-        }.Statement();
+        internal static BlockStmt ReparseBlock(LambdaExpr lam) => (BlockStmt)Again(lam, lam.BlockStart, p => p.Statement());
 
-        internal static Expr ReparseBody(LambdaExpr lam) => new Parser(lam.Tokens!)
+        internal static Expr ReparseBody(LambdaExpr lam) => (Expr)Again(lam, lam.BodyStart, p => p.Expression());
+
+        /// <summary>
+        /// Parses lam's tokens again from at. The class's declared names: one set per function, reused (a copy per re-parse
+        /// was 2.6% of the self-compile): the names a parse adds are taken out after it (ScopedSet.Restore).
+        /// </summary>
+        static object Again(LambdaExpr lam, int at, Func<Parser, object> parse)
         {
-            _p = lam.BodyStart, _members = lam.ClassCtx?.Members, _declared = lam.ClassCtx is { } c ? new ScopedSet(c.Declared) : null, _statics = lam.ClassCtx?.Statics,
-        }.Expression();
+            var c = lam.ClassCtx;
+            ScopedSet? decl = null;
+#if !SLIMCS // (self-compiled: LambdaExpr is the host's, its ScopedSet is not the script's)
+            if (c != null) { decl = lam.DeclaredSet ?? new ScopedSet(c.Value.Declared); lam.DeclaredSet = null; } // (taken: a nested re-parse of the same function makes its own)
+#else
+            if (c != null) decl = new ScopedSet(c.Value.Declared);
+#endif
+            var r = parse(new Parser(lam.Tokens!) { _p = at, _members = c?.Members, _declared = decl, _statics = c?.Statics });
+#if !SLIMCS
+            if (decl != null) { decl.Restore(0); lam.DeclaredSet = decl; } // (not given back when the parse throws)
+#endif
+            return r;
+        }
 
         (HashSet<string> Members, HashSet<string> Declared, Dictionary<string, string>? Statics)? Ctx() =>
             _members != null ? (_members, new HashSet<string>(_declared!), _statics) : ((HashSet<string>, HashSet<string>, Dictionary<string, string>?)?)null;
