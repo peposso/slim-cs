@@ -295,7 +295,7 @@ namespace SlimCs
                 case RefArgExpr x: if (x.DeclName != null) x.Operand = null; x.Finalized = false; break;
                 case FuncDeclStmt x: x.Info = null; break;
             }
-            if (n is Expr e && !(e is LitExpr) && !(e is HoleExpr)) { e.Type = null; e.Enum = null; } // literals and holes are typed where they are made (Enum: set by Bind, but a literal's `E.A` by the parser)
+            if (n is Expr e && !(e is LitExpr) && !(e is HoleExpr)) { e.Type = null; if (e is CastExpr ce) ce.Enum = null; else ExprEnums?.Remove(e); } // literals and holes are typed where they are made (Enum: set by Bind, but a literal's `E.A` by the parser)
         }
 
         static unsafe ScriptProgram Compile3(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
@@ -307,7 +307,7 @@ namespace SlimCs
 #endif
             var savedExp = ExpandedAt; ExpandedAt = null; // (this compile's LINQ loops: CompilerClosures)
             try { return Compile3Body(engine, map, sourceEnd, pre, used, paramNames, paramTypes, result, isVoid, hints); }
-            finally { if (outer) StackTop = 0; ExpandedAt = savedExp; }
+            finally { if (outer) { StackTop = 0; ExprEnums?.Clear(); } ExpandedAt = savedExp; }
         }
 
         static ScriptProgram Compile3Body(SlimScript? engine, SourceMap map, int sourceEnd, Parser.Prepared pre, List<string> used, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints)
@@ -1292,7 +1292,7 @@ namespace SlimCs
         {
             if (e.Type != null) return e.Type;
             var t = BindRaw(e);
-            if (t is ScriptEnumType se) { e.Enum ??= se.Name; e.Type = t = TInt; } // a value of a script enum (List<Kind>'s element): an int with the enum's name
+            if (t is ScriptEnumType se) { if (EnumOfNode(e) == null) SetEnum(e, se.Name); e.Type = t = TInt; } // a value of a script enum (List<Kind>'s element): an int with the enum's name
             return t;
         }
 

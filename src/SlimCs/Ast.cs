@@ -8,10 +8,11 @@ namespace SlimCs
     {
         public int Pos;
         public Type? Type; // set by the binder
-        public string? Enum; // an int of this script enum (set by the parser / binder): ToString / string / object give its name
+        // (the script enum of an int: LitExpr / CastExpr.Enum, else Compiler.ExprEnums; a field on every node was 8 bytes of
+        // each of a big script's few hundred thousand nodes for a name a few of them have)
     }
 
-    internal sealed class LitExpr : Expr { public object? Value; public bool IsDefault; /* `default` (a target type may make it default(T)) */ }
+    internal sealed class LitExpr : Expr { public object? Value; public bool IsDefault; public string? Enum; /* an int of this script enum (`E.A`) */ /* `default` (a target type may make it default(T)) */ }
     internal sealed class NameExpr : Expr { public string Name = ""; public Local? Local; public Member? M; internal MemberExpr? Via; /* a host base's member through the relay (Compiler.RelayName) */ }
     internal sealed class UnaryExpr : Expr { public string Op = ""; public Expr Operand = null!; public bool Postfix; public System.Reflection.MethodInfo? OpMethod; public AssignExpr? Compound; public bool Checked; /* ++ / -- / - in a checked context */ }
     internal sealed class BinaryExpr : Expr { public Expr? Lowered; /* what it means instead: x == T of a pattern naming a type (x is T), o == 0 of an object (o is int && (int)o == 0) */ public CallExpr? ScriptOp; /* a script class's operator: Class.op_Addition(l, r) */ public string Op = ""; public Expr Left = null!, Right = null!; public Type OpType = null!; public System.Reflection.MethodInfo? OpMethod;
@@ -96,7 +97,7 @@ namespace SlimCs
         public int BlockStart = -1, BlockEnd = -1; // `{ ... }` body: its tokens (a fresh copy for inlining: Parser.ReparseBlock)
         public int BodyStart = -1; // `=> expr` body: its first token (a fresh copy of the expression for inlining: Parser.ReparseBody)
     }
-    internal sealed class CastExpr : Expr { public Type To = null!; public string? ToName; public Expr Operand = null!; public bool Checked; /* a numeric conversion in a checked context: Op.ChkConv */ }
+    internal sealed class CastExpr : Expr { public string? Enum; /* (E)x */ public Type To = null!; public string? ToName; public Expr Operand = null!; public bool Checked; /* a numeric conversion in a checked context: Op.ChkConv */ }
     /// <summary>`checked(e)` / `unchecked(e)`: e's + - *, -x, ++ / -- and numeric casts throw OverflowException (On) or wrap.</summary>
     internal sealed class CheckedExpr : Expr { public Expr Operand = null!; public bool On; }
     /// <summary>`e is T`, `e is T name`, `e is not T`, `e as T`.</summary>

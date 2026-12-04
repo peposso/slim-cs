@@ -152,8 +152,19 @@ namespace SlimCs
             MemberExpr { M: { Kind: MemberKind.ScriptField } m } => m.SField!.Enum,
             CallExpr { Callee: NameExpr { Local: { Func: not null } fl } } => fl.Enum, // a script function returning an enum
             CondExpr c => EnumOf(c.Then) is string te && (EnumOf(c.Else) == te || c.Else is LitExpr { Value: int }) ? te : EnumOf(c.Else) is string ee && c.Then is LitExpr { Value: int } ? ee : null,
-            _ => e.Enum, // (literals, casts, and values read from a type holding the enum: Bind)
+            _ => EnumOfNode(e), // (literals, casts, and values read from a type holding the enum: Bind)
         };
+
+        /// <summary>The script enum an int expression is of (an int of that enum: ToString / string / object give its name).</summary>
+        // (per thread: the compile running; emptied when the outermost compile ends, Compile3)
+        [ThreadStatic] static Dictionary<Expr, string>? ExprEnums;
+        static string? EnumOfNode(Expr e) => e is LitExpr l ? l.Enum : e is CastExpr c ? c.Enum : ExprEnums != null && ExprEnums.Count > 0 && ExprEnums.TryGetValue(e, out var n) ? n : null;
+        static void SetEnum(Expr e, string name)
+        {
+            if (e is LitExpr l) l.Enum = name;
+            else if (e is CastExpr c) c.Enum = name;
+            else (ExprEnums ??= new Dictionary<Expr, string>())[e] = name;
+        }
 
         /// <summary>The name of the int value of e (a script enum's, Expr.Enum) into dst: ScriptEnums.Name.</summary>
         void EmitEnumName(Expr e, int dst)
