@@ -1856,3 +1856,9 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - コンパイルの最後の `_code.ToArray()` をやめた（2026-12-05）: ScriptProgram はコードをネイティブメモリへコピーするので、リストの内部配列（`ListLayout` で位置を調べる）と長さをそのまま渡す。セルフコンパイルの確保 71 → 69 MB（その前の `Compiler.Qual`: "Class.M" の名前をクラスとメンバーごとに 1 回だけ作る、で 72 → 71 MB）。
   - 静的フィールドの初期化子で `ListLayout` を呼んだら、別ファイル（CompilerList.cs）の `ListLayouts` がまだ null で、Compiler の型初期化が失敗した（partial クラスの静的初期化の順番）。初回に使うときに調べる。
   - トークン列の容量の見積もり（文字数 / 3）は、セルフコンパイルでは 1 トークン約 4.3 文字（コメント抜き）なので 3 割ほど多い（約 2 MB）。小さく見積もって足りないとリストが倍に伸びて損が大きいので、そのままにした。
+- IL2CPP（StandaloneWindows64、`unity/run-perf.ps1 -Base 31d0a83 -Workloads Compile -Rounds 5`、2026-12-05）: 今日のコンパイル時間の改善（1 パス化、推論した結果も 1 パス、EnoughStack、トークン配列の直接読み、Token 16 バイト、Expr.Enum、Qual、ToArray なし ほか）をまとめて、朝のコミットと比べた。
+  | Workload | 今 ms | 朝 ms | 差 |
+  |---|---|---|---|
+  | Compile.SlimCs | 4.17 | 5.85 | -28.7% |
+  | CompileLong.SlimCs | 10.78 | 15.32 | -29.7% |
+  | StbCompile.SlimCs | 62.6 | 105.1 | -40.4% |
