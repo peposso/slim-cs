@@ -1172,7 +1172,7 @@ Stb のコンパイル (約 640 ms) の大半は Compiler.Children (リフレク
 - 例（Win IL2CPP, 1 回）: BinTrees 76.7 MB（CoreCLR 68.5 MB）、BinTreesHost 32.5 MB、MiniJson 13.5 MB / Ptr 11.7 MB、StbCompile 50.9 MB、
   Stb 1.1 MB、AStar 426 KB、Png 377 KB、Dict 328 KB、Concat 20 KB、Fib / Foreach / Lambda 0 B。
 
-## Editor の Deep Profile（unity CLI だけで、2026-11-29）
+## Editor の Deep Profile（unity CLI だけで、2026-11-29。コンパイルの測り方と CLI の落とし穴は docs/UNITY_PROFILER.md）
 
 **まとめて実行: `./tools/deepprofile/run.ps1`**（Editor を開き、記録して、割り当ての多いマーカーを出し、Deep Profile を戻して Editor を閉じる。`-KeepOpen` で開いたまま）。
 名前解決の修正後は、コンパイル側の上位から `IsNamespace` / `FindType` が消えた。
@@ -1841,3 +1841,6 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
   - `EnoughStack`: ノードごとの `RuntimeHelpers.TryEnsureSufficientExecutionStack`（ネイティブ呼び出し）を、コンパイル開始から 64 KB 使うまでは呼ばないようにした。Editor の Stb コンパイル 3 回: 約 560 → 約 475 ms（旧 / 新を 2 往復）。
   - パーサーがトークンを `List<Token>` のインデクサーでなく、リストの内部配列（`Compiler.ListLayout` で調べた `_items` の位置）から直接読むようにした（`Parser._a` / `_n`、`>>` を分けて挿入したときに取り直す）。Editor: 約 455 → 約 365 ms（3 往復、各 4 回の中央値）。CoreCLR（cself）は差なし（揺れの範囲）。
   - 合わせて Editor の Stb コンパイルは約 2 割 + 2 割。Editor の時間は回を重ねると縮む（JIT とキャッシュ）ので、A / B は交互に何往復も取る。
+- Unity Profiler の手順を docs/UNITY_PROFILER.md と `tools/unityprofiler/run.ps1`（time / alloc / deep）にまとめた（2026-12-05）。Deep Profile なしでも GC.Alloc のコールスタックが取れる（`--callstacks GCAlloc`。CLI は 20 件までなので全件は `alloc_sites.cs` が Profiler API で読む）。
+  - Stb のコンパイル 1 回あたり（Editor）: 17.8 万回の割り当てで約 15 MB。確保元の上位は `Parser.Primary` 11.8%、`ScriptBuilder.AddCore`（トークン列）11.8%、`Parser.Binary` 4.3%、`Parser.Statement2` 4.2%、`Compiler.RewriteCallee` 3.4%、`Parser..ctor`（再構文解析ごとのパーサー）2.6%。
+  - Deep Profile（Stb 1 回）で BCL の中まで見えた: `String.op_Equality` 280 万回（中身の比較 `SequenceEqual` まで行くのが 134 万回）、`IntPtr.op_Explicit` 865 万回、`Dictionary.FindEntry` 35 万回。呼び出し元はまだ追っていない。
