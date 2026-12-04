@@ -14,4 +14,7 @@ UnityEngine.Profiling.Profiler.BeginSample("BENCH compile");
 int reps = UnityEditor.SessionState.GetInt("slimcs.reps", 3); // (run.ps1 -Mode deep: 1)
 for (int i = 0; i < reps; i++) compile.Invoke(null, new object[] { "n", src });
 UnityEngine.Profiling.Profiler.EndSample();
+// the Profiler stops on the next frame (run.ps1 started it): the Editor runs thousands of frames a second while it waits for
+// the next command, and the Profiler keeps the last 2000 only, so this frame stays the last one recorded
+UnityEditor.EditorApplication.delayCall += () => UnityEditorInternal.ProfilerDriver.enabled = false;
 return $"Stb compile x{reps} {sw.ElapsedMilliseconds} ms";
