@@ -126,21 +126,25 @@ IL2CPP（Unity 6000.3、Windows x64 / MSVC、Release）での計測です（2026
 - HybridCLR は無料のコミュニティ版 9.1.0 です（命令の最適化を強めた商用版は未計測）。il2cpp 自体を差し替えるため、別のプロジェクト（`unity/HybridClr.Unity`）で計測しました。そちらの C# は 0.24 / 0.29 / 1.1 / 2.1 ms で、マシンの状態の差を含みます。
 - WACS の Call は、C# からの呼び出し 1 回に約 10 µs かかります（`CreateInvokerFunc` の経路）。
 
-コンパイル時間（Fib と同じ形の関数 25 個で、各関数が前の関数を呼ぶスクリプト。1 回あたり。2026-12-01）:
+コンパイル時間（1 回あたり、短いほど速い。2026-12-05、5 ラウンドの中央値）:
 
-| エンジン | 測った処理 | 時間 |
-|---|---|---|
-| xLua | `luaL_loadbuffer` | 0.07 ms |
-| YukataScript | `Compiler.Compile` | 0.13 ms |
-| Lua-CSharp | `LuaState.Load` | 0.40 ms |
-| Expression.Compile | 式木の組み立てと `Compile` | 0.45 ms |
-| Jint | `Engine.PrepareScript`（構文解析） | 0.77 ms |
-| MoonSharp | `Script.LoadString` | 0.78 ms |
-| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **1.3 ms** |
-| WACS | wasm の読み込みとインスタンス化 | 7.9 ms |
+| エンジン | 測った処理 | Fib 1 つ | 関数 25 個 |
+|---|---|---|---|
+| xLua | `luaL_loadbuffer` | 3 µs | 0.05 ms |
+| YukataScript | `Compiler.Compile` | 6 µs | 0.08 ms |
+| Lua-CSharp | `LuaState.Load` | 11 µs | 0.29 ms |
+| Expression.Compile | 式木の組み立てと `Compile` | 16 µs | 0.44 ms |
+| MoonSharp | `Script.LoadString` | 26-32 µs | 0.66 ms |
+| Jint | `Engine.PrepareScript`（構文解析） | 28 µs | 0.70 ms |
+| **SlimCs** | `SlimScript.Compile`（型付けとバイトコード生成） | **41 µs** | **1.1 ms** |
+| WACS | wasm の読み込みとインスタンス化 | 2.1 ms | 6.6 ms |
 
+- Fib 1 つ: 上の Fib のループ 1 つ（100 回の合計を 100 で割った値）。関数 25 個: Fib と同じ形の関数を 25 個並べ、各関数が前の関数を呼ぶスクリプト（10 回の合計を 10 で割った値）。
+- SlimCs は型付けまで行うので、構文解析だけのエンジンより遅くなります。大きなスクリプトの例として、SafeStbImageSharp（約 5,500 行）のコンパイルは 63-70 ms です。
+- 2026-12-05 にコンパイルを 1 回のパスにまとめるなどして、SlimCs は Fib 1 つ 60 → 41 µs、関数 25 個 1.67 → 1.1 ms、SafeStbImageSharp 105 → 63-70 ms になりました（[docs/PERF_NOTES.md](docs/PERF_NOTES.md)）。
+- MoonSharp の Fib 1 つは 2 回の計測で 26 / 32 µs と揺れたので、幅で書いています。
 - PuerTS（`Eval`）はコンパイルと実行を分けられないので外しています。HybridCLR は C# のコンパイルを事前に行います。
-- YukataScript は関数がないので、ループを 25 個並べた版です（字句解析が 1000 トークンで止まるため、この規模にしています）。
+- YukataScript は関数がないので、関数 25 個はループを 25 個並べた版です（字句解析が 1000 トークンで止まるため、この規模にしています）。
 
 C# との比較:
 
@@ -190,17 +194,17 @@ g.Hp         // --> 4
 
 | パス | 内容 |
 |---|---|
-| `src/SlimCs` | 本体: Lexer → Parser → Compiler（型付けと命令の生成、2 パス）→ VM（巨大な `switch` 1 つ） |
+| `src/SlimCs` | 本体: Lexer → Parser → Compiler（型付けと命令の生成、1 パス）→ VM（巨大な `switch` 1 つ） |
 | `src/SlimCs.Generator` | Source Generator（ホストの型の呼び出しラッパーと struct のレイアウト） |
 | `src/SlimCs.Repl` | REPL / ファイルの実行 / バイトコードの表示 |
 | `tests/SlimCs.Tests` | xUnit のテスト（OSS のライブラリを丸ごとスクリプトとして動かすものを含む） |
 | `bench/SlimCs.Benchmarks` | CoreCLR でのベンチマークと割り当ての計測 |
 | `unity/` | IL2CPP / Android の計測（`run-perf.ps1`、`run-android.ps1`） |
-| `tools/` | VM の命令・呼び出し用コードの生成（`gen_vm.py` ほか）、機械語の配置の確認、Deep Profile |
+| `tools/` | VM の命令・呼び出し用コードの生成（`gen_vm.py` ほか）、機械語の配置の確認、Unity Profiler（[docs/UNITY_PROFILER.md](docs/UNITY_PROFILER.md)） |
 
 ```sh
 dotnet test tests/SlimCs.Tests -c Release                              # テスト
-SLIMCS_VERIFY_REUSE=1 dotnet test tests/SlimCs.Tests -c Release        # 型付けを変えたとき: 2 回目のコンパイルの検証
+SLIMCS_TWOPASS=1 SLIMCS_VERIFY_REUSE=1 dotnet test tests/SlimCs.Tests -c Release  # 型付けを変えたとき: 2 パスの経路とその 2 回目の検証
 dotnet run -c Release --project bench/SlimCs.Benchmarks -- quick       # 数秒のベンチマーク
 dotnet run -c Release --project bench/SlimCs.Benchmarks -- cstacks 30 2 Png  # 割り当ての出どころ（Png の実行）
 ./unity/run-perf.ps1 -Base HEAD -Rounds 7 -Workloads BinTrees,Fib     # IL2CPP で前のコミットと交互に計測
