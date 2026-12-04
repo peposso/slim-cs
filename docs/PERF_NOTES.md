@@ -1836,3 +1836,8 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
     - LOH（トークン列 12 MB など）が gen2 を起こしているのではない: `DOTNET_GCLOHThreshold` を上げても変わらなかった。gen0 の予算で GC が起き、生きている構文木とトークン列を昇格させる分が重い。ゴミを 1 MB 減らしても（2 パス用の Undo / Snap を 1 パスでは記録しない）時間は変わらなかった。
   - 構文解析 約 35 ms。字句解析と前処理 約 30 ms（字句解析 4、partial の結合 2、Expand 7、Scan 12）。
   - インライン展開: 3957 回、本体のコンパイルを含めて 56 ms（入れ子は二重に数える）。そのうち再構文解析は 4349 回で 7 ms だけ。展開の使い回しで減らせるのは数 % と見て、手を付けていない。
+- Editor（Mono）の Deep Profile でコンパイルを見た（2026-12-05、`tools/deepprofile/compile_eval.cs`: Stb の `Compile<int, long>` を 3 回、"BENCH compile" の中で。`unity command script eval --file <絶対パス>`。相対パスはプロジェクト基準で解決されて見つからない）。
+  - CoreCLR の EventPipe と違って全メソッドに計測が入るので、安全点の偏りがない（ただし計測のコストで小さいメソッドが重く見える）。self の上位: `List<Token>.get_Item` 1014 万回、`Parser.Cur` 332 万回、`Parser.Peek` 169 万回、`List.get_Count` 482 万回、`Compiler.EnoughStack` 29 万回 166 ms（1 回 0.56 us: 計測のコストだけでは説明できない）。
+  - `EnoughStack`: ノードごとの `RuntimeHelpers.TryEnsureSufficientExecutionStack`（ネイティブ呼び出し）を、コンパイル開始から 64 KB 使うまでは呼ばないようにした。Editor の Stb コンパイル 3 回: 約 560 → 約 475 ms（旧 / 新を 2 往復）。
+  - パーサーがトークンを `List<Token>` のインデクサーでなく、リストの内部配列（`Compiler.ListLayout` で調べた `_items` の位置）から直接読むようにした（`Parser._a` / `_n`、`>>` を分けて挿入したときに取り直す）。Editor: 約 455 → 約 365 ms（3 往復、各 4 回の中央値）。CoreCLR（cself）は差なし（揺れの範囲）。
+  - 合わせて Editor の Stb コンパイルは約 2 割 + 2 割。Editor の時間は回を重ねると縮む（JIT とキャッシュ）ので、A / B は交互に何往復も取る。

@@ -30,7 +30,7 @@ namespace SlimCs
 
         static readonly Dictionary<Type, (int, int)> ListLayouts = new Dictionary<Type, (int, int)>();
 
-        static (int Items, int Size) ListLayout(Type lt)
+        internal static (int Items, int Size) ListLayout(Type lt)
         {
             lock (ListLayouts)
             {

@@ -25,8 +25,23 @@ namespace SlimCs
     {
         readonly List<Token> _t;
         int _p;
+        // _t's own array and count, read directly: the parser reads a token several times per token, and List's indexer is a
+        // call on Mono (the Editor) and IL2CPP (the Editor's Deep Profile: 10M calls of List.get_Item in 4 compiles of Stb).
+        // Changed only by CloseTypeArgs (Tokens: refreshed there); no other parser works on the same list meanwhile.
+        Token[] _a = null!; int _n;
 
-        Parser(List<Token> tokens) { _t = tokens; }
+        Parser(List<Token> tokens) { _t = tokens; Tokens(); }
+
+#if !SLIMCS
+        static readonly int ItemsAt = Compiler.ListLayout(typeof(List<Token>)).Items;
+        void Tokens()
+        {
+            _n = _t.Count;
+            _a = ItemsAt >= 0 ? System.Runtime.CompilerServices.Unsafe.As<byte, Token[]>(ref System.Runtime.CompilerServices.Unsafe.Add(ref Boxes.Payload(_t), ItemsAt)) : _t.ToArray();
+        }
+#else
+        void Tokens() { _n = _t.Count; _a = _t.ToArray(); }
+#endif
 
         public static List<Stmt> Parse(string src, int maxNesting = 64) => Parse(src, null, null, maxNesting);
 
@@ -475,11 +490,11 @@ namespace SlimCs
             if (s is SpliceStmt sp) list.AddRange(sp.Body); else list.Add(s);
         }
 
-        Token Cur => _t[_p];
-        Token Peek(int k) => _t[Math.Min(_p + k, _t.Count - 1)];
-        Token Next() => _t[_p++];
+        Token Cur => _a[_p];
+        Token Peek(int k) => _a[Math.Min(_p + k, _n - 1)];
+        Token Next() => _a[_p++];
         // one read of the token (Cur three times was three list reads and struct copies: the parser asks this for every token)
-        bool Is(string text) { var t = _t[_p]; return (t.Kind == Tk.Punct || t.Kind == Tk.Keyword) && ((object)t.Text == text || t.Text == text); }
+        bool Is(string text) { var t = _a[_p]; return (t.Kind == Tk.Punct || t.Kind == Tk.Keyword) && ((object)t.Text == text || t.Text == text); }
         bool Accept(string text) { if (Is(text)) { _p++; return true; } return false; }
         Token Expect(string text)
         {
@@ -2027,6 +2042,7 @@ namespace SlimCs
                 int pos = Cur.Pos;
                 _t[_p] = new Token(Tk.Punct, ">", null, pos + 1);
                 _t.Insert(_p, new Token(Tk.Punct, ">", null, pos));
+                Tokens();
             }
             Expect(">");
         }

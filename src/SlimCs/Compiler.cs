@@ -254,12 +254,17 @@ namespace SlimCs
         /// </summary>
         internal const int StackBudget = 512 * 1024;
 
+        // Below this much stack used since the compile started, the runtime is not asked (TryEnsureSufficientExecutionStack is a
+        // native call: on Mono, the Editor's, the parser and binder spent a few % of a compile in it, once per node)
+        const int StackAsk = 64 * 1024;
+
         internal static unsafe void EnoughStack(int pos)
         {
 #if !SLIMCS
             byte here;
-            long top = StackTop;
-            if (top != 0 && top - (long)&here > StackBudget || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            long top = StackTop, used = top - (long)&here;
+            if (top != 0 && used < StackAsk) return;
+            if (top != 0 && used > StackBudget || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
 #else
             if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
 #endif
