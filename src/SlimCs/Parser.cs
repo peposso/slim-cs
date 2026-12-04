@@ -264,12 +264,12 @@ namespace SlimCs
             }
             if (renames.Count == 0) return;
             // inside the outer class: Name (not after a dot); anywhere: Outer.Name
-            var rn = new Token?[t.Count];
+            var rn = new Dictionary<int, Token>(); // (sparse: an array of every token was 4% of the self-compile's allocations)
             foreach (var (from, to, name, _, nw) in renames)
                 if (nw != name)
                 for (int k = from; k <= to && k < t.Count; k++)
                     if (t[k].Kind == Tk.Ident && t[k].Text == name && !(k > 0 && t[k - 1].Text == ".")) rn[k] = new Token(Tk.Ident, nw, null, t[k].Pos);
-            for (int k = 0; k < t.Count; k++) if (rn[k] is Token r) t[k] = r;
+            foreach (var kv in rn) t[kv.Key] = kv.Value;
             foreach (var (_, _, name, outer, nw) in renames)
                 for (int k = 0; k + 2 < t.Count; k++)
                     if (t[k].Kind == Tk.Ident && t[k].Text == outer && t[k + 1].Text == "." && t[k + 2].Kind == Tk.Ident && t[k + 2].Text == name)
