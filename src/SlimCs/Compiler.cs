@@ -135,7 +135,10 @@ namespace SlimCs
         enum UndoKind : byte { AssignTarget, AssignValue, CastOperand, BinaryLeft, BinaryRight, MemberTarget, MemberName, NameName, FuncName, ListItem, CondThen, CondElse }
         struct UndoRec { public object Node; public object? Old; public int Index; public UndoKind Kind; }
         List<UndoRec>? _undo;
-        void Undo(UndoKind kind, object node, object? old, int index = 0) => (_undo ??= TakeSpareUndo()).Add(new UndoRec { Kind = kind, Node = node, Old = old, Index = index });
+        void Undo(UndoKind kind, object node, object? old, int index = 0)
+        {
+            if (!_tags) (_undo ??= TakeSpareUndo()).Add(new UndoRec { Kind = kind, Node = node, Old = old, Index = index }); // (one pass: no pass 2 to undo them for)
+        }
 
         // the undo list of the last compile on this thread, kept for the next (it grew to the size of a big script's rewrites)
         [ThreadStatic] static List<UndoRec>? _spareUndo;
@@ -160,12 +163,14 @@ namespace SlimCs
             }
         }
 
+        [ThreadStatic] static bool OnePass; // a one-pass compile is running: no pass 2 binds its tree again (Snap, Undo)
+
         static readonly bool VerifyReuse = Environment.GetEnvironmentVariable("SLIMCS_VERIFY_REUSE") == "1";
 
         /// <summary>Keeps a call's arguments and callee as parsed before the binder first rewrites them (ResetBinding puts them back).</summary>
         internal static void Snap(CallExpr c)
         {
-            if (c.OrigArgs != null) return;
+            if (c.OrigArgs != null || OnePass) return;
             c.OrigArgs = new List<Expr>(c.Args); c.OrigCallee = c.Callee; c.OrigHasThis = c.HasThis;
         }
 
@@ -408,6 +413,13 @@ namespace SlimCs
 
         /// <summary>A pass: the first (c1 null) finds the constants and sizes, the second (c1: the first) emits with them.</summary>
         static Compiler Compile(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints, Compiler? c1, int tokens, bool tags = false)
+        {
+            bool saved = OnePass; OnePass = tags; // (a compile inside a compile has its own)
+            try { return CompilePass(engine, usedGlobals, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, c1, tokens, tags); }
+            finally { OnePass = saved; }
+        }
+
+        static Compiler CompilePass(SlimScript? engine, List<string> usedGlobals, List<Stmt> stmts, int sourceEnd, string[] paramNames, Type[] paramTypes, Type? result, bool isVoid, Dictionary<int, Type[]> hints, Compiler? c1, int tokens, bool tags = false)
         {
             var consts = c1?._consts;
             int lamVal = c1 == null ? -1 : c1._outerMaxVal + 8 * c1._consts.Count + c1._topCap.Val, lamRef = c1 == null ? -1 : c1._outerMaxRef + c1._topCap.Ref;
