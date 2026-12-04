@@ -572,7 +572,7 @@ namespace SlimCs
             Declared(id.Text);
             return d;
         }
-        readonly HashSet<string> _nullStructs = new HashSet<string>(); // parameters of type S? (S a script struct)
+        HashSet<string>? _nullStructs; // parameters of type S? (S a script struct) (made when needed: a parser per re-parse)
         Dictionary<string, string>? _cells; // out / ref parameters in scope: name -> element type name (x is x`r.Value)
 
         /// <summary>`out T x` / `ref T x` (`in T x` is a plain parameter): the parameter x`r of type SlimCs.Ref&lt;T&gt;.</summary>
@@ -1353,7 +1353,7 @@ namespace SlimCs
                     var id = Next();
                     if (id.Kind != Tk.Ident) throw new SlimCsException("引数の名前が必要です", id.Pos);
                     if (SpanParam(lam, ptn, id, prologue)) continue;
-                    if (ptn != null && ptn.EndsWith("?", System.StringComparison.Ordinal) && ScanOf.Structs.Contains(ptn.Substring(0, ptn.Length - 1))) { _nullStructs.Add(id.Text); ptn = ptn.Substring(0, ptn.Length - 1); }
+                    if (ptn != null && ptn.EndsWith("?", System.StringComparison.Ordinal) && ScanOf.Structs.Contains(ptn.Substring(0, ptn.Length - 1))) { (_nullStructs ??= new HashSet<string>()).Add(id.Text); ptn = ptn.Substring(0, ptn.Length - 1); }
                     lam.Params.Add((id.Text, ptn, pt, id.Pos));
                     Declared(id.Text);
                     ParamDefault(lam, id.Text);
@@ -2083,7 +2083,7 @@ namespace SlimCs
         /// records the name; pass 2 parses it into the hoisted statements.
         /// </summary>
         /// <summary>Class consts with a literal value ("Class.Name"): their uses become the literal (calls can then inline).</summary>
-        readonly Dictionary<string, object> _constVals = new Dictionary<string, object>();
+        Dictionary<string, object>? _constVals;
 
         static object? ConstValue(Expr? e, Type? t)
         {
@@ -2097,7 +2097,7 @@ namespace SlimCs
             catch (Exception) { return null; }
         }
 
-        Expr? ConstUse(string full, int pos) => _constVals.TryGetValue(full, out var v) ? new LitExpr { Pos = pos, Value = v, Type = v.GetType() } : null;
+        Expr? ConstUse(string full, int pos) => _constVals != null && _constVals.TryGetValue(full, out var v) ? new LitExpr { Pos = pos, Value = v, Type = v.GetType() } : null;
 
         void StaticMember(ClassDeclStmt cd, bool collectOnly, bool isConst = false)
         {
@@ -2138,7 +2138,7 @@ namespace SlimCs
                 _statics![id.Text] = cd.Name + "." + id.Text;
                 Expr? init = null;
                 if (Accept("=")) init = VarInit(ft, ftn);
-                if (isConst && ConstValue(init, ft ?? (ftn == "string" ? typeof(string) : null)) is object cv) _constVals[cd.Name + "." + id.Text] = cv;
+                if (isConst && ConstValue(init, ft ?? (ftn == "string" ? typeof(string) : null)) is object cv) (_constVals ??= new Dictionary<string, object>())[cd.Name + "." + id.Text] = cv;
                 decl.Vars.Add((cd.Name + "." + id.Text, init, id.Pos));
             } while (Accept(","));
             Expect(";");
@@ -2146,12 +2146,12 @@ namespace SlimCs
         }
 
         /// <summary>Static properties with a getter body ("Class.Name"): their uses are calls of the function "Class.get_Name".</summary>
-        readonly HashSet<string> _staticGetters = new HashSet<string>();
+        HashSet<string>? _staticGetters;
 
         /// <summary>A use of static member full: a static property's getter call, a const's literal, else the variable.</summary>
         Expr StaticUse(string full, int pos)
         {
-            if (_staticGetters.Contains(full) || ScanOf.StaticGetters.Contains(full))
+            if (_staticGetters != null && _staticGetters.Contains(full) || ScanOf.StaticGetters.Contains(full))
             {
                 int dot = full.LastIndexOf('.');
                 return new CallExpr { Pos = pos, Callee = new NameExpr { Pos = pos, Name = full.Substring(0, dot) + ".get_" + full.Substring(dot + 1) } };
@@ -2184,7 +2184,7 @@ namespace SlimCs
             }
             if (Is("=>"))
             {
-                _staticGetters.Add(full);
+                (_staticGetters ??= new HashSet<string>()).Add(full);
                 var g = Getter(id.Pos);
                 if (!collectOnly) _hoisted.Add(g);
                 return;
@@ -2199,7 +2199,7 @@ namespace SlimCs
                 if (Accept(";")) continue;
                 auto = false;
                 if (acc.Text != "get") throw new SlimCsException("static プロパティの set に本体はまだ書けません (自動実装の { get; set; } は使えます)", acc.Pos);
-                _staticGetters.Add(full);
+                (_staticGetters ??= new HashSet<string>()).Add(full);
                 getter = Getter(acc.Pos);
             }
             if (!auto)
@@ -3100,7 +3100,7 @@ namespace SlimCs
                     var op = Next();
                     e = new UnaryExpr { Pos = op.Pos, Op = op.Text, Operand = e, Postfix = true };
                 }
-                else if (Cur.Text == "." && e is NameExpr { Name: var nsn } && _nullStructs.Contains(nsn) && Peek(1).Kind == Tk.Ident && (Peek(1).Text == "Value" || Peek(1).Text == "HasValue"))
+                else if (Cur.Text == "." && e is NameExpr { Name: var nsn } && _nullStructs != null && _nullStructs.Contains(nsn) && Peek(1).Kind == Tk.Ident && (Peek(1).Text == "Value" || Peek(1).Text == "HasValue"))
                 {
                     // S? of a script struct is the box or null: x.Value is x, x.HasValue is x != null
                     Next();
