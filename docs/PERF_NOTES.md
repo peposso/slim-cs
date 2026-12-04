@@ -1791,3 +1791,15 @@ IL2CPP、ms。「前」はこれまでの呼び出し。
 - 初回と定常の差（1.6 s と 0.42 s）は主に CoreCLR の段階的 JIT（5 回ほどで速くなる）。IL2CPP / Mono には無い差。
 - 続き（603e280）: `ResolveType` の結果をコンパイルごとに覚える（見つかった型だけ。クラス / using / 別名 / enum が増えたら消す）、`ScriptGenericType.Of` のキーを文字列から (型, 引数, 名前, 別名) の構造体に、`MethodTuples` の `Name<` 探しをリストごとの索引に（追記分だけ走査）、トークンのリストを 3 文字に 1 トークンで確保。割り当て 138 → 124 MB、定常 約 400 ms。
 - IL2CPP Win x64 の StbCompile（`-Base feabd84`、ABBA 7 回）: 105.6 → 104.8 ms（-0.8%、揺れの範囲）。今回効いた箇所（スクリプトのクラスの型判定、ジェネリックの展開、ロック）は大きなスクリプト・クラスの多いスクリプトでの話で、Stb（関数中心、約 5k 行）のコンパイルにはほぼ出てこない。
+
+## Python.NET（pythonnet 3.0.5 + CPython 3.11）との比較（2026-12-04）
+
+- **IL2CPP では動かない**: `PythonEngine.Initialize` が `DelegateManager` → `CodeGenerator` で `AssemblyBuilder.DefineDynamicAssembly`（Reflection.Emit）を必ず呼び、`PlatformNotSupportedException` になる。無改変では IL2CPP のエンジン比較に入れられないので、Unity 側には入れていない。
+- .NET 10 での比較（同じ形のワークロード、5 回の最小値、Python は `def f(n)` を `PyObject.Invoke`、Fib は `& 0xFFFFFFFF` で 32 ビット）:
+
+| | Loop | Fib | Float | Call（100 万回） | Compile（Fib、1 回） |
+|---|---|---|---|---|---|
+| Python.NET | 28.5 ms | 39.4 ms | 43.1 ms | 253 ms | 0.024 ms |
+| SlimCs | 2.9 ms | 3.4 ms | 5.5 ms | 10.9 ms | 0.108 ms |
+
+- 実行は SlimCs が 8〜23 倍速い。Call の差は 1 回ごとの `PyFloat` 生成と GIL つきの呼び出し。コンパイルは CPython（C 製）が約 4.5 倍速い。
