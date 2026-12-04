@@ -1756,7 +1756,7 @@ namespace SlimCs
         string? ScriptOperator(Type t, string name)
         {
             for (var k = (t as ScriptClassType)?.Class; k != null; k = k.Base)
-                if (_locals.TryGetValue(k.Name + "." + name, out var f) && f.Func != null) return k.Name + "." + name;
+                if (_locals.TryGetValue(Qual(k, name), out var f) && f.Func != null) return Qual(k, name);
             return null;
         }
 

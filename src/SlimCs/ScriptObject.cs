@@ -18,6 +18,7 @@ namespace SlimCs
         internal int ValBytes, RefCount;   // the overflow parts (beyond the inline fields of ScriptObject)
         internal readonly Dictionary<string, ScriptField> Fields = new Dictionary<string, ScriptField>();
         internal readonly Dictionary<string, int> MethodIndex = new Dictionary<string, int>(); // ".ctor" included
+        internal Dictionary<string, string>? Quals; // compile time: "Name.member" by member (Compiler.Qual)
         internal Delegate?[] Methods = Array.Empty<Delegate?>();
         internal ScriptClassType StaticType = null!;
         // a constructor that only stores parameters / literals into fields: `new T(a, b)` is expanded in place

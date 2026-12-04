@@ -1334,6 +1334,15 @@ namespace SlimCs
         /// <summary>Calls that mean something else: script extension methods, object's methods on a script object, an enum's HasFlag,
         /// base.M, a relay's members, a script object's methods (the local function "Class.M" with the receiver first), an extension
         /// method named like a property.</summary>
+        /// <summary>"Class.member" (a script class's function name), made once per class and member: method calls on script
+        /// objects built it several times each (Unity Profiler: RewriteCallee among the compile's top allocation sites).</summary>
+        static string Qual(ScriptType t, string member)
+        {
+            var q = t.Quals ??= new Dictionary<string, string>();
+            if (!q.TryGetValue(member, out var s)) q[member] = s = t.Name + "." + member;
+            return s;
+        }
+
         void RewriteCallee(CallExpr c)
         {
             // x.M(...) of a script extension method (when x's type has no member M)
@@ -1407,7 +1416,7 @@ namespace SlimCs
                     Snap(c);
                     c.Args.Insert(0, self);
                     c.HasThis = true;
-                    c.Callee = new NameExpr { Pos = bm.Pos, Name = bo.Name + "." + bm.Name };
+                    c.Callee = new NameExpr { Pos = bm.Pos, Name = Qual(bo, bm.Name) };
                 }
             }
             if (c.Callee is NameExpr rcn && !_locals.ContainsKey(rcn.Name) && !_globals.ContainsKey(rcn.Name) && !_overloads.ContainsKey(rcn.Name) && RelayName(rcn) is MemberExpr rnm)
@@ -1422,25 +1431,25 @@ namespace SlimCs
             }
             // obj.M(args) on a script object: the local function "Class.M" with the receiver first
             if (c.Callee is MemberExpr stm && stm.Target is NameExpr { Name: "this" } && Bind(stm.Target) is ScriptClassType stt && stt.Class.MethodOwner(stm.Name) is ScriptType sto
-                && !TakesArgs(sto.Name + "." + stm.Name, c.Args.Count + 1) && StaticTakes(sto.Name + "." + stm.Name, c.Args.Count))
+                && !TakesArgs(Qual(sto, stm.Name), c.Args.Count + 1) && StaticTakes(Qual(sto, stm.Name), c.Args.Count))
             {
                 // E(a, b) in an instance method, of a static E beside an instance one: the static function
-                Snap(c); c.Callee = new NameExpr { Pos = stm.Pos, Name = sto.Name + "." + stm.Name };
+                Snap(c); c.Callee = new NameExpr { Pos = stm.Pos, Name = Qual(sto, stm.Name) };
             }
             if (c.Callee is MemberExpr sm && Bind(sm.Target) is ScriptClassType smt && smt.Class.MethodOwner(sm.Name) is ScriptType owner)
             {
                 // an overload only a base declares (D overrides Add(a, b, c); B also has Add(a, b)): the nearest class taking these
-                for (var ob = owner; ob != null && !TakesArgs(ob.Name + "." + sm.Name, c.Args.Count + 1); ob = ob.Base?.MethodOwner(sm.Name))
-                    if (ob.Base?.MethodOwner(sm.Name) is ScriptType nb && TakesArgs(nb.Name + "." + sm.Name, c.Args.Count + 1)) { owner = nb; break; }
+                for (var ob = owner; ob != null && !TakesArgs(Qual(ob, sm.Name), c.Args.Count + 1); ob = ob.Base?.MethodOwner(sm.Name))
+                    if (ob.Base?.MethodOwner(sm.Name) is ScriptType nb && TakesArgs(Qual(nb, sm.Name), c.Args.Count + 1)) { owner = nb; break; }
                 Snap(c);
                 c.Args.Insert(0, sm.Target);
                 c.HasThis = true;
-                c.Callee = new NameExpr { Pos = sm.Pos, Name = owner.Name + "." + sm.Name };
-                if (HasNamed(c) && !_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var nml) && nml.Func is LambdaInfo nmf) NamedToScript(c, nmf, 1);
+                c.Callee = new NameExpr { Pos = sm.Pos, Name = Qual(owner, sm.Name) };
+                if (HasNamed(c) && !_overloads.ContainsKey(Qual(owner, sm.Name)) && _locals.TryGetValue(Qual(owner, sm.Name), out var nml) && nml.Func is LambdaInfo nmf) NamedToScript(c, nmf, 1);
                 // default arguments before the branches copy them (each override gets every argument)
-                if (!_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var vl) && vl.Func?.Defaults is Expr?[] vdefs)
+                if (!_overloads.ContainsKey(Qual(owner, sm.Name)) && _locals.TryGetValue(Qual(owner, sm.Name), out var vl) && vl.Func?.Defaults is Expr?[] vdefs)
                     for (int i = c.Args.Count; i < vdefs.Length && vdefs[i] != null; i++) c.Args.Add(vdefs[i]!);
-                if (!_overloads.ContainsKey(owner.Name + "." + sm.Name) && _locals.TryGetValue(owner.Name + "." + sm.Name, out var vpl) && vpl.Func is { ParamsLast: true } vpf) ExpandParams(c, vpf); // (each override gets the array)
+                if (!_overloads.ContainsKey(Qual(owner, sm.Name)) && _locals.TryGetValue(Qual(owner, sm.Name), out var vpl) && vpl.Func is { ParamsLast: true } vpf) ExpandParams(c, vpf); // (each override gets the array)
                 VirtualCall(c, smt.Class, owner, sm.Name);
             }
             if (c.Callee is MemberExpr pm && Bind(pm) is Type pmt && pmt != TMethodGroup && !typeof(Delegate).IsAssignableFrom(pmt)

@@ -160,7 +160,7 @@ namespace SlimCs
                 if (k.IsInterface || !k.Is(st)) continue;
                 var impl = k.MethodOwner(m);
                 if (impl == null) continue; // (an abstract class that leaves it to the classes derived from it)
-                if (!ReferenceEquals(impl, owner) && !TakesArgs(impl.Name + "." + m, c.Args.Count)) continue; // another overload's override (M(a, b) beside abstract M(a, b, c))
+                if (!ReferenceEquals(impl, owner) && !TakesArgs(Qual(impl, m), c.Args.Count)) continue; // another overload's override (M(a, b) beside abstract M(a, b, c))
                 if (ReferenceEquals(impl, owner)) { known.Add(k); continue; }
                 if (!impls.TryGetValue(impl, out var ks)) impls[impl] = ks = new List<ScriptType>();
                 ks.Add(k);
@@ -170,7 +170,7 @@ namespace SlimCs
             foreach (var (impl, ks) in impls)
                 foreach (var k in ks)
                 {
-                    var bc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = new NameExpr { Pos = c.Pos, Name = impl.Name + "." + m } };
+                    var bc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = new NameExpr { Pos = c.Pos, Name = Qual(impl, m) } };
                     bc.Args.Add(new HoleExpr { Pos = c.Pos, Type = k.StaticType });
                     for (int i = 1; i < c.Args.Count; i++) bc.Args.Add(c.Args[i]);
                     branches.Add((k, bc));
@@ -181,7 +181,7 @@ namespace SlimCs
             {
                 // out / ref arguments: the cells are made per call (ExpandRefArgs), which a delegate call cannot do; a class another
                 // compile declared runs the declared method
-                var dn = owner.Name + "." + m;
+                var dn = Qual(owner, m);
                 if (_overloads.TryGetValue(dn, out var dovs)) dn = PickScriptOverload(dovs, c.Args, c.Pos);
                 var dc = new CallExpr { Pos = c.Pos, HasThis = true, Callee = new NameExpr { Pos = c.Pos, Name = dn } };
                 dc.Args.Add(c.Recv);
@@ -190,7 +190,7 @@ namespace SlimCs
                 return;
             }
             // a class another compile declared: its method table (a delegate of the declared method's type)
-            var declared = owner.Name + "." + m;
+            var declared = Qual(owner, m);
             if (_overloads.TryGetValue(declared, out var ovs)) declared = PickScriptOverload(ovs, c.Args, c.Pos); // (the one these arguments take)
             var fb = new CallExpr { Pos = c.Pos, Callee = new CastExpr { Pos = c.Pos, To = _locals[declared].Type, Operand = new CallExpr { Pos = c.Pos,
                 Callee = new MemberExpr { Pos = c.Pos, Target = new NameExpr { Pos = c.Pos, Name = "SlimCs.ScriptType" }, Name = "VirtualOf" },
