@@ -297,6 +297,7 @@ namespace SlimCs
             var savedIter = (_itSlot, _iterElem, _asyncIt, _asyncCont, _asyncRet, _asyncInferring);
             _asyncInferring = false;
             _itSlot = -1; _asyncIt = -1; // (a lambda inside an iterator / async body is not the iterator / async function)
+            if (!infer && Predicted != null && Predicted.Contains(lam.Pos)) _mispredicted = true;
             bool iter = !infer && IsIterator(lam);
             bool asy = !infer && lam.IsAsync;
             var savedInPlace = _inPlace;

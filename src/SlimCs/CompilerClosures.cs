@@ -40,8 +40,67 @@ namespace SlimCs
         /// Pass 1 marks them, pass 2's analysis leaves them out (by position: SLIMCS_VERIFY_REUSE compiles a fresh tree too).
         /// </summary>
         [System.ThreadStatic] static HashSet<int>? ExpandedAt;
-        static bool IsExpanded(LambdaExpr l) => ExpandedAt != null && ExpandedAt.Contains(l.Pos);
+        static bool IsExpanded(LambdaExpr l) => ExpandedAt != null && ExpandedAt.Contains(l.Pos) || Predicted != null && Predicted.Contains(l.Pos);
+
+        /// <summary>
+        /// One pass: the lambdas that look like a LINQ loop's (CompilerLinq.MatchLinqChain by the syntax alone), counted as
+        /// expanded before the compile finds out (pass 2 knew from pass 1). A guess the other way (a delegate after all, or a
+        /// loop not guessed) makes the compile stale: Compile3Body compiles again, knowing.
+        /// </summary>
+        [System.ThreadStatic] static HashSet<int>? Predicted;
+
+        static HashSet<int>? PredictLinq(List<Stmt> stmts)
+        {
+            HashSet<int>? r = null;
+            foreach (var st in stmts)
+                Walk(st, x =>
+                {
+                    if (!(x is CallExpr { Callee: MemberExpr m } c)) return;
+                    LambdaExpr? tl = null;
+                    switch (m.Name)
+                    {
+                        case "Count": case "Any": case "First": case "FirstOrDefault": case "Sum": case "Min": case "Max":
+                            if (c.Args.Count == 1) { if (!(c.Args[0] is LambdaExpr l1) || !Inlinable(l1, 1)) return; tl = l1; }
+                            else if (c.Args.Count != 0) return;
+                            break;
+                        case "All": if (c.Args.Count != 1 || !(c.Args[0] is LambdaExpr l2) || !Inlinable(l2, 1)) return; tl = l2; break;
+                        case "Aggregate": if (c.Args.Count != 2 || !(c.Args[1] is LambdaExpr l3) || !Inlinable(l3, 2)) return; tl = l3; break;
+                        case "ToList": case "ToArray": if (c.Args.Count != 0) return; break;
+                        default: return;
+                    }
+                    var src = m.Target;
+                    bool any = tl != null;
+                    while (src is CallExpr { Callee: MemberExpr { Name: "Where" or "Select" } sm } sc && sc.Args.Count == 1 && sc.Args[0] is LambdaExpr sl && Inlinable(sl, 1))
+                    {
+                        (r ??= new HashSet<int>()).Add(sl.Pos); any = true;
+                        src = sm.Target;
+                    }
+                    if (tl != null && any) (r ??= new HashSet<int>()).Add(tl.Pos);
+                });
+            return r;
+        }
         internal static void MarkExpanded(LambdaExpr l) => (ExpandedAt ??= new HashSet<int>()).Add(l.Pos);
+
+        // one pass: the bodies whose escaping names were asked for, with how many there were. A lambda written as a LINQ loop
+        // later (CompilerLinq) is no longer counted: when a body's names shrink by it, the compile is stale (Compile3Body)
+        List<(object Body, int Count)>? _asked;
+
+        HashSet<string> Escaping(object body)
+        {
+            var names = EscapingNames(body);
+            if (_tags) (_asked ??= new List<(object, int)>()).Add((body, names.Count));
+            return names;
+        }
+
+        bool _mispredicted; // a lambda counted as a LINQ loop's became a delegate (CompileLambda)
+
+        bool StaleCaptures()
+        {
+            if (_mispredicted) return true;
+            if (_asked == null || ExpandedAt == null) return false;
+            foreach (var (body, n) in _asked) if (EscapingNames(body).Count != n) return true;
+            return false;
+        }
         static readonly ConditionalWeakTable<object, BodyInfo> BodyCache = new ConditionalWeakTable<object, BodyInfo>();
 
         static BodyInfo Analyze(object body)
@@ -119,7 +178,7 @@ namespace SlimCs
         EnvScope? BeginInstance(object? body, bool fnBody = false)
         {
             EnvScope? sc = null;
-            if (body != null && _inlineDepth == 0 && EscapingNames(body) is var names && names.Count > 0)
+            if (body != null && _inlineDepth == 0 && Escaping(body) is var names && names.Count > 0)
             {
                 sc = new EnvScope { Names = names, CallOnly = Analyze(body).CallOnly, Layout = new EnvLayout() };
                 int envSlot = CapSlot(true, 0);

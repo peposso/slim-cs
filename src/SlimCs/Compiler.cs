@@ -306,11 +306,27 @@ namespace SlimCs
             var stmts = Parser.Parse(pre, nesting);
             CheckDepth(stmts, engine?.MaxExpressionDepth ?? SlimScript.DefaultMaxExpressionDepth);
             Compiler? c = null;
-            if ((result != null || isVoid) && !TwoPass)
+            if (!TwoPass)
             {
-                // one pass: the slots are numbered per region and laid out at the end (Relocate); a region too big: two passes
-                try { c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, null, pre.Tokens.Count, true); }
+                // one pass: the slots are numbered per region and laid out at the end (Relocate); a region too big, or
+                // results of different types (an inferred result: InferredResult): two passes
+                Predicted = PredictLinq(stmts);
+                try
+                {
+                    try { c = Compile(engine, used, stmts, sourceEnd, paramNames, paramTypes, result, isVoid, hints, null, pre.Tokens.Count, true); }
+                    finally { Predicted = null; }
+                    // a LINQ loop guessed wrong (CompilerClosures.Predicted): again, knowing (as pass 2 does). Else variables only
+                    // its lambdas used stay captured (an EnvClose per iteration), or a delegate's are not
+                    if (c.StaleCaptures())
+                        c = Compile(engine, used, Parser.Parse(pre, nesting), sourceEnd, paramNames, paramTypes, result, isVoid, hints, null, pre.Tokens.Count, true);
+                }
                 catch (TagOverflow) { }
+                if (c != null && c._inferTop)
+                {
+                    var d = DecideResult(c._resTypes);
+                    if (d != null) foreach (var t in c._resTypes) if (t != TNull && t != d) { c = null; break; }
+                    if (c != null) c._result = d;
+                }
                 if (c != null && !c.Relocate()) c = null;
                 if (c == null) stmts = Parser.Parse(pre, nesting);
             }
@@ -459,7 +475,7 @@ namespace SlimCs
                 c._recycleParams = new HashSet<Local>();
                 c._recycleSlots = c.RecycleSlots(Info(top), captured, paramNames);
                 c._capturedNames = captured;
-                c._topEscaping = EscapingNames(top); // (the names the script's own lambdas use: a function's names are its own)
+                c._topEscaping = c.Escaping(top); // (the names the script's own lambdas use: a function's names are its own)
                 if (topCap is (int, int) need) c.ReserveCap(need); // pass 2: the top level's captured region (CompilerClosures)
                 else if (tags) c.TagCap(RTopCap);
             }
@@ -3231,6 +3247,17 @@ namespace SlimCs
             var t = Bind(e);
             if (IsMarker(t)) throw new SlimCsException("値のない式です", e.Pos);
             bool statement = t == TVoid || e is AssignExpr || e is CallExpr || e is UnaryExpr { Op: "++" } || e is UnaryExpr { Op: "--" };
+            if (_tags)
+            {
+                // one pass: written as the value's own type; Compile3Body checks that the decided type is that type
+                // (else it compiles again in two passes: results of different types are boxed)
+                _resTypes.Add(t);
+                if (t == TVoid) Into(e, -1);
+                else if (t == TNull) IntoAs(e, 0, typeof(object));
+                else if (!IsRef(t) && SlotBytes(t) > _resBytes) throw new TagOverflow(); // (a big struct: object)
+                else IntoAs(e, 0, t);
+                return;
+            }
             if (!_final)
             {
                 _resTypes.Add(t);
