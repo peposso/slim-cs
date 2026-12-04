@@ -369,6 +369,14 @@ namespace SlimCs
             return c;
         }
 
+        /// <summary>The list's own array (Count items of it are the list): the program copies the code to native memory anyway.</summary>
+#if !SLIMCS
+        static int IntItemsAt = -2; // (measured on first use: a static initializer here ran before CompilerList's ListLayouts was made)
+        static int[] Items(List<int> l) => (IntItemsAt == -2 ? IntItemsAt = ListLayout(typeof(List<int>)).Items : IntItemsAt) >= 0 ? System.Runtime.CompilerServices.Unsafe.As<byte, int[]>(ref System.Runtime.CompilerServices.Unsafe.Add(ref Boxes.Payload(l), IntItemsAt)) : l.ToArray();
+#else
+        static int[] Items(List<int> l) => l.ToArray();
+#endif
+
         static ScriptProgram Program(Compiler c, SlimScript? engine, SourceMap map, string[] paramNames, Type[] paramTypes, bool isVoid)
         {
             var consts = c._consts;
@@ -396,7 +404,7 @@ namespace SlimCs
             foreach (var l in c._locals.Values)
                 if (l.LamDepth == 0 && !l.Alias && l.Global == null && l.Pending == null && l.Name.Length > 0 && l.Name[0] != '$' && l.Name.IndexOf('`') < 0 && l.Name.IndexOf('.') < 0 && Array.IndexOf(paramNames, l.Name) < 0)
                     names[l.Name] = (l.Type, c.Moved(l.Slot));
-            return new ScriptProgram(c._code.ToArray(), c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Names = names, Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Loops = c._enumLoops.Count == 0 ? null : c._enumLoops.ToArray(), LamRanges = c._enumLoops.Count == 0 || c._lamRanges.Count == 0 ? null : c._lamRanges.ToArray(), Globals = globals, Map = map, Engine = engine, Raw = engine == null, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
+            return new ScriptProgram(Items(c._code), c._code.Count, c._pool.ToArray(), c._maxVal, c._maxRef, resType, c._paramSlots, constInit) { Names = names, Types = c._classList.ToArray(), FreshFrames = c._captures && (c._anonLambda || c._fnValue), PosMap = c._posMap.ToArray(), Eh = eh, Loops = c._enumLoops.Count == 0 ? null : c._enumLoops.ToArray(), LamRanges = c._enumLoops.Count == 0 || c._lamRanges.Count == 0 ? null : c._lamRanges.ToArray(), Globals = globals, Map = map, Engine = engine, Raw = engine == null, MaxSteps = engine?.MaxSteps ?? 0, Nul = NullableMask(paramTypes, resType), Prep = globals != null || (engine?.MaxSteps ?? 0) > 0 };
         }
 
         /// <summary>Which parameters (bit i) and the result (bit 31) are Nullable&lt;T&gt;: they live in ref slots.</summary>

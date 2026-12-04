@@ -328,13 +328,14 @@ namespace SlimCs
         /// <summary>Static type of the result (typeof(void) when the script produces none).</summary>
         public Type ResultType { get; }
 
-        internal ScriptProgram(int[] code, object?[] pool, int valCount, int refCount, Type resultType, int[] paramSlots, long[] constInit)
+        /// <summary>code: its first codeLen ints (the compiler's list's own array: no copy before this one).</summary>
+        internal ScriptProgram(int[] code, int codeLen, object?[] pool, int valCount, int refCount, Type resultType, int[] paramSlots, long[] constInit)
         {
             _constInit = constInit;
-            _codeLen = code.Length;
-            _codePtr = (int*)Marshal.AllocHGlobal(code.Length * sizeof(int));
-            _pressure = NativeSize.Add((long)code.Length * sizeof(int));
-            code.AsSpan().CopyTo(new Span<int>(_codePtr, code.Length));
+            _codeLen = codeLen;
+            _codePtr = (int*)Marshal.AllocHGlobal(codeLen * sizeof(int));
+            _pressure = NativeSize.Add((long)codeLen * sizeof(int));
+            code.AsSpan(0, codeLen).CopyTo(new Span<int>(_codePtr, codeLen));
             _pool = pool;
             foreach (var o in pool) if (o is LambdaInfo) _lambdas++;
             _valCount = valCount;
